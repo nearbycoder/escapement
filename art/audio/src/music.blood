@@ -1,4 +1,4 @@
-/// The players: how a chord is bowed, a tune is struck, a clock ticks. `loops.blood` has the notes.
+/// The players: how a chord is bowed, a tune is struck, a clock ticks. `songs.blood` has the notes.
 namespace bloodshot.escapement_audio
 
 /// Bow a chord. Two bows overlap inside every chord and the last one leaves over the next, so the
@@ -8,15 +8,17 @@ fn bow_chord(mut e: bloodshot.Ensemble, s: Song, beat: f64, beats: f64, notes: [
     let len = beats * sec
     for i in 0..notes.len {
         let x = i.to_f64()
-        let start = s.at(beat - (0.70 + 0.10 * wobble(beat + x)) / sec)
+        let start = s.at(beat - (0.18 + 0.02 * wobble(beat + x)) * beats)
         let turn = len * (0.50 + 0.05 * wobble(beat * 0.3 + x * 2.0))
         let stroke = bloodshot.Swell {
-            start_s: start, crest_s: start + turn * 0.62, end_s: start + turn + len * 0.27, hz: hz(notes[i])
+            start_s: start, crest_s: start + turn * 0.45, end_s: start + turn + len * 0.27, hz: hz(notes[i])
             level_db: level_db - 1.2 * i.to_f32()
             pan: (-0.55 + 1.1 * x / std.num.max(notes.len.to_f64() - 1.0, 1.0)).to_f32()
         }
         e.bow(stroke)
-        e.bow(bloodshot.Swell { start_s: start + turn - len * 0.20, crest_s: start + turn + len * 0.22, end_s: start + len + 1.9, ..stroke })
+        e.bow(bloodshot.Swell { start_s: start + turn - len * 0.20, crest_s: start + turn + len * 0.22, end_s: start + len * 1.46, ..stroke })
+        // One violin above them all, an octave up: the light on top.
+        if i + 1 == notes.len { e.bow(bloodshot.Swell { start_s: start + len * 0.10, crest_s: start + len * 0.62, end_s: start + len * 1.36, hz: 2.0 * hz(notes[i]), level_db: level_db - 9.0, pan: 0.3 }) }
     }
 }
 

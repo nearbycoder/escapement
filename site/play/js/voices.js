@@ -11,7 +11,7 @@ const STILL = /substation|belt|tunnel|splitter|drone|moon_catcher/; // these nev
 // Strokes: how many times in a bar of sixteen steps, whether it takes a note of the chord, how loud, and semitones from where it was recorded.
 const STROKE = { assembler1: ['t_pawl', 2, 1, .9], assembler2: ['t_pawl', 3, 1, 1], assembler3: ['t_pawl', 5, 1, 1], burner_drill: ['t_drill', 1, 0, .7, 3], drill: ['t_drill', 2, 0, .9], deep_drill: ['t_drill', 2, 0, 1.4, -6], pumpjack: ['t_pump', 1, 0, 1.1, -5], pump: ['t_pump', 2, 0, .6, 4], chem_plant: ['t_pump', 1, 0, .4, -8], lab: ['t_dial', 2, 1, 1], furnace_arc: ['t_spark', 1, 0, .6], centrifuge: ['t_press', 2, 0, .6, 5], autoclave: ['t_press', 1, 0, .9, -4] };
 const STEPS = [[], [0], [0, 8], [0, 6, 11], [0, 4, 8, 12], [0, 3, 6, 10, 13]], ARM = /^inserter/;
-const LEVEL = .62, REACH = 7, BUDGET = 1.5; // the whole layer; tiles to half as loud; how much of it there can be at once
+const LEVEL = .8, LEAD = 2.6, REACH = 7, BUDGET = 1.5; // the whole layer; strokes over textures; tiles to half as loud; how much of it there can be at once
 const hash = (x, z) => { let h = floor(x * 2) * 73856093 ^ floor(z * 2) * 19349663; h = Math.imul(h ^ h >>> 13, 1274126177); return (h ^ h >>> 16) >>> 0; };
 
 export class Works {
@@ -33,10 +33,10 @@ export class Works {
 
   // Ten times a second: what is around, how loud, on which side.
   survey(G, f) {
-    const S = this.S, D = f.data, T = f.table, now = S.ctx.currentTime, e = S.ear; this.high = pow(e.dist * .24, 2); const near = this.near; near.length = 0; let sum = 0;
+    const S = this.S, D = f.data, T = f.table, now = S.ctx.currentTime, e = S.ear; this.high = pow(e.dist * .24, 2); const near = this.near; near.length = 0; let sum = 0; const lit = G.playing && G.ui.open === 'building' ? G.ui.o : null, it = lit && G.item(lit.kind), lx = it ? lit.x + it.w / 2 : 0, lz = it ? lit.y + it.h / 2 : 0; // the machine whose window is open leans in
     for (const q of this.of) {
       q.l = q.r = q.sp = 0; let sw = 0; for (const m of q.list) {
-        const o = T[m.i * 2], n = T[m.i * 2 + 1] / STRIDE, skip = n > 500 ? 3 : 1; for (let j = 0; j < n; j += skip) { const p = o + j * STRIDE; if (D[p + 11] > .5 || !m.still && D[p + 7] < .15) continue; const w = this.weight(D[p], D[p + 2]) * m.w * skip * (m.still ? 1 : min(1, D[p + 7] + .3)); if (w < .004) continue; const s = this.side(D[p]) * .5 + .5; q.l += w * (1 - s); q.r += w * s; if (m.belt) { q.sp += w * D[p + 9]; sw += w; } }
+        const o = T[m.i * 2], n = T[m.i * 2 + 1] / STRIDE, skip = n > 500 ? 3 : 1; for (let j = 0; j < n; j += skip) { const p = o + j * STRIDE; if (D[p + 11] > .5 || !m.still && D[p + 7] < .15) continue; let w = this.weight(D[p], D[p + 2]) * m.w * skip * (m.still ? 1 : min(1, D[p + 7] + .3)); if (w < .004) continue; if (lit && Math.abs(D[p] - lx) < 1.1 && Math.abs(D[p + 2] - lz) < 1.1) w = w * 1.6 + .8; const s = this.side(D[p]) * .5 + .5; q.l += w * (1 - s); q.r += w * s; if (m.belt) { q.sp += w * D[p + 9]; sw += w; } }
       }
       if (q.k === 'w_lap' && G.map) { let k = 0; for (let j = 0; j < 20; j++) { const a = j * 2.4, d = 1.5 + j * .42, x = e.x + Math.cos(a) * d | 0, z = e.z + Math.sin(a) * d | 0; if ((G.map[z * 320 + x] & 127) === 4) k++; } const w = k / 20 * 1.6 / (1 + this.high / 60); q.l += w * .5; q.r += w * .5; }
       if (sw) q.rate = clamp(sqrt(max(.4, q.sp / sw) / 2.2), .7, 1.7); const s = q.l + q.r, k = s > 0 ? 1 / (1 + s / 1.8) : 0; q.l *= k; q.r *= k; sum += q.l * q.l + q.r * q.r;
@@ -80,7 +80,7 @@ export class Works {
     const v = this.run * look * (.7 + .5 * high) * (1 - busy * .16) * (T < 0 ? 1 : T < 14 ? clamp(1 - T / 5.6, 0, 1) : 0), night = 1 - sun, [a, b, c, d] = this.wind, set = (p, x, s = .5) => p.setTargetAtTime(x, now, s);
     set(a.g, .034 * v * (.45 + g * (1 - night * .5))); set(b.g, .028 * v * (.35 + g * (1 - night * .4))); set(c.g, .012 * v * g * g * (1 + high)); set(d.g, .0035 * v * (.6 + night * .7)); set(a.f, a.hz * (.75 + g * .7 - night * .2)); set(b.f, b.hz * (.7 + g * .9 - night * .2)); set(c.f, c.hz * (.8 + g * .5));
     // The engines: they catch at 6.2, shout at 8, and thin away with the air.
-    const up = T > 6.2 && T < 24 ? min(1, (T - 6.2) / 1.6) * clamp(1 - (T - 11) / 11, 0, 1) : 0; set(this.fire[0].g, up * .5, .12); set(this.fire[1].g, up * up * .05, .12); if (up) { set(this.fire[0].f, 60 + 160 * up, .2); set(this.fire[1].f, 300 + 900 * up, .2); }
+    const F = T < 0 ? now - (S.songs.away ?? -99) : T, up = F > 6.2 && F < 24 ? min(1, (F - 6.2) / 1.6) * clamp(1 - (F - 11) / 11, 0, 1) * (T < 0 ? .5 : 1) : 0; set(this.fire[0].g, up * .5, .12); set(this.fire[1].g, up * up * .05, .12); if (up) { set(this.fire[0].f, 60 + 160 * up, .2); set(this.fire[1].f, 300 + 900 * up, .2); }
     // Something far off, seldom, and never the same thing twice running.
     if (now < this.far.t || this.run < .9 || G.cine) return; const first = !this.far.t; this.far.t = now + 16 + random() * 38; if (first) return; const l = sun > .5 ? ['gull', 'gull', 'chain', 'buoy'] : sun > .2 ? ['buoy', 'gull', 'chain'] : ['hullcall', 'buoy', 'hullcall', 'chain'], f = this.seen; let at = null;
     if (f) { const find = (ids, R) => { let b = R, r = null; for (const i of ids) { const o = f.table[i * 2], n = min(300, f.table[i * 2 + 1] / STRIDE); for (let j = 0; j < n; j++) { const p = o + j * STRIDE, d = hypot(f.data[p] - e.x, f.data[p + 2] - e.z); if (d < b) { b = d; r = { x: f.data[p], z: f.data[p + 2] }; } } } return r; }; const near = find(this.wreck, 16), reef = find(this.coral, 9); if (near) l.push('groan', 'groan', 'groan'); if (reef) l.push('reefs', 'reefs', 'reefs'); const k = l.filter(q => q !== this.far.last), name = k[random() * k.length | 0]; this.far.last = name; if (name === 'groan') at = near; if (name === 'reefs') at = reef; S.play(name, .7 + random() * .5, 0, { ...(at || { pan: random() * 1.6 - .8 }), bus: 'works' }); }
@@ -89,7 +89,7 @@ export class Works {
   // Every frame.
   frame(G, dt, f) {
     if (!this.n) return; const S = this.S, now = S.ctx.currentTime, h = G.hud; if (!this.of) this.ids(G); this.seen = f; const still = G.playing && G.ui.paused?.() ? 0 : 1, M = S.songs, launch = M.mode === 'launch' || M.mode === 'after', T = M.T ?? 0;
-    this.run += (still - this.run) * (1 - Math.exp(-dt / (still ? .25 : .4))); const quiet = launch && !M.landed ? clamp(1 - T / 5.6, 0, 1) : !G.playing || M.fade ? .35 : 1; const a = LEVEL * this.run * quiet * (G.look ? .6 : 1), n = this.n; if (Math.abs(a - (this.was ?? -1)) > .003) { this.was = a; n.all.gain.setTargetAtTime(a, now, .06); n.hits.gain.setTargetAtTime(quiet < .6 ? a * quiet : a, now, .06); }
+    this.run += (still - this.run) * (1 - Math.exp(-dt / (still ? .25 : .4))); const quiet = launch && !M.landed ? clamp(1 - T / 5.6, 0, 1) : !G.playing || M.fade ? .35 : 1; const a = LEVEL * this.run * quiet * (G.look ? .6 : 1), n = this.n; if (Math.abs(a - (this.was ?? -1)) > .003) { this.was = a; n.all.gain.setTargetAtTime(a, now, .06); n.hits.gain.setTargetAtTime(a * LEAD * (quiet < .6 ? quiet : 1), now, .06); }
     n.tone.frequency.setTargetAtTime(clamp(14000 - S.ear.dist * 115, 1800, 14000), now, .2);
     if (h && G.playing) { const p = h.want > 1 ? clamp(h.made / h.want, 0, 1) : 1; this.power += (p - this.power) * (1 - Math.exp(-dt / .5)); if (!launch && now - (this.told ?? -99) > 9) { if (this.power < .6 && !this.dark) { this.dark = true; this.told = now; S.play('power_down', 1, 500, { bus: 'works' }); } else if (this.power > .96 && this.dark) { this.dark = false; this.told = now; S.play('power_up', 1, 500, { bus: 'works' }); } } }
     if (now - (this.at ?? 0) > .1) { this.at = now; this.survey(G, f); this.air(G, now, dt); } if (this.run > .5 && quiet > .2) { this.strokes(now); if ((this.odd = !this.odd)) this.watch(G, f, now); } this.stones(f, now);

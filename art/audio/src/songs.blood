@@ -91,7 +91,7 @@ pub fn bed(name: str) -> Option<Bed> {
                 "G2 D3 A3 B3", "F#2 D3 A3 F#4", "E2 B2 G3 F#4", "A2 E3 B3 D4",
             ]
             stems: [split("strings", 5, -22.0, -3.0), stem("bass", -29.0, -16.0)]
-            finish: Finish { hall_s: 2.3, hall_db: -7.0, lift: 0.45, tone_hz: 8000.0, lufs: -20.0 }
+            finish: Finish { hall_s: 2.3, hall_db: -7.0, lift: 0.9, tone_hz: 9500.0, lufs: -20.0 }
         })
         // Deep: twelve chords of eight slow beats around B minor, voices every third one, and a lot of air.
         "bed_deep" => .Some(Bed {
@@ -102,7 +102,7 @@ pub fn bed(name: str) -> Option<Bed> {
                 "B2 F#3 C#4 D4", "G2 D3 A3 F#4", "E2 B2 F#3 G3", "F#2 C#3 F#3 B3",
             ]
             stems: [split("strings", 5, -22.0, -2.0), stem("choir", -26.5, 0.0), stem("bass", -28.0, -12.0)]
-            finish: Finish { hall_s: 3.6, hall_db: -5.0, lift: 0.25, tone_hz: 6000.0, lufs: -20.0 }
+            finish: Finish { hall_s: 3.6, hall_db: -5.0, lift: 0.55, tone_hz: 7500.0, lufs: -20.0 }
         })
         // Tide: a slow waltz for the hour when the light goes, and for the title. It leans on G and C, so it never quite lands.
         "bed_tide" => .Some(Bed {
@@ -114,7 +114,7 @@ pub fn bed(name: str) -> Option<Bed> {
                 "F#2 C#3 A3 E4", "B2 F#3 B3 D4", "E2 B2 G3 D4", "A2 E3 G3 D4",
             ]
             stems: [split("strings", 5, -22.0, -2.0), stem("solo", -26.0, -2.0), stem("bass", -28.0, -12.0)]
-            finish: Finish { hall_s: 3.0, hall_db: -5.5, lift: 0.35, tone_hz: 7000.0, lufs: -20.0 }
+            finish: Finish { hall_s: 3.0, hall_db: -5.5, lift: 0.75, tone_hz: 8500.0, lufs: -20.0 }
         })
         // Iron: the works at full stretch. Short bows underneath, horns on top.
         "bed_iron" => .Some(Bed {
@@ -126,7 +126,7 @@ pub fn bed(name: str) -> Option<Bed> {
                 "F#2 C#3 A3 E4", "G2 D3 B3 F#4", "A2 E3 A3 D4", "A2 E3 C#4 E4",
             ]
             stems: [split("strings", 5, -23.5, -3.0), split("short", 4, -24.5, -5.0), stem("horns", -25.0, -2.0), stem("timpani", -31.0, -5.0), stem("bass", -27.5, -14.0)]
-            finish: Finish { hall_s: 2.2, hall_db: -7.0, lift: 0.45, tone_hz: 8500.0, lufs: -20.0 }
+            finish: Finish { hall_s: 2.2, hall_db: -7.0, lift: 0.9, tone_hz: 10000.0, lufs: -20.0 }
         })
         _ => .None
     }
@@ -368,7 +368,7 @@ pub fn music_launch() -> audio.Buffer needs { std.sys.Stdio, std.tasks.Tasks } {
         stem("marimba", -25.0, -8.0), stem("celesta", -28.0, -1.0), stem("bass", -27.5, -16.0), stem("clock", -36.0, -9.0)
     ]
     let bufs = std.tasks.par_map(jobs(stems.view_of()).view_of()) { j => launch_stem(stems[j.stem].name, j.part, stems[j.stem].parts) }
-    let f = Finish { hall_s: 2.4, hall_db: -7.0, lift: 0.45, tone_hz: 9500.0, lufs: -16.0 }
+    let f = Finish { hall_s: 2.4, hall_db: -7.0, lift: 0.7, tone_hz: 11000.0, lufs: -16.0 }
     let buf = mixdown(launch_song(), stems.view_of(), bufs.view_of(), f).to_buffer()
     trim_lows(mut buf, 30.0)
     lift(mut buf, f.lift)

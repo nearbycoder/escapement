@@ -93,7 +93,9 @@ export function wireSound(G) {
   // Doors, keys and levers of brass and enamel. Opening pulls the world away; closing gives it back.
   const UI = { open: 'open', close: 'close', tab: 'tab', click: 'click', tick: 'tick', deny: 'deny', toggle: 'toggle', queue: 'queue', drop: 'taken' }; G.on('ui', e => p(UI[e.what], e.what === 'drop' ? .7 : 1, e.what === 'tick' ? 24 : 40, e.what === 'tick' && e.value !== undefined ? { semi: clamp(e.value, 0, 1) * 7 - 3 } : e.what === 'toggle' && e.on !== undefined ? { semi: e.on ? 2 : -3 } : undefined)); G.on('kept', e => { if (!e.quiet) p('stamp', .5); }); G.on('returned', () => p('best', .6));
   G.on('hidden', e => S.hide(e.on, G.opt('bgSound', false))); G.on('setting', e => S.set(e.key, e.value)); G.on('begin', e => { eras = -1; S.put.length = S.cut.length = 0; M.begin(e); }); G.on('quit', () => M.title());
-  G.on('launch', () => M.launch()); G.on('cine', e => { if (e.on) busy = now(); M.film(e); }); G.on('beat', e => M.cue(e));
+  // The Ark leaves in a film with a score. Every ship after it leaves while the works runs on, and is only a very large sound to one side.
+  G.on('launch', e => { if (!G.hud?.ships) return M.launch(); S.duck(6, 2.5); p('wind', 1); M.flourish('n_horn', 0, 4, .8); M.pad = here(e); }); G.on('built_ship', () => { if (G.hud?.ships > 1) { S.duck(6, 2); p('feat', .8, 500, { delay: .1 }); M.flourish('n_horn', 12, 3, .7); } });
+  G.on('cine', e => { if (e.on) busy = now(); M.film(e); }); G.on('beat', e => M.cue(e));
 }
 const weigh = (a, line) => line ? ['place_s', 1] : a < 2 ? ['place_s', 1] : a < 7 ? ['place_m', .9] : a < 16 ? ['place_m', 1.1] : a < 40 ? ['place_l', 1] : ['place_xl', 1];
 function batches(G) {

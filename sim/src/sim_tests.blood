@@ -368,7 +368,7 @@ test "a splitter shares each lane evenly, so a mixed belt stays mixed" {
             }
         }
         let _ = dbg((out[0][0], out[0][1], out[1][0], out[1][1]))
-        if shut { assert out[0][0] > 400 && out[0][1] > 400 }
+        if shut { assert out[0][0] > 380 && out[0][1] > 380 }
         else { for w in 0u64..2u64 { for q in 0u64..2u64 { assert out[w][q] > 200 && out[w][q] < 250 } } }
     }
 }

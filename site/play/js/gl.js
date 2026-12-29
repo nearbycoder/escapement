@@ -41,17 +41,24 @@ export class Renderer {
   constructor(canvas, grade = 'high') {
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance' });
     if (!gl) throw new Error('This game needs WebGL 2.');
-    this.gl = gl; this.canvas = canvas; this.scale = 1; this.shadows = true; this.clock = 40; this.tick = 0; this.exposure = 1;
-    this.hdr = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float')); gl.getExtension('OES_texture_float_linear');
-    this.inst = gl.createBuffer(); this.instCap = 0; this.empty = gl.createVertexArray(); this.parts = gl.createBuffer(); this.particles = [];
+    this.gl = gl; this.canvas = canvas; this.scale = this.trim = 1; this.shadows = true; this.clock = 40; this.tick = 0; this.exposure = 1; this.lost = false; this.particles = []; this.treads = []; this.pools = new Uint32Array(321 * 321); this.glare = 0; this.moon = null;
+    this.more = { n: 0, m: new Uint16Array(2048), d: new Float32Array(2048 * 12), t: new Uint32Array(1024), f: new Float32Array(2048 * 12), q: {} };
     this.cam = { x: 160, y: 160, dist: 26, tilt: 0.98, yaw: 0, fov: 0.5, lift: 0, free: null }; this.tris = 0; this.wind = { x: .32, z: -.10, calm: matchMedia('(prefers-reduced-motion: reduce)').matches ? .5 : 1, gust: (x, z, t = this.clock) => this.wind.calm * Math.pow(.5 + .5 * Math.sin(t * .22 - x * .055 - z * .022), 3) };
+    // The driver may take the picture away: after sleep, an update, a change of graphics card. Everything on the card is made again; `refill` brings back what came from files.
+    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; });
+    canvas.addEventListener('webglcontextrestored', async () => { for (const k of ['P', 'sun', 'ms', 'scene', 'hdr2', 'occ', 'occ2', 'mist', 'mir', 'hist', 'blooms', 'next']) this[k] = null; try { this.wake(this.grade); await this.refill?.(); this.lost = false; } catch (e) { console.error(e); this.lost = undefined; } });
+    this.wake(grade);
+  }
+  wake(grade) {
+    const gl = this.gl; this.models = []; this.size = ''; this.poolKey = null; this.envSun = 9; this.pastVP = null;
+    this.hdr = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float')); gl.getExtension('OES_texture_float_linear');
+    this.inst = gl.createBuffer(); this.instCap = 0; this.empty = gl.createVertexArray(); this.parts = gl.createBuffer();
     this.raw = gl.createSampler(); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_COMPARE_MODE, gl.NONE]]) gl.samplerParameteri(this.raw, k, v);
-    this.tiles = gl.createTexture(); this.tex = gl.createTexture(); this.detail = gl.createTexture(); this.icons = gl.createTexture(); this.atlas = [1, 1]; this.water = this.target(320, 320, gl.R8, gl.LINEAR); this.pools = new Uint32Array(321 * 321);
-    this.more = { n: 0, m: new Uint16Array(2048), d: new Float32Array(2048 * 12), t: new Uint32Array(1024), f: new Float32Array(2048 * 12), q: {} }; this.glare = 0; this.moon = null;
+    this.tiles = gl.createTexture(); this.tex = gl.createTexture(); this.detail = gl.createTexture(); this.icons = gl.createTexture(); this.atlas = [1, 1]; this.water = this.target(320, 320, gl.R8, gl.LINEAR);
     this.env = this.target(256, 128, this.hdr ? gl.RGBA16F : gl.RGBA8, gl.LINEAR, 1, true); gl.bindTexture(gl.TEXTURE_2D, this.env.tex[0]); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
     this.lamps = this.target(256, 256, this.hdr ? gl.RGBA16F : gl.RGBA8, gl.LINEAR, 2);
-    this.prints = this.target(2048, 2048, gl.RGBA8, gl.LINEAR); gl.bindTexture(gl.TEXTURE_2D, this.prints.tex[0]); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT); this.treads = []; this.track = null; this.pressb = gl.createBuffer();
-    this.low = this.target(512, 512, this.hdr ? gl.RG16F : gl.RGBA8, gl.LINEAR); this.setGrade(grade); this.noise();
+    this.prints = this.target(2048, 2048, gl.RGBA8, gl.LINEAR); gl.bindTexture(gl.TEXTURE_2D, this.prints.tex[0]); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT); this.track = null; this.pressb = gl.createBuffer();
+    this.low = this.target(512, 512, this.hdr ? gl.RG16F : gl.RGBA8, gl.LINEAR); this.grade = GRADES[grade] ? grade : 'high'; this.wear(this.start(this.grade)); this.noise();
   }
   // A framebuffer with n colour textures (and, if asked, a depth texture).
   target(w, h, fmt, filter, n = 1, mips = false, depth = false) {
@@ -63,13 +70,16 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); return t;
   }
   drop(t) { if (!t) return; const gl = this.gl; for (const x of t.tex || []) gl.deleteTexture(x); if (t.depth) gl.deleteTexture(t.depth); for (const r of t.rb || []) gl.deleteRenderbuffer(r); gl.deleteFramebuffer(t.fb); }
-  setGrade(name) {
-    const gl = this.gl, g = this.g = GRADES[name] || GRADES.high; this.grade = GRADES[name] ? name : 'high'; for (const k in this.P || {}) gl.deleteProgram(this.P[k].p);
-    const D = `#define TAPS ${g.taps}\n#define FIND ${g.find}\n#define AO ${g.ao}\n#define AOTURN ${(g.ao > 9 ? 21.99 : 15.71)}\n#define FOG ${g.fog}\n${g.detail ? '#define DETAIL\n' : ''}${g.mirror ? '#define REFLECT\n' : ''}`, F = S.FULL;
-    const M = '#define TAPS 1\n#define FIND 0\n#define MIRROR\n';
-    this.P = { mesh: prog(gl, S.VS_MESH, S.FS_MESH, D), shadow: prog(gl, S.VS_SHADOW, S.FS_SHADOW), ground: prog(gl, S.VS_GROUND, S.FS_GROUND, D), wire: prog(gl, S.VS_WIRE, S.FS_WIRE), env: prog(gl, F, S.FS_ENV), low: prog(gl, F, S.FS_LOW), lamp: prog(gl, S.VS_LAMP, S.FS_LAMP), fog: prog(gl, F, S.FS_FOG, D), combine: prog(gl, F, S.FS_COMBINE, D), quad: prog(gl, S.VS_QUAD, S.FS_QUAD), print: prog(gl, S.VS_PRINT, S.FS_PRINT), down: prog(gl, F, S.FS_DOWN), up: prog(gl, F, S.FS_UP), film: prog(gl, F, S.FS_FILM) };
-    if (g.ao) { this.P.ao = prog(gl, F, S.FS_AO, D); this.P.blur = prog(gl, F, S.FS_BLUR); } if (g.mirror) this.P.mirror = prog(gl, S.VS_MESH, S.FS_MESH, M); if (g.steady) this.P.steady = prog(gl, F, S.FS_STEADY);
-    for (const k in this.P) ready(gl, this.P[k]);
+  setGrade(name) { this.grade = GRADES[name] ? name : 'high'; this.next = null; if (!this.lost) this.wear(this.start(this.grade)); }
+  // The same, without the wait: the shaders are compiled behind the picture and put on when all of them are ready.
+  prepare(name, done) { if (this.lost || name === this.grade) return done?.(); this.next = { ...this.start(name), done }; }
+  start(name) {
+    const gl = this.gl, g = GRADES[name], F = S.FULL, D = `#define TAPS ${g.taps}\n#define FIND ${g.find}\n#define AO ${g.ao}\n#define AOTURN ${(g.ao > 9 ? 21.99 : 15.71)}\n#define FOG ${g.fog}\n${g.detail ? '#define DETAIL\n' : ''}${g.mirror ? '#define REFLECT\n' : ''}`, M = '#define TAPS 1\n#define FIND 0\n#define MIRROR\n';
+    const P = { mesh: prog(gl, S.VS_MESH, S.FS_MESH, D), shadow: prog(gl, S.VS_SHADOW, S.FS_SHADOW), ground: prog(gl, S.VS_GROUND, S.FS_GROUND, D), wire: prog(gl, S.VS_WIRE, S.FS_WIRE), env: prog(gl, F, S.FS_ENV), low: prog(gl, F, S.FS_LOW), lamp: prog(gl, S.VS_LAMP, S.FS_LAMP), fog: prog(gl, F, S.FS_FOG, D), combine: prog(gl, F, S.FS_COMBINE, D), quad: prog(gl, S.VS_QUAD, S.FS_QUAD), print: prog(gl, S.VS_PRINT, S.FS_PRINT), down: prog(gl, F, S.FS_DOWN), up: prog(gl, F, S.FS_UP), film: prog(gl, F, S.FS_FILM) };
+    if (g.ao) { P.ao = prog(gl, F, S.FS_AO, D); P.blur = prog(gl, F, S.FS_BLUR); } if (g.mirror) P.mirror = prog(gl, S.VS_MESH, S.FS_MESH, M); if (g.steady) P.steady = prog(gl, F, S.FS_STEADY); return { name, P };
+  }
+  wear({ name, P }) {
+    const gl = this.gl, g = GRADES[name]; for (const k in P) ready(gl, P[k]); for (const k in this.P || {}) gl.deleteProgram(this.P[k].p); this.P = P; this.g = g; this.grade = name;
     this.drop(this.sun); this.sun = this.target(g.shadow, g.shadow, 0, gl.LINEAR, 0, false, true); gl.bindTexture(gl.TEXTURE_2D, this.sun.depth); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); this.size = '';
   }
   noise() {
@@ -131,7 +141,7 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, this.detail); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, detail); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   }
   setIcons(canvas, cols, count) { const gl = this.gl; gl.bindTexture(gl.TEXTURE_2D, this.icons); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, canvas); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); this.atlas = [cols, count]; }
-  resize() { const W = this.canvas.clientWidth, H = this.canvas.clientHeight; let d = Math.min(window.devicePixelRatio || 1, 2); d = Math.min(d, Math.sqrt(this.g.pixels / Math.max(1, W * H))) * this.scale; const w = Math.max(16, Math.round(W * d)), h = Math.max(16, Math.round(H * d)); if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; } }
+  resize() { const W = this.canvas.clientWidth, H = this.canvas.clientHeight; let d = Math.min(window.devicePixelRatio || 1, 2); d = Math.min(d, Math.sqrt(this.g.pixels / Math.max(1, W * H))) * this.scale * this.trim; const w = Math.max(16, Math.round(W * d)), h = Math.max(16, Math.round(H * d)); if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; } }
   // Camera set-up; also returns the ground rectangle the view covers, in tiles.
   aim() {
     const c = this.cam, F = c.free, a = this.canvas.width / Math.max(1, this.canvas.height), h = Math.cos(c.tilt) * c.dist, w = c.yaw || 0; const t = F ? F.at : [c.x, c.lift, c.y];
@@ -146,9 +156,10 @@ export class Renderer {
   light(sun, day) {
     const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t), T = day * 6.2832, dim = Math.max(0, 1 - Math.abs(sun - .35) / .35), dusk = dim * dim * (3 - 2 * dim), dawn = day % 1 > .5 ? 1 : 0; this.day = day % 1; this.dawn = dawn;
     // The Sun crosses the whole sky, so shadows swing from one side to the other and stretch at each end; the Moon takes over while the light is weakest.
-    const S = norm([-Math.sin(T) * 1.05 - .12, Math.max(.27, .32 + .60 * Math.max(0, Math.cos(T))), -.42]), M = norm([-.30, .62, -.50]), k = Math.min(1, Math.max(0, sun / .16)); this.sunDir = norm(mix(M, S, k * k * (3 - 2 * k)));
+    const up = Math.max(0, Math.cos(T)), S = norm([-Math.sin(T) * 1.05 - .12 - .40 * up, Math.max(.27, .32 + .60 * up), -.42 + .16 * up]), M = norm([-.30, .62, -.50]), k = Math.min(1, Math.max(0, sun / .16)); this.sunDir = norm(mix(M, S, k * k * (3 - 2 * k)));
     this.sunAt = norm([-Math.sin(T) * 1.05 - .12, .10 + .85 * Math.cos(T) + .12 * dim, -.42]);
-    this.sunCol = mix(mix([.17, .26, .52], [3.75, 3.05, 2.18], sun), dawn ? [3.3, 2.0, 1.30] : [3.7, 1.55, .66], dusk * .72); this.sky = mix(mix([.045, .075, .17], [.27, .37, .56], sun), dawn ? [.40, .44, .60] : [.42, .33, .48], dusk * .45); this.gnd = mix([.022, .026, .045], [.27, .21, .145], sun);
+    this.sunCol = mix(mix([.17, .26, .52], [3.75, 3.05, 2.18], sun), dawn ? [3.3, 2.0, 1.30] : [3.7, 1.55, .66], dusk * .72); { const g = Math.min(1, sun * 3), low = Math.max(0, Math.min(1, (.72 - S[1]) / .42)) * g, e = 1 + (Math.pow(.62 / Math.max(.24, S[1]), .5) - 1) * g; this.sunCol = this.sunCol.map((v, i) => v * e * (1 + low * [.10, -.04, -.26][i])); } // a low Sun is golden, and the ground must not go grey under it
+    this.sky = mix(mix([.045, .075, .17], [.27, .37, .56], sun), dawn ? [.40, .44, .60] : [.42, .33, .48], dusk * .45); this.gnd = mix([.022, .026, .045], [.27, .21, .145], sun);
     this.zen = mix(mix([.010, .018, .062], [.085, .245, .80], sun), dawn ? [.20, .33, .66] : [.17, .17, .44], dusk * .85); this.hor = mix(mix([.055, .090, .20], [1.22, 1.14, 1.02], sun), dawn ? [2.3, 1.45, .86] : [2.5, .92, .30], dusk * .85); this.horA = mix(mix([.040, .068, .165], [.86, .96, 1.10], sun), dawn ? [.66, .54, .66] : [.62, .38, .50], dusk * .85);
     this.night = 1 - sun; this.mistiness = (.011 + .010 * dusk + .014 * this.night) * (dawn ? 1 + 1.6 * Math.max(0, Math.min(1, (.95 - sun) / .4)) * Math.min(1, sun * 5) : 1); this.exposure = .86 + .10 * dusk + .62 * this.night; if (this.glare) { const f = this.glare; this.sky = this.sky.map((v, i) => v + f * [.8, .85, 1][i]); this.glare = 0; }
   }
@@ -233,6 +244,8 @@ export class Renderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.pressb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(d), gl.STREAM_DRAW); this.use(this.P.print); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); this.quads(0, null, -2, this.pressb, d.length / 8); gl.disable(gl.BLEND);
   }
   frame(data, count, table, L, opt) {
+    if (this.lost !== false) { this.more.n = 0; for (const k in this.more.q) this.more.q[k].n = 0; this.treads.length = 0; return; }
+    if (this.next) { const x = this.next, k = this.gl.getExtension('KHR_parallel_shader_compile'); if (!k || Object.values(x.P).every(q => this.gl.getProgramParameter(q.p, k.COMPLETION_STATUS_KHR))) { this.next = null; this.wear(x); x.done?.(); } }
     const gl = this.gl, P = this.P, g = this.g; this.time = opt.time; this.clock += Math.min(opt.dt, .1); this.tick++; this.tris = 0; this.stage = opt.stage; this.light(opt.sun, opt.day); this.hang(); this.buffers(); const W = this.canvas.width, H = this.canvas.height; this.vw = W; this.vh = H;
     this.follow(data, table, opt.dt); this.sorted = this.classed && this.fwd[1] > -.62; if (this.sorted) this.sort(data, table); this.upload(data, count, L);
     // Shadow frustum hugs the visible ground and snaps to texels so edges do not crawl.

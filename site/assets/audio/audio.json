@@ -1,10 +1,10 @@
 {
   "packs": ["sounds.pack"],
   "sounds": {
-    "bed_day": {"file": "bed_day.m4a", "kind": "song", "loopStart": 1.0, "loopEnd": 97.0, "bpm": 80.0, "gain": 0.562, "lufs": -20.0, "peakDb": -6.447812},
-    "bed_deep": {"file": "bed_deep.m4a", "kind": "song", "loopStart": 1.0, "loopEnd": 97.0, "bpm": 60.0, "gain": 0.562, "lufs": -20.0, "peakDb": -6.593749},
-    "bed_tide": {"file": "bed_tide.m4a", "kind": "song", "loopStart": 1.0, "loopEnd": 73.0, "bpm": 80.0, "gain": 0.562, "lufs": -20.000004, "peakDb": -6.598951},
-    "bed_iron": {"file": "bed_iron.m4a", "kind": "song", "loopStart": 1.0, "loopEnd": 97.0, "bpm": 80.0, "gain": 0.562, "lufs": -20.0, "peakDb": -4.646901},
+    "bed_day": {"file": "bed_day.m4a", "kind": "song", "loopStart": 1.0, "loopEnd": 97.0, "bpm": 80.0, "gain": 0.562, "lufs": -20.000002, "peakDb": -6.6320934},
+    "bed_deep": {"file": "bed_deep.m4a", "kind": "song", "loopStart": 1.0, "loopEnd": 97.0, "bpm": 60.0, "gain": 0.562, "lufs": -20.0, "peakDb": -6.485823},
+    "bed_tide": {"file": "bed_tide.m4a", "kind": "song", "loopStart": 1.0, "loopEnd": 73.0, "bpm": 80.0, "gain": 0.562, "lufs": -20.000002, "peakDb": -5.968093},
+    "bed_iron": {"file": "bed_iron.m4a", "kind": "song", "loopStart": 1.0, "loopEnd": 97.0, "bpm": 80.0, "gain": 0.562, "lufs": -20.0, "peakDb": -4.5149536},
     "music_launch": {"file": "music_launch.m4a", "kind": "score", "duration": 52.0, "gain": 1.0, "lufs": -16.001116, "peakDb": -2.0999997},
     "w_gears": {"kind": "works", "loopStart": 0.25, "loopEnd": 6.25, "gain": 0.386, "lufs": -21.72502, "peakDb": -5.985129, "pack": "sounds.pack", "at": 0, "size": 41398},
     "w_fire": {"kind": "works", "loopStart": 0.25, "loopEnd": 6.25, "gain": 0.257, "lufs": -18.18809, "peakDb": -6.0000005, "pack": "sounds.pack", "at": 41398, "size": 41383},

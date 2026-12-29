@@ -82,11 +82,11 @@ uniform sampler2DShadow uShadow; uniform sampler2D uShLow,uMatA,uMatN,uEnv,uLamp
 float cloud(vec2 w){ return mix(.55,1.,smoothstep(.62,.40,textureLod(uMatA,w*.0052+uDrift*vec2(.0016,.0007),0.).r)); }
 float sunlit(vec3 q,vec3 N){ if(uSh.w<=0.||q.x<.002||q.y<.002||q.x>.998||q.y>.998||q.z>1.) return 1.; float nz=max(dot(N,uSunDir),.2); vec2 g=clamp(vec2(dot(N,uSR),dot(N,uSU))/nz,-2.5,2.5)*uSh.y; float r=ign(gl_FragCoord.xy)*6.2832, bias=.014*uSh.y;
 #if TAPS > 6
-  vec2 b=vec2(0.); for(int i=0;i<5;i++) b+=textureLod(uShLow,q.xy+vec2(i==1?1:i==2?-1:0,i==3?1:i==4?-1:0)*.42*uSh.x,0.).rg; if(b.y<.004) return 1.; float w=clamp((q.z-b.x/b.y)/uSh.y*.105,.028,.62);
+  vec2 b=textureLod(uShLow,q.xy,0.).rg*2.; for(int i=0;i<8;i++){ float a=float(i)*.7854+r*.125; b+=textureLod(uShLow,q.xy+vec2(cos(a),sin(a))*((i&1)==0?.72:.40)*uSh.x,0.).rg; } if(b.y<.002) return 1.; float thin=smoothstep(.002,.22,b.y), w=clamp((q.z-b.x/b.y)/uSh.y*.105,.028,.62);
 #else
-  float w=.05;
+  float w=.05, thin=1.;
 #endif
-  float l=0.; for(int i=0;i<TAPS;i++){ vec2 o=vogel(i,TAPS,r)*w; l+=texture(uShadow,vec3(q.xy+o*uSh.x,q.z+dot(g,o)-bias)); } return l/float(TAPS); }
+  float l=0.; for(int i=0;i<TAPS;i++){ vec2 o=vogel(i,TAPS,r)*w; l+=texture(uShadow,vec3(q.xy+o*uSh.x,q.z+dot(g,o)-bias)); } return mix(1.,l/float(TAPS),thin); }
 vec3 env(vec3 d,float r){ return textureLod(uEnv,vec2(atan(d.z,d.x)*.15915494+.5,asin(clamp(d.y,-1.,1.))*.31830989+.5),r*5.5).rgb; }
 // Brass under a blue sky turns green on screen; the eye corrects for that, so metals see a warmer sky.
 vec3 tame(vec3 c,float m){ return mix(c,mix(vec3(lum(c)),c,.35)*vec3(1.10,1.,.86),m); }
@@ -123,13 +123,14 @@ void main(){
   vec4 A=texture(uMatA,op.zy)*w.x+texture(uMatA,op.xz)*w.y+texture(uMatA,op.xy)*w.z; vec4 nx=texture(uMatN,op.zy)*2.-1., ny=texture(uMatN,op.xz)*2.-1., nz=texture(uMatN,op.xy)*2.-1.;
   vec2 gx=mix(nx.rg,nx.ba,stone), gy=mix(ny.rg,ny.ba,stone), gz=mix(nz.rg,nz.ba,stone); vec3 g=w.x*vec3(0.,gx.y,gx.x)+w.y*vec3(gy.x,0.,gy.y)+w.z*vec3(gz.xy,0.);
   vec3 gw=vX*g.x+vY*g.y+cross(vX,vY)*g.z; float big=texture(uMatA,vP.xz*.13+vP.y*.09).r;
-  if(!belt){ float str=mix(mix(.075,.20,metal),1.05,stone)*(1.-sss*.5); vec3 raw=N; N=normalize(N-(gw-dot(gw,N)*N)*str);
+  if(!belt){ float laid=cls==4.?smoothstep(.90,.985,max(abs(on.x),max(abs(on.y),abs(on.z)))):0.; // dressed stone and poured concrete lie flat
+    float str=mix(mix(.075,.20,metal),mix(1.05,.20,laid),stone)*(1.-sss*.5); vec3 raw=N; N=normalize(N-(gw-dot(gw,N)*N)*str);
     // ---- 03 roughness: hand-polished where touched, dull where dust settled.
     rough=clamp(rough+(A.r-.5)*mix(.34,.26,stone)+(big-.5)*.24+A.g*.22*(1.-stone),.10,1.);
     float grime=smoothstep(.22,.95,(1.-ao)*1.1+(A.r-.55)*.7+max(-edge,0.)*.5); base*=mix(vec3(1.),mix(vec3(.62,.51,.40),vec3(.42,.34,.28),metal),grime*.55);
     float cu=metal*smoothstep(1.7,2.6,base.r/max(base.b,.004))*step(base.g,base.r*.92); float patina=cu*smoothstep(.66,.88,A.r*.5+big*.45+(1.-ao)*.34+max(-edge,0.)*.2)*.5; base=mix(base,vec3(.12,.33,.27),patina); metal*=1.-patina*.8; rough=mix(rough,.75,patina);
     float sand=smoothstep(.50,.74,A.r*.55+big*.55)*smoothstep(.45,.95,raw.y)*(1.-uSoft)*.26+smoothstep(.26,.0,vP.y)*smoothstep(.38,.62,A.r)*.30*(1.-uSoft); if(em<.2){ base=mix(base,vec3(.60,.53,.42),sand*.55); metal*=1.-sand*.7; rough=mix(rough,.86,sand); }
-    base*=mix(1.,.80+.40*A.r,mix(.35,1.,stone)); base*=1.-A.b*.42*stone; base=mix(base,mix(base*1.5,vec3(.55),.3),A.g*(1.-stone)*.42);
+    base*=mix(1.,.80+.40*A.r,mix(.35,1.,stone)); base*=1.-A.b*.42*stone*(1.-laid*.8); base*=1.-laid*smoothstep(.60,.72,A.a)*.22; base=mix(base,mix(base*1.5,vec3(.55),.3),A.g*(1.-stone)*.42);
     float worn=smoothstep(.45,.95,edge)*smoothstep(.50,.66,A.r*.8+A.a*.2)*(1.-stone)*(1.-sss); base=mix(base,mix(vec3(.40,.37,.34),base*1.55,metal),worn*.62); rough=mix(rough,.30,worn*.6*metal); metal=mix(metal,.8,worn*.6*step(metal,.3));
   }
   vec3 dv=dFdx(N), du=dFdy(N); rough=sqrt(clamp(rough*rough+min(.5*(dot(dv,dv)+dot(du,du)),.18),0.,1.));
@@ -239,7 +240,7 @@ void main(){ int s=gl_VertexID>>1; float t=float(s)/12.; vec3 p=at(t), d=normali
 const FS_WIRE = HEAD + `in vec3 vN; in float vK; uniform vec3 uSunCol,uSkyCol,uSunDir; out vec4 o; void main(){ vec3 N=normalize(vN*vK+vec3(0.,.6,.8)*sqrt(max(1.-vK*vK,0.))); vec3 b=vec3(.30,.12,.055); float s=pow(max(dot(N,normalize(uSunDir+vec3(0.,.8,.6))),0.),40.); o=vec4(b*(uSunCol*max(dot(N,uSunDir),0.)+uSkyCol*.6)+uSunCol*vec3(1.,.55,.3)*s*1.1,.15); }`;
 
 // A small, smooth map of how high the things are that block the sun; it decides how soft each shadow is.
-const FS_LOW = HEAD + `in vec2 vT; out vec4 o; uniform sampler2D uShRaw; uniform vec2 uPx; void main(){ vec2 s=vec2(0.); for(int y=0;y<6;y++) for(int x=0;x<6;x++){ float d=textureLod(uShRaw,vT+(vec2(x,y)-2.5)*uPx*.4,0.).r; if(d<.9999) s+=vec2(d,1.); } o=vec4(s/36.,0.,1.); }`;
+const FS_LOW = HEAD + `in vec2 vT; out vec4 o; uniform sampler2D uShRaw; uniform vec2 uPx; void main(){ vec2 s=vec2(0.); for(int y=0;y<9;y++) for(int x=0;x<9;x++){ vec2 q=vec2(x,y)-4.; float d=textureLod(uShRaw,vT+q*uPx*.45,0.).r, k=(5.-abs(q.x))*(5.-abs(q.y)); if(d<.9999) s+=vec2(d,1.)*k; } o=vec4(s/625.,0.,1.); }`;
 // Turning depth back into places.
 const VIEW = `uniform sampler2D uDepth; uniform vec3 uEye,uFwd,uRight,uUp; uniform vec4 uCam; // tan x, tan y, near, far
 float far(vec2 u){ float z=textureLod(uDepth,u,0.).r*2.-1.; return 2.*uCam.z*uCam.w/(uCam.w+uCam.z-z*(uCam.w-uCam.z)); }

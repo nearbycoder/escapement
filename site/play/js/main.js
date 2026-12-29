@@ -13,6 +13,7 @@ import { wireCamera, cameraFrame, bareView } from './camera.js';
 import { wireInput, inputFrame, held, brush, aimMouse } from './input.js';
 import { wireSister, sisterFrame } from './sister.js';
 import { carryFrame } from './carry.js';
+import { wireCrabs, crabFrame } from './crabs.js';
 import { wireShell, shellFrame, titleMenu, demo } from './shell.js';
 
 const LISTS = { wire: 260, glow: 261, mark: 262, bar: 263 }; // must match render.blood
@@ -49,7 +50,7 @@ function step(t) {
   const f = G.e.frame([(q[0] + q[2]) / 2, (q[1] + q[3]) / 2, (q[2] - q[0]) / 2 + 1, (q[3] - q[1]) / 2 + 1.5, G.acc % 1, b.mode, b.kind, G.dir, b.x, b.y, b.x1, b.y1, G.playing && G.info && !G.cine ? 1 : 0, cam.dist < 92 ? 1 : 0, own || (G.playing && !G.cine && !b.mode && G.inView !== false && G.hover?.ent) || 0, own ? 1 : 0]);
   const me = f.table[ME * 2]; if (f.table[ME * 2 + 1]) { const d = f.data; G.me = { x: d[me], z: d[me + 2], yaw: d[me + 3], walk: d[me + 4], work: d[me + 5], pose: d[me + 6], phase: d[me + 8], aux: d[me + 9] }; }
   if (G.playing || !G.simTime) G.simTime = (G.simTime ?? 0) + (G.ui.paused() ? 0 : dt * G.speed); G.simTime %= 64;
-  fxFrame(G, dt, f); carryFrame(f); sisterFrame(dt); soundFrame(G, dt, f); bareView(f, LISTS);
+  fxFrame(G, dt, f); carryFrame(f); sisterFrame(dt); crabFrame(dt); soundFrame(G, dt, f); bareView(f, LISTS);
   r.frame(f.data, f.n, f.table, LISTS, { time: G.simTime, dt, sun: G.light?.sun ?? h.sun, day: G.light?.day ?? h.tick / 25200, stage: h.era, cx: b.mode || b.grid ? G.tx : -99, cy: G.ty, grid: b.mode > 0 || b.grid }); G.rms = smooth(G.rms || 0, performance.now() - a, 4, dt); G.fps = smooth(G.fps || 60, 1 / Math.max(.001, dt), 2, dt);
   if (G.playing) G.ui.frame(t, G.drag?.box); pace(t);
 }
@@ -65,4 +66,4 @@ function pace(t) {
 function events(stale) {
   const e = G.e.events(); if (stale && e.length) G.refresh(); for (let i = 0; i + 4 < e.length && i < 200 * 5; i += 5) { const [k, x, y, a, b] = e.slice(i, i + 5), name = EVENTS[k]; if (name) G.emit(name, { x, y, a, b, near: Math.max(0, 1 - Math.hypot(x - G.hud.px, y - G.hud.py) / 60) }); }
 }
-wireFx(G); wireSound(G); wireNotices(G); wireCamera(); wireSister(); wireInput(); Promise.resolve(wireShell()).then(boot).catch(e => G.stuck('boot', e));
+wireFx(G); wireSound(G); wireNotices(G); wireCamera(); wireSister(); wireCrabs(); wireInput(); Promise.resolve(wireShell()).then(boot).catch(e => G.stuck('boot', e));

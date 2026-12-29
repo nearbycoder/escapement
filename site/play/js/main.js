@@ -5,6 +5,7 @@ import { $, smooth } from './util.js';
 import { pref, unpack } from './store.js';
 import { unshuffle } from './pack.js';
 import { G, EVENTS, TPS } from './state.js';
+import { Pace } from './pace.js';
 import { get, image, atlas, tiles, ASSETS } from './load.js';
 import { wireFx, fxFrame } from './fx.js';
 import { wireSound, soundFrame } from './audio.js';
@@ -23,9 +24,9 @@ async function boot() {
   const [wasm, mj, mb, ij, ii, det, ...gr] = await Promise.all([get('escapement.wasm', 'bin', on('w')), get(ASSETS + 'models.json', 'json'), get(ASSETS + 'models.z', 'bin', on('m')), get(ASSETS + 'icons.json', 'json'), image(ASSETS + 'icons.webp'), image(ASSETS + 'ground_detail_n.webp'), ...['salt', 'sand', 'silt', 'reef'].map(k => image(`${ASSETS}ground_${k}.webp`))]);
   say.textContent = 'Setting the hands';
   G.e = await Engine.load(wasm); G.e.start(1); G.d = G.e.json(0);
-  G.gfx = pref.get('gfx', 'auto'); G.r = new Renderer($('view'), G.gfx === 'auto' ? pref.get('gfxAuto', 'high') : G.gfx); G.r.scale = pref.get('scale', 1); G.r.shadows = pref.get('shadows', true); G.r.patterns = pref.get('patterns', false);
-  const miss = G.r.loadModels(mj, unshuffle(await unpack(new Uint8Array(mb)), mj.vertexBytes).buffer, G.d.models, G.d.itemModel, G.d.items.map(i => !i.key ? '' : i.id < 100 ? 'item_' + i.key : /^belt/.test(i.key) ? 'belt_straight' : /^tunnel/.test(i.key) ? 'tunnel_in' : i.key === 'pipe' ? 'pipe_x' : i.key === 'inserter_fast' ? 'inserter' : i.key), G.d.items.map(i => [i.w, i.h])); if (miss.length) console.warn('models missing', miss);
-  G.r.setGround(gr, det); atlas(ij, ii);
+  G.gfx = pref.get('gfx', 'auto'); easy(); G.r = new Renderer($('view'), G.gfx === 'auto' ? pacer.grade : G.gfx); G.r.scale = pref.get('scale', 1); G.r.shadows = pref.get('shadows', true); G.r.patterns = pref.get('patterns', false);
+  const dress = async () => { const miss = G.r.loadModels(mj, unshuffle(await unpack(new Uint8Array(mb)), mj.vertexBytes).buffer, G.d.models, G.d.itemModel, G.d.items.map(i => !i.key ? '' : i.id < 100 ? 'item_' + i.key : /^belt/.test(i.key) ? 'belt_straight' : /^tunnel/.test(i.key) ? 'tunnel_in' : i.key === 'pipe' ? 'pipe_x' : i.key === 'inserter_fast' ? 'inserter' : i.key), G.d.items.map(i => [i.w, i.h])); if (miss.length) console.warn('models missing', miss); G.r.setGround(gr, det); };
+  await dress(); atlas(ij, ii); G.r.refill = async () => { await dress(); G.r.setIcons(G.icons, 16, 224); tiles(true); };
   G.ui = new UI(G); await titleMenu(); if (new URLSearchParams(location.search).has('works')) await demo(); requestAnimationFrame(loop);
 }
 
@@ -53,12 +54,13 @@ function step(t) {
   r.frame(f.data, f.n, f.table, LISTS, { time: G.simTime, dt, sun: G.light?.sun ?? h.sun, day: G.light?.day ?? h.tick / 25200, stage: h.era, cx: b.mode || b.grid ? G.tx : -99, cy: G.ty, grid: b.mode > 0 || b.grid }); G.rms = smooth(G.rms || 0, performance.now() - a, 4, dt); G.fps = smooth(G.fps || 60, 1 / Math.max(.001, dt), 2, dt);
   if (G.playing) G.ui.frame(t, G.drag?.box); pace(t);
 }
-// Pictures are set to the best grade first. A machine that cannot hold 42 frames a second for three seconds gets the next one down, and that is remembered.
-G.setGfx = v => { G.gfx = v; pref.set('gfx', v); G.r.setGrade(v === 'auto' ? pref.get('gfxAuto', 'high') : v); G.slowAt = 0; G.emit('grade', { grade: G.r.grade }); };
+// ---- How good the picture may be (see pace.js)
+let pacer; const easy = () => { pacer = new Pace(pref.get('gfxAuto', 'high'), pref.get('gfxAt', 0)); };
+G.setGfx = v => { G.gfx = v; pref.set('gfx', v); easy(); if (v === 'auto') pacer.settle = performance.now() + 5000; G.r.trim = 1; G.r.setGrade(v === 'auto' ? pacer.grade : v); G.emit('grade', { grade: G.r.grade }); };
 G.on('setting', ({ key, value }) => { if (key === 'patterns') G.r.patterns = value; else if (key === 'shadows') G.r.shadows = value; else if (key === 'scale') G.r.scale = value; });
 function pace(t) {
-  if (G.gfx !== 'auto' || G.r.grade === 'low' || !document.hasFocus()) { G.slowAt = 0; return; } if (t < (G.settle ??= t + 5000) || G.fps >= 42) { G.slowAt = 0; return; } if (!G.slowAt) { G.slowAt = t; return; }
-  if (t - G.slowAt > 3000) { const n = G.r.grade === 'high' ? 'medium' : 'low'; pref.set('gfxAuto', n); G.r.setGrade(n); G.emit('grade', { grade: n }); G.slowAt = 0; G.settle = t + 4000; }
+  if (G.gfx !== 'auto') return; const a = pacer.tick(t, G.fps, document.hasFocus() && !G.r.lost); if (!a) return; if (a.trim) G.r.trim = a.trim; if (a.keep) { pref.set('gfxAuto', a.keep); pref.set('gfxAt', Date.now()); }
+  if (a.grade) G.r.prepare(a.grade, () => { pacer.worn(performance.now()); G.emit('grade', { grade: a.grade }); });
 }
 
 // ---- Tell everyone what the factory did

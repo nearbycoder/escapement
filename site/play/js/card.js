@@ -3,7 +3,7 @@ import { clock, fmt } from './util.js';
 export const W = 1600, H = 1000;
 const INK = '#22303f', INK2 = '#5c6670', STEEL = '#2c4a73', RED = '#b03d27', BRASS = '#b98a35', LINE = '#cbb98f', TAU = Math.PI * 2;
 export const GRADES = [[8 * 3600, 'Chronometer grade'], [12 * 3600, 'Railway grade'], [Infinity, 'Heirloom grade']];
-export const grade = s => GRADES.find(g => s < g[0])[1];
+export const medalOf = s => GRADES.find(g => s < g[0])[1];
 
 const brass = (g, x0, y0, x1, y1) => { const q = g.createLinearGradient(x0, y0, x1, y1); for (const [s, c] of [[0, '#f3dda4'], [.3, '#c79a45'], [.52, '#eacb86'], [.75, '#a97c2c'], [1, '#7d5a1d']]) q.addColorStop(s, c); return q; };
 function text(g, s, x, y, font, fill, align = 'left', space = 0) { g.font = font; g.fillStyle = fill; g.textAlign = align; g.letterSpacing = space + 'px'; g.fillText(s, x + (align === 'center' ? space / 2 : align === 'right' ? space : 0), y); g.letterSpacing = '0px'; return g.measureText(s).width; }
@@ -56,7 +56,7 @@ export async function certificate(d) {
   L.forEach(([s, w], i) => { const y = ly + i * step, last = i === L.length - 1; g.fillStyle = '#f9f3e5'; g.beginPath(); g.arc(tx, y - 6, 8, 0, TAU); g.fill(); g.fillStyle = last ? RED : BRASS; g.beginPath(); g.arc(tx, y - 6, last ? 6 : 4.5, 0, TAU); g.fill(); text(g, typeof s === 'number' ? `${s / 3600 | 0}h ${String((s / 60 | 0) % 60).padStart(2, '0')}m` : s, tx - 20, y, '500 17px Jost', INK2, 'right'); text(g, w, tx + 20, y, `${last ? 500 : 400} 19px Jost`, last ? RED : INK); });
   // Seal and chart.
   if (d.map) { const s = 150, x = rx + rw - s + 4, y = 778; const at = engraving(g, d.map, x, y, s, 5); g.strokeStyle = brass(g, x, y, x + s, y + s); g.lineWidth = 7; g.beginPath(); g.arc(x + s / 2, y + s / 2, s / 2, 0, TAU); g.stroke(); g.strokeStyle = '#6b4c17'; g.lineWidth = 1; g.beginPath(); g.arc(x + s / 2, y + s / 2, s / 2 + 3.6, 0, TAU); g.stroke(); if (d.cradle) { const [u, v] = at(...d.cradle); g.save(); g.beginPath(); g.arc(x + s / 2, y + s / 2, s / 2 - 3, 0, TAU); g.clip(); g.strokeStyle = RED; g.setLineDash([3, 4]); g.lineWidth = 2; g.beginPath(); g.moveTo(u, v); g.quadraticCurveTo(u + 4, v - 50, u + 26, v - 150); g.stroke(); g.setLineDash([]); g.fillStyle = RED; g.beginPath(); g.arc(u, v, 4, 0, TAU); g.fill(); g.restore(); } text(g, 'The seabed', x - 20, y + 74, '400 17px Jost', INK2, 'right'); text(g, 'as it was left', x - 20, y + 96, '400 17px Jost', INK2, 'right'); }
-  medal(g, px + pw - 42, py + ph - 66, 104, d.secs, grade(d.secs));
+  medal(g, px + pw - 42, py + ph - 66, 104, d.secs, medalOf(d.secs));
   g.fillStyle = LINE; g.fillRect(px, 862, pw, 1); text(g, d.words, px, 902, fit(g, d.words, 27, pw), INK); 
   return c;
 }

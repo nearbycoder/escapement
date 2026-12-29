@@ -1,12 +1,29 @@
 /* When a shot has the camera, and when the player looks up */
 #hud,#toasts,#tip{transition:opacity .25s}
-.film #hud,.film #toasts,.film #tip,.film #panels,.looking #hud,.looking #tip{opacity:0;pointer-events:none}
-.film #hud>*,.looking #hud>*,.film #hud *,.looking #hud *{pointer-events:none!important}
+.film #hud,.film #toasts,.film #tip,.film #panels,.looking #hud,.looking #tip,.looking #toasts{opacity:0}
+.film #hud *,.looking #hud *,.film #panels *{pointer-events:none!important}
 .film #view{cursor:none}
-/* the launch */
-#cine{position:fixed;inset:0;z-index:40;display:flex;flex-direction:column;justify-content:space-between;pointer-events:none}
-#cine::before,#cine::after{content:"";height:12vh;background:#10161c}
-#cine .say{position:absolute;left:0;right:0;bottom:0;height:12vh;display:grid;place-items:center;text-align:center;font:400 clamp(20px,2.6vw,34px)/1.2 Federo,serif;color:#fff7e4;text-shadow:0 2px 14px #10161ccc}
+#cine{--bar:11vh;position:fixed;inset:0;z-index:40;pointer-events:none;overflow:hidden}
+#cine>i{position:absolute;left:0;right:0;background:#10161c}
+#cine>.top,#cine>.foot{height:var(--bar);transition:transform .38s cubic-bezier(.3,.7,.3,1)}
+#cine>.top{top:0;transform:translateY(-101%)}
+#cine>.foot{bottom:0;transform:translateY(101%)}
+#cine.on>.top,#cine.on>.foot{transform:none}
+#cine>.dark{inset:0;background:#05080c}
+#cine .say{position:absolute;left:0;right:0;bottom:0;height:var(--bar);display:grid;place-items:center;text-align:center;font:400 clamp(19px,2.5vw,33px)/1.2 Federo,serif;color:#fff7e4;animation:say .5s .16s cubic-bezier(.2,.7,.3,1) backwards}
+#cine .say.out{opacity:0;transition:opacity .16s}
+@keyframes say{from{opacity:0;letter-spacing:.06em}}
+@keyframes from-left{from{translate:-60px 0;opacity:0}}
+@keyframes from-right{from{translate:60px 0;opacity:0}}
+@keyframes from-top{from{translate:0 -60px;opacity:0}}
+@keyframes from-foot{from{translate:0 80px;opacity:0}}
+.arrive #goal{animation:from-left .42s .12s cubic-bezier(.2,.9,.3,1.12) backwards}
+.arrive #chrono{animation:from-right .42s .26s cubic-bezier(.2,.9,.3,1.08) backwards}
+.arrive #study{animation:from-top .42s .4s cubic-bezier(.2,.9,.3,1.12) backwards}
+.arrive #bar{animation:from-foot .42s .54s cubic-bezier(.2,.9,.3,1.12) backwards}
+#cine .hold{position:absolute;right:28px;bottom:0;height:var(--bar);display:flex;align-items:center;gap:10px;color:#cfd3d0;font-size:15px;opacity:0;transition:opacity .2s}
+#cine .hold.on{opacity:1}
+#cine .hold::before{content:"";width:22px;height:22px;border-radius:50%;background:conic-gradient(var(--brass2) calc(var(--h,0)*1%),#ffffff2e 0);-webkit-mask:radial-gradient(circle,transparent 7px,#000 8px);mask:radial-gradient(circle,transparent 7px,#000 8px)}
 #cine .end{position:absolute;inset:0;background:#10161c;color:#f4ecda;display:grid;place-items:center;pointer-events:auto;animation:fade 2.4s}
 @keyframes fade{from{opacity:0}}
 #cine .end div{max-width:640px;text-align:center;padding:20px}

@@ -553,9 +553,41 @@ fn craft_json(g: Game, mut b: std.bytes.Bytes) {
     } ?? 0
 }
 
+fn two(mut b: std.bytes.Bytes, v: u64) { b.push_byte((v % 256).to_u8()); b.push_byte((v / 256 % 256).to_u8()) }
+/// Everything built, in 16-bit numbers. A head of four counts, then:
+/// buildings (kind + turn * 256 + status * 1024, x, y, recipe, what the two lanes carry, how full a belt is or which net, use in thousandths),
+/// wires (both ends in half tiles, net), wrecks (x, y, open + seen * 2), nets (how well fed in thousandths, kW made low and high, kW wanted low and high).
+fn chart_works(g: Game, mut b: std.bytes.Bytes) {
+    let n: u64 = 0
+    for e in g.ents { if e.kind != 0 { n = n + 1 } }
+    two(mut b, n); two(mut b, g.wires.len()); two(mut b, g.wrecks.len()); two(mut b, g.pnets.len())
+    for i in 0u64..g.ents.len() {
+        let e = g.ents[i]
+        if e.kind == 0 { continue }
+        two(mut b, e.kind + e.d * 256 + e.status * 1024); two(mut b, e.x.to_u64()); two(mut b, e.y.to_u64()); two(mut b, e.recipe)
+        if beltlike(g.db.kinds[e.kind].class) {
+            let q = g.belts[e.sub]
+            two(mut b, (if q.n[0] > 0 { q.it[0] } else { 0 }) + (if q.n[1] > 0 { q.it[4] * 256 } else { 0 })); two(mut b, q.n[0] + q.n[1])
+        } else { two(mut b, 0); two(mut b, e.pnet) }
+        two(mut b, (use_of(g, i) * 1000.0).to_u64())
+    }
+    for w in g.wires {
+        for i in [w.a, w.b] { let e = g.ents[i]; let f = foot(g.db.kinds[e.kind], e.d); two(mut b, uu(e.x * 2 + f.0)); two(mut b, uu(e.y * 2 + f.1)) }
+        two(mut b, g.ents[w.a].pnet)
+    }
+    for w in g.wrecks { two(mut b, uu(w.x)); two(mut b, uu(w.y)); two(mut b, (if w.open { 1 } else { 0 }) + (if w.seen { 2 } else { 0 })) }
+    for p in g.pnets { two(mut b, (p.sat * 1000.0).to_u64()); let m = p.made.to_u64(); let w = p.demand.to_u64(); two(mut b, m); two(mut b, m / 65536); two(mut b, w); two(mut b, w / 65536) }
+}
+/// The ground, whatever stands on it: three bytes a tile (kind + growth * 8, ore, richness), then the cells walked past.
+fn chart_ground(g: Game, mut b: std.bytes.Bytes) {
+    for t in 0u64..g.ground.len() { b.push_byte(g.ground[t] + g.deco[t] * 8); b.push_byte(g.ore[t]); b.push_byte(g.rich[t]) }
+    for c in g.seen { b.push_byte(c) }
+}
+
 /// Prepares a text or byte result and returns its length; `es_take` copies it out.
 /// what: 0 data, 1 hud, 2 building a, 3 tile a b, 4 research, 5 statistics, 6 history of item a, 7 crafting, 8 save, or who makes and uses item a,
-/// 9 clipboard, 10 map, 12 a building in hand (kind | turn << 8) at a spot (x | y << 9), 13 every place with trouble of kind a
+/// 9 clipboard, 10 map, 12 a building in hand (kind | turn << 8) at a spot (x | y << 9), 13 every place with trouble of kind a,
+/// 20 the works for the chart (a 0) or the ground under them (a 1)
 @export("es_ask") pub fn es_ask(h: u64, what: u32, a: i32, c: i32) -> u32 {
     std.hot.try_with_box_mut<Session, u32>(h) { mut s =>
         s.out.clear()
@@ -574,6 +606,7 @@ fn craft_json(g: Game, mut b: std.bytes.Bytes) {
         }
         else if what == 12 { let p = uu(a.to_i64()); let q = uu(c.to_i64()); spot_json(s.g, p % 256, p / 256 % 4, (q % 512).to_i64(), (q / 512).to_i64(), mut s.out) }
         else if what == 13 { trouble_json(s.g, uu(a.to_i64()), mut s.out) }
+        else if what == 20 { if a == 1 { chart_ground(s.g, mut s.out) } else { chart_works(s.g, mut s.out) } }
         else if what == 10 {
             for t in 0u64..s.g.ground.len() {
                 let o = s.g.occ[t]

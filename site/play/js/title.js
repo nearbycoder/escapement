@@ -27,7 +27,7 @@ export async function titleMenu() {
 // Behind the title is the newest game that can be read, or the finished works. It runs, but nothing it does is kept.
 let on = false, slow = 0;
 async function behind(list) {
-  on = false; let ok = false; for (const g of list) { const r = await saves.best(g.key, raw => !!G.e.load(raw)); if (G.playing) return; if (r && (r.meta?.built || 0) > 40) { ok = true; break; } }
-  if (!ok) try { ok = !!G.e.load(await unpack(new Uint8Array(await get('works.esc', 'bin')))); } catch { G.e.start(7); } if (G.playing) return; G.refresh(); G.r.cam.x = G.hud.px; G.r.cam.y = G.hud.py; tiles(true); on = ok;
+  on = false; let ok = false; for (const g of list) { const r = await saves.best(g.key, raw => !G.playing && !!G.e.load(raw)); if (G.playing) return; if (r && (r.meta?.built || 0) > 40) { ok = true; break; } }
+  if (!ok) try { const raw = await unpack(new Uint8Array(await get('works.esc', 'bin'))); if (G.playing) return; ok = !!G.e.load(raw); } catch { if (!G.playing) G.e.start(7); } if (G.playing) return; G.refresh(); G.r.cam.x = G.hud.px; G.r.cam.y = G.hud.py; tiles(true); on = ok;
 }
 export function wireTitle() { }

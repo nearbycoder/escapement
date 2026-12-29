@@ -80,13 +80,8 @@ export class Tree {
   }
   // Everything still to be learned before this one, in the order the rules would take it.
   chain(i) { const S = this.st, T = this.G.d.techs, c = []; const go = k => { if (S[k][1] || c.includes(k)) return; for (const p of T[k].pre) go(p); if (!c.includes(k)) c.push(k); }; if (i >= 0) { for (const p of T[i].pre) go(p); c.push(i); } return c; }
-<<<<<<< ours
   lock(c) { const T = this.G.d.techs, e = Math.max(...c.map(i => T[i].era)); return e >= 3 && this.G.hud.era < e - 2 ? e : 0; }
-  want() { const G = this.G; if (this.goal < 0) return; G.refresh(); const q = G.hud.queue; if (q.includes(this.goal) || G.e.json(4)[this.goal][1]) { this.goal = -1; return; } if (q.length < 12) G.do(12, this.goal); }
-=======
-  lock(c) { const T = this.G.d.techs, e = Math.max(...c.map(i => T[i].era)); return e >= 3 && this.G.hud.stage < e - 2 ? e : 0; }
   want() { const G = this.G; if (this.goal < 0) return; G.refresh(); const q = G.hud.queue; if (q.includes(this.goal) || G.e.json(4)[this.goal][1]) { this.aim(-1); return; } if (q.length < 12) G.do(12, this.goal); }
->>>>>>> theirs
 
   // ---- Opening
   show() {
@@ -97,21 +92,12 @@ export class Tree {
     if (this.sel < 0 || this.st[this.sel][0] === 1) { const q = G.hud.queue[0]; this.sel = q ?? this.st.findIndex(a => a[0] === 0); }
     this.fitTo(); const home = this.home(); if (!this.seen) { this.seen = true; this.v.put(0, 0, still() ? home : Math.max(this.v.min, this.whole() * .92)); if (!still()) { this.enter = performance.now(); this.v.trip = null; this.v.fly(0, 0, home, 1150, false); } } else { const news = this.st.map((_, i) => i).filter(i => this.st[i][1] > this.old[i]); if (news.length) this.frameUp(news, .85); }
     wire(c, this.v, { hover: (x, y) => this.point(x, y), tap: (x, y, e) => this.tap(x, y, e), alt: (x, y) => { const h = this.at(x, y); if (h >= 0) this.toggle(h); } });
-<<<<<<< ours
-    this.hot = -1; this.sig = ''; this.t0 = performance.now(); this.ui.live = () => { const q = G.hud.queue, s = q.join() + '|' + G.hud.ndone + '|' + G.hud.era + '|' + G.hud.labs; if (s !== this.sig || this.dirty) { this.dirty = false; this.sig = s; this.refresh(); this.detail(); this.queue(); this.plates = [...this.root.querySelectorAll('.top,.q,.zoom')].map(e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; }); } this.tick(); }; this.ui.live();
+    this.hot = -1; this.sig = ''; this.t0 = performance.now(); this.ui.live = () => { const q = G.hud.queue, s = q.join() + '|' + G.hud.ndone + '|' + G.hud.era + '|' + G.hud.labs; if (s !== this.sig || this.dirty) { this.dirty = false; this.sig = s; this.refresh(); this.detail(); this.queue(); this.plates = [...this.root.querySelectorAll('.top,.q,.zoom')].map(e => { const b = e.getBoundingClientRect(), k = this.c.clientWidth / this.c.getBoundingClientRect().width || 1; return [b.left * k, b.top * k, b.right * k, b.bottom * k]; }); } this.tick(); }; this.ui.live();
     this.keys ??= e => this.key(e); removeEventListener('keydown', this.keys, true); addEventListener('keydown', this.keys, true); cancelAnimationFrame(this.raf); const run = t => { if (!this.root.isConnected || !this.c.isConnected) { removeEventListener('keydown', this.keys, true); return; } this.raf = requestAnimationFrame(run); try { this.frame(t); } catch (x) { console.error(x); } }; this.raf = requestAnimationFrame(run); this.frame(performance.now());
   }
   whole() { const v = this.v; return Math.min(v.h - 40, v.w - 60) / 2 / this.out; }
   home() { const G = this.G, era = Math.min(7, G.hud.era + (G.hud.ndone < 26 ? 1 : 2)); const v = this.v, r = this.ring[Math.min(8, era + 1)] + 60; return Math.max(this.whole(), Math.min(1.15, Math.min(v.h - 60, v.w - 40) / 2 / r)); }
-  fitTo() { const w = this.root.clientWidth || innerWidth, h = this.root.clientHeight || innerHeight, v = this.v; v.w = w > 1000 ? w - 350 : w; v.h = w > 760 ? h - 92 : h * .56; v.cx = v.w / 2 + (w > 1000 ? 8 : 0); v.cy = v.h / 2 + (w > 760 ? 8 : 0); v.min = Math.max(.1, Math.min(.2, this.whole() * .86)); const m = this.R; v.reach = [-m, -m, m, m]; this.ink.fit(w, h); this.W = w; this.H = h; }
-=======
-    this.hot = -1; this.sig = ''; this.t0 = performance.now(); this.ui.live = () => { const q = G.hud.queue, s = q.join() + '|' + G.hud.ndone + '|' + G.hud.stage + '|' + G.hud.labs; if (s !== this.sig || this.dirty) { this.dirty = false; this.sig = s; this.refresh(); this.detail(); this.queue(); this.plates = [...this.root.querySelectorAll('.top,.q,.zoom')].map(e => { const b = e.getBoundingClientRect(), k = this.c.clientWidth / this.c.getBoundingClientRect().width || 1; return [b.left * k, b.top * k, b.right * k, b.bottom * k]; }); } this.tick(); }; this.ui.live();
-    this.keys ??= e => this.key(e); removeEventListener('keydown', this.keys, true); addEventListener('keydown', this.keys, true); cancelAnimationFrame(this.raf); const run = t => { if (!this.root.isConnected || !this.c.isConnected) { removeEventListener('keydown', this.keys, true); return; } this.raf = requestAnimationFrame(run); try { this.frame(t); } catch (x) { console.error(x); } }; this.raf = requestAnimationFrame(run); this.frame(performance.now());
-  }
-  whole() { const v = this.v; return Math.min(v.h - 40, v.w - 60) / 2 / this.out; }
-  home() { const G = this.G, era = Math.min(7, G.hud.stage + (G.hud.ndone < 26 ? 1 : 2)); const v = this.v, r = this.ring[Math.min(8, era + 1)] + 60; return Math.max(this.whole(), Math.min(1.15, Math.min(v.h - 60, v.w - 40) / 2 / r)); }
   fitTo() { const was = this.W ? this.whole() : 0, w = this.root.clientWidth || innerWidth, h = this.root.clientHeight || innerHeight, v = this.v; v.w = w > 1000 ? w - 350 : w; v.h = w > 760 ? h - 92 : h * .56; v.cx = v.w / 2 + (w > 1000 ? 8 : 0); v.cy = v.h / 2 + (w > 760 ? 8 : 0); v.min = Math.max(.1, Math.min(.2, this.whole() * .86)); const m = this.R; v.reach = [-m, -m, m, m]; this.ink.fit(w, h); this.W = w; this.H = h; if (was && Math.abs(this.whole() / was - 1) > .02) v.put(v.x, v.y, v.z * this.whole() / was); }
->>>>>>> theirs
 
   // The enamel plates that lie over the glass.
   dress(w) {

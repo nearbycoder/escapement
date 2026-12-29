@@ -67,7 +67,7 @@ function outlook() { const m = G.map, x0 = F.x, y0 = F.y; if (!m) return 0; let 
 function glance(dt) {
   if (L.on && (G.cine || !G.playing || G.ui.open)) look(false); L.p = calm.matches ? +L.on : clamp(L.p + dt / (L.on ? .35 : -.30), 0, 1); if (L.p <= 0) return; const e = L.on ? out(L.p) : 1 - out(1 - L.p);
   L.px += (clamp((G.mx - L.mx) / innerWidth, -.5, .5) - L.px) * (1 - Math.exp(-5 * dt)); L.py += (clamp((G.my - L.my) / innerHeight, -.5, .5) - L.py) * (1 - Math.exp(-5 * dt)); // the pointer turns the head
-  const c = G.r.cam, w = L.yaw, size = moonSize(); setView(blend(playing(), { eye: [c.x - Math.sin(w) * 22, 7, c.y + Math.cos(w) * 22], yaw: w + L.px * .5, pitch: .035 - L.py * .25, fov: .75 }, e)); G.r.moon = moonMix(moonAt(w + .13, size + .055, size), e);
+  const c = G.r.cam, w = L.yaw, size = moonSize(); setView(blend(playing(), { eye: [c.x - Math.sin(w) * 22, 7, c.y + Math.cos(w) * 22], yaw: w + L.px * .5, pitch: .035 - L.py * .25, fov: .75 }, e)); G.r.moon = moonMix(moonAt(w + .11, size * .94 + .035, size), e);
 }
 
 // ---- Knocks. A kick is one push that springs back; a rumble is a shudder that dies away. Neither is ever added to where the camera is.

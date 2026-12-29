@@ -15,7 +15,7 @@ function running(dt) {
 // A ring of bright dust, for a moment too small to shake the works.
 function crown(x, z, n, c, v = 2.6) { for (let j = 0; j < n; j++) { const a = j / n * TAU; matter({ glow: 1, x: x + cos(a) * .3, y: .12, z: z + sin(a) * .3, vx: cos(a) * v, vy: .7, vz: sin(a) * v, fall: 1.2, size: .06, grow: -.05, life: .6, r: c[0], g: c[1], b: c[2], a: .7, drag: .93 }); } }
 // Turnings of brass thrown up like confetti: they flash as they spin, fall slowly and lie a while.
-function turnings(x, y, z, n, out = 2, up = 5) { for (let j = 0; j < n; j++) { const a = random() * TAU, s = out * (.3 + random()), k = .75 + random() * .6, red = random() < .18; matter({ shape: 1, x, y, z, vx: cos(a) * s, vy: up * (.5 + random() * .7), vz: sin(a) * s, fall: 3.6, drag: .975, drift: .5, bounce: .2, spin: either(20), size: .07 + random() * .06, life: 2.2 + random() * 1.6, r: (red ? .80 : BRASS[0]) * k, g: (red ? .24 : BRASS[1]) * k, b: (red ? .17 : BRASS[2]) * k }); } }
+function turnings(x, y, z, n, out = 2, up = 5) { for (let j = 0; j < n; j++) { const a = random() * TAU, s = out * (.3 + random()), k = .75 + random() * .6, red = random() < .18; matter({ shape: 1, x, y, z, vx: cos(a) * s, vy: up * (.5 + random() * .7), vz: sin(a) * s, fall: 3.6, drag: .975, drift: .5, bounce: .2, spin: either(20), size: .04 + random() * .045, life: 2.2 + random() * 1.6, r: (red ? .80 : BRASS[0]) * k, g: (red ? .24 : BRASS[1]) * k, b: (red ? .17 : BRASS[2]) * k }); } }
 
 // ---- Learned: every observatory answers with a shaft of light, and the news runs out from the nearest one.
 function learned() {
@@ -27,7 +27,7 @@ function shaft(x, z, c, s = 1, delay = 0) { for (let j = 0; j < 22; j++) matter(
 // ---- A ring of the Ark is finished.
 function staged({ x, y: z, a }) {
   const h = [0, 3, 5.6, 8.2, 10.7, 12.4, 16.2][a] || 6; G.r.flash(.6); for (let k = 0; k < 3; k++) wave(x, z, { reach: 70 - k * 12, speed: 26, c: [GOLD, ROSE, GOLD][k], delay: k * .3, lift: k ? .05 : .12 });
-  for (let j = 0; j < 12; j++) { const q = j / 12 * TAU, X = x + cos(q) * 3.1, Z = z + sin(q) * 3.1; for (let k = 0; k < 6; k++) matter({ x: X, y: .4, z: Z, vx: cos(q) * (1.4 + random()), vy: 1.6 + random() * 2, vz: sin(q) * (1.4 + random()), size: .3, grow: 1.1, life: 1.6 + random() * 1.4, delay: k * .09, r: .96, g: .96, b: .96, a: .42, drag: .95, drift: .6 }); }
+  for (let j = 0; j < 150; j++) { const q = random() * TAU, R = 2.7 + random() * .7, s = .6 + random() * 2.2; matter({ x: x + cos(q) * R, y: .15 + random() * .5, z: z + sin(q) * R, vx: cos(q) * s, vy: .5 + random() * 2.4, vz: sin(q) * s, size: .22 + random() * .2, grow: .8 + random() * .7, life: 1.2 + random() * 1.6, delay: random() * .7, r: .93, g: .92, b: .90, a: .10 + random() * .16, drag: .955, drift: .7 }); }
   turnings(x, h, z, 70, 3.4, 5); sparks(x, h, z, 46, { out: 5, up: 5, size: .045, life: .9, long: 6 }); for (let j = 0; j < 14; j++) { const q = random() * TAU; glint(x + cos(q) * 1.6, h * (.4 + random() * .6), z + sin(q) * 1.6, 2, GOLD, .35, random() * 1.6); } light(x, h * .5, z, 16, GOLD, 2, 1.6);
 }
 

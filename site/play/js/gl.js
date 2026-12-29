@@ -278,15 +278,15 @@ export class Renderer {
     this.use(P.quad); this.common(P.quad); gl.uniform2f(P.quad.u.uAtlas, this.atlas[0], this.atlas[1]); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); this.quads(L.bar, table, 2); this.quads(L.mark, table, 1); gl.disable(gl.BLEND); gl.depthMask(true); gl.bindVertexArray(null); for (let i = 0; i < 16; i++) gl.bindSampler(i, null);
   }
   film() { this.full(this.P.film, null, { uSrc: this.hdr2.tex[0], uBloom: this.blooms[0].tex[0] }, x => this.gl.uniform1f(x.uGlow, .17 + .12 * this.night)); }
-  // Particles: {x,y,z,vx,vy,vz,size,grow,life,r,g,b,a,drag,fall,glow,delay,drift (how fast the wind takes it)} and shape 0 a puff, 1 a sharp chip (spin, bounce), 2 a streak along its flight (long).
-  spark(p) { if (this.particles.length < 2400) this.particles.push(Object.assign({ vx: 0, vy: 0, vz: 0, size: .1, grow: 0, life: 1, r: 1, g: 1, b: 1, a: 1, drag: .98, fall: 0, glow: 0, shape: 0, delay: 0, bounce: 0, spin: 0, drift: 0, turn: Math.random() * 6.28, long: 3 }, p, { max: p.life || 1 })); }
+  // Particles: {x,y,z,vx,vy,vz,size,grow,life,r,g,b,a,drag,fall,glow,delay,drift (how fast the wind takes it)} and shape 0 a puff, 1 a chip (spin, bounce; leaf 1 for a petal), 2 a streak along its flight (long).
+  spark(p) { if (this.particles.length < 2400) this.particles.push(Object.assign({ vx: 0, vy: 0, vz: 0, size: .1, grow: 0, life: 1, r: 1, g: 1, b: 1, a: 1, drag: .98, fall: 0, glow: 0, shape: 0, delay: 0, bounce: 0, spin: 0, drift: 0, turn: Math.random() * 6.28, seed: Math.random(), leaf: 0, long: 3 }, p, { max: p.life || 1 })); }
   drawParticles(dt) {
     const a = this.particles; if (!a.length) return; const D = this.pdata ??= new Float32Array(2400 * 12); let n = 0;
     for (let i = a.length - 1; i >= 0; i--) {
       const p = a[i]; if (p.delay > 0) { p.delay -= dt; continue; } p.life -= dt; if (p.life <= 0) { a[i] = a[a.length - 1]; a.pop(); continue; } const h = Math.pow(p.drag, dt * 60); p.vy -= p.fall * dt; p.vx *= h; p.vz *= h; if (p.drift) { const w = this.wind, k = Math.min(1, p.drift * dt), g = 1 + 2.4 * w.gust(p.x, p.z); p.vx += (w.x * g - p.vx) * k; p.vz += (w.z * g - p.vz) * k; } p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.size += p.grow * dt; p.turn += p.spin * dt;
       const low = p.shape === 1 ? p.size * .5 : .03; if (p.y < low) { p.y = low; if (p.vy < 0) { if (p.bounce && p.vy < -.8) { p.vy *= -p.bounce; p.vx *= .6; p.vz *= .6; p.spin *= .6; } else { p.vy = 0; if (p.shape === 1) { p.vx *= .8; p.vz *= .8; p.spin = 0; } } } }
       const t = p.life / p.max, f = p.shape ? Math.min(1, t * 5) : Math.min(1, (1 - t) * 6) * Math.min(1, t * 2), o = n++ * 12; D[o] = p.x; D[o + 1] = p.y; D[o + 2] = p.z; D[o + 3] = p.size; D[o + 4] = p.r; D[o + 5] = p.g; D[o + 6] = p.b; D[o + 7] = p.a * f * (p.glow ? -1 : 1);
-      if (p.shape === 2) { const v = Math.hypot(p.vx, p.vy, p.vz) || 1; D[o + 8] = p.vx / v; D[o + 9] = p.vy / v; D[o + 10] = p.vz / v; D[o + 11] = -p.long; } else { D[o + 8] = p.turn; D[o + 9] = D[o + 10] = 0; D[o + 11] = p.shape; }
+      if (p.shape === 2) { const v = Math.hypot(p.vx, p.vy, p.vz) || 1; D[o + 8] = p.vx / v; D[o + 9] = p.vy / v; D[o + 10] = p.vz / v; D[o + 11] = -p.long; } else { D[o + 8] = p.turn; D[o + 9] = p.leaf; D[o + 10] = p.seed; D[o + 11] = p.shape; }
     }
     if (!n) return; const gl = this.gl; gl.bindBuffer(gl.ARRAY_BUFFER, this.parts); gl.bufferData(gl.ARRAY_BUFFER, D.subarray(0, n * 12), gl.STREAM_DRAW); this.quads(0, null, 3, this.parts, n, 12);
   }

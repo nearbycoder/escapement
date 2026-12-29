@@ -2,7 +2,7 @@ import { G } from './state.js';
 import { look, kitFrame, kitClear, remember } from './fxkit.js';
 import { setDown, removed, seatFrame, seatClear } from './fxseat.js';
 import { wireHarvest, harvestFrame, harvestClear } from './fxharvest.js';
-import { worksFrame } from './fxworks.js';
+import { worksFrame, lit } from './fxworks.js';
 import { wireSky, skyFrame, skyClear } from './fxsky.js';
 import { wireJoy, joyFrame, joyClear } from './fxjoy.js';
 import { stepFrame } from './fxstep.js';
@@ -12,6 +12,6 @@ import { stepFrame } from './fxstep.js';
 //   fxharvest  blows, falling trees, what hops into the pack          fxworks    smoke, steam, sparks and dust of machines
 //   fxstep     boots, belts, wind over the sand                       fxsky      moonfall, gulls, moths
 //   fxjoy      light running through the works, the launch
-export function wireFx() { G.on('placed', setDown); G.on('removed', removed); wireHarvest(); wireSky(); wireJoy(); G.on('begin', () => { kitClear(); seatClear(); harvestClear(); skyClear(); joyClear(); }); }
+export function wireFx() { G.on('placed', setDown); G.on('removed', removed); G.on('lit', lit); wireHarvest(); wireSky(); wireJoy(); G.on('begin', () => { kitClear(); seatClear(); harvestClear(); skyClear(); joyClear(); }); }
 // Every frame, from the lists the renderer is about to draw.
 export function fxFrame(_, dt, f) { look(f, dt); joyFrame(dt); harvestFrame(dt); seatFrame(dt); worksFrame(); skyFrame(dt); if (G.playing) stepFrame(dt); kitFrame(dt); remember(); }

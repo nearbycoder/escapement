@@ -1,6 +1,6 @@
 import { G } from './state.js';
 import { brush } from './input.js';
-import { ITEM, STRIDE, MARKS, instant, unit, calmly, lastSeen, skirt, puff, glint, hop } from './fxkit.js';
+import { ITEM, STRIDE, MARKS, instant, unit, calmly, lastSeen, matter, skirt, puff, hop } from './fxkit.js';
 const { sin, cos, exp, min, max, abs, floor, hypot, ceil, PI } = Math;
 // Building by hand. What is held floats over its place; put down, it drops, sinks a hair, comes back and clicks round home.
 // Taken apart, it lifts out, folds up and hops into the pack with everything that was in it.
@@ -30,7 +30,7 @@ function seating(dt) {
 function landed(s) {
   const big = s.w * s.h; skirt(s.x, s.z, s.w, s.h, ceil((s.belt ? 4 : 10 + (s.w + s.h) * 6) * s.thin), s.belt ? .7 : 1 + big * .015, s.belt ? .2 : .34);
   // The last light of the drop runs along the brass.
-  if (!s.belt && s.thin > .5) { const y = min(.9, .17 + .02 * big), n = 7; for (let j = 0; j < n; j++) glint(s.x + s.w * (-.46 + .92 * j / (n - 1)), y, s.z + s.h * .47, .42 + s.w * .10 + .25 * sin(j / (n - 1) * PI), [1, .84, .5], .075, .04 + j * .022); }
+  if (!s.belt && s.thin > .5) { const y = min(.9, .17 + .02 * big), T = .13 + s.w * .03, v = s.w * .96 / T, o = { glow: 1, x: s.x - s.w * .48, y, z: s.z + s.h * .47, vx: v, drag: 1, life: T, delay: .05, r: 1, g: .84, b: .5 }; matter({ ...o, shape: 2, size: .05 + s.w * .012, long: 12, a: .9 }); matter({ ...o, size: .10 + s.w * .02, a: .8 }); }
   const e = s.belt || s.thin < 1 ? 0 : G.e.json(3, floor(s.x), floor(s.z)); G.emit('seated', { id: e?.ent ? e.ent - 1 : -1, kind: s.kind, x: s.x, y: s.z, w: s.w, h: s.h });
 }
 // A machine that is fed gulps, and one that is turned swings round like an escapement: too far, back, home.

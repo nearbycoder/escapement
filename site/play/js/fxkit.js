@@ -9,24 +9,38 @@ export function look(f, dt) { instant.d = f.data; instant.t = f.table; instant.d
 
 // ---- The ground: what it is made of, and the colour of the dust it gives.
 export const tileAt = (x, z) => (G.map?.[floor(z) * 320 + floor(x)] ?? 0) & 127; // 4 water, 9 to 18 ore, 20 and up something built
-const SOIL = [[.95, .93, .90], [.93, .85, .72], [.76, .69, .61], [.88, .76, .70]]; export const soilAt = (x, z) => SOIL[G.ground?.[floor(z) * 320 + floor(x)]] || SOIL[1];
-const LODE = [0, 0, [.80, .76, .68], [.20, .20, .23], [.46, .57, .70], [.88, .48, .30], [.93, .89, .97], [.74, .35, .26], [.40, .26, .36], [.50, .82, .32]]; export const oreAt = (x, z) => LODE[G.lode?.[floor(z) * 320 + floor(x)]] || LODE[2];
+const SOIL = [[.79, .74, .67], [.71, .64, .52], [.59, .53, .43], [.64, .49, .41]]; export const soilAt = (x, z) => SOIL[G.ground?.[floor(z) * 320 + floor(x)]] || SOIL[1];
+const LODE = [0, 0, [.80, .76, .68], [.20, .20, .23], [.48, .54, .63], [.88, .48, .30], [.93, .89, .97], [.74, .35, .26], [.40, .26, .36], [.50, .82, .32]]; export const oreAt = (x, z) => LODE[G.lode?.[floor(z) * 320 + floor(x)]] || LODE[2];
 
 // ---- Reading the picture. What was last drawn at a spot, as copies: how a thing looked just before it went.
-const old = { d: new Float32Array(1 << 17), t: new Uint32Array(520), n: 0 };
-export function remember() { const D = instant.d, T = instant.t, n = min(D.length, T[518] + T[519]); if (n > old.d.length) old.d = new Float32Array(n * 1.5 | 0); old.d.set(n === D.length ? D : D.subarray(0, n)); old.t.set(T.subarray(0, 520)); old.n = n; }
+// Two pictures are kept: an event can arrive a frame after the thing it speaks of was last drawn.
+const kept = [0, 1].map(() => ({ d: new Float32Array(1 << 17), t: new Uint32Array(520), n: 0 }));
+export function remember() { const D = instant.d, T = instant.t, o = kept.pop(), n = min(D.length, T[518] + T[519]); kept.unshift(o); if (n > o.d.length) o.d = new Float32Array(n * 1.5 | 0); o.d.set(n === D.length ? D : D.subarray(0, n)); o.t.set(T.subarray(0, 520)); o.n = n; }
 export function lastSeen(x, z, r = .3, from = 0, to = ITEM) {
-  const out = [], D = old.d, T = old.t; if (!old.n) return out;
-  for (let m = from; m < to; m++) { if (m === PLAYER || m === 77) continue; for (let p = T[m * 2], e = p + T[m * 2 + 1]; p < e; p += STRIDE) if (abs(D[p] - x) < r && abs(D[p + 2] - z) < r && !(D[p + 11] > .5 && D[p + 11] < 3.5)) out.push([m, ...D.subarray(p, p + STRIDE)]); }
+  const out = []; for (const { d: D, t: T, n } of kept) { if (!n) continue;
+    for (let m = from; m < to; m++) { if (m === PLAYER || m === 77) continue; for (let p = T[m * 2], e = p + T[m * 2 + 1]; p < e; p += STRIDE) if (abs(D[p] - x) < r && abs(D[p + 2] - z) < r && !(D[p + 11] > .5 && D[p + 11] < 3.5)) out.push([m, ...D.subarray(p, p + STRIDE)]); }
+    if (out.length) break; }
   return out;
 }
 const ids = {}; export const modelId = name => ids[name] ??= G.d.models.indexOf(name);
-// Chimney tops, found in the geometry itself so that a new model smokes from the right place.
-const tops = {}; export function chimneys(id) {
-  if (tops[id]) return tops[id]; const geo = G.r.geo, name = G.d.models[id], m = geo?.json.models[name]; if (!m) return []; if (m.vents) return tops[id] = m.vents; const F = new Float32Array(geo.bin, 0, geo.json.vertexBytes / 4), best = new Map();
-  for (let i = m.vbase, e = i + m.vcount; i < e; i++) { const x = F[i * 8], y = F[i * 8 + 1], z = F[i * 8 + 2], k = Math.round(x * 8) * 4096 + Math.round(z * 8), o = best.get(k); if (!o || o[1] < y) best.set(k, [x, y, z]); }
-  const L = [...best.values()].sort((a, b) => b[1] - a[1]), out = []; for (const p of L) { if (out.some(q => hypot(q[0] - p[0], q[2] - p[2]) < .5)) continue; const near = L.filter(q => hypot(q[0] - p[0], q[2] - p[2]) < .4 && q[1] > p[1] - .06); out.push([near.reduce((s, q) => s + q[0], 0) / near.length, p[1], near.reduce((s, q) => s + q[2], 0) / near.length]); if (out.length > 3) break; }
-  return tops[id] = out;
+// Chimneys are found in the geometry itself, so that a new model smokes from the right place: a hoop of points, all at one height,
+// hollow, with nothing above it. A model may also name them (`vents`: [[x, y, z]…]). Each is [x, y, z, radius].
+const stacks = {}, peaks = {}; const shape = id => { const g = G.r.geo, m = g?.json.models[G.d.models[id]]; return m && [m, g.points ??= new Float32Array(g.bin, 0, g.json.vertexBytes / 4)]; };
+export function chimneys(id) {
+  if (stacks[id]) return stacks[id]; const o = shape(id); if (!o) return []; const [m, F] = o, out = [], level = new Map(); if (m.vents) return stacks[id] = m.vents;
+  for (let i = m.vbase, e = i + m.vcount; i < e; i++) { const y = F[i * 8 + 1]; if (y < .6) continue; const k = Math.round(y * 50); (level.get(k) || level.set(k, []).get(k)).push(i * 8); }
+  const mid = (L, j) => { let a = 1e9, b = -1e9; for (const q of L) { a = min(a, F[q + j]); b = max(b, F[q + j]); } return (a + b) / 2; };
+  for (const k of [...level.keys()].sort((a, b) => b - a)) { let left = [...level.get(k), ...(level.get(k - 1) || [])]; while (left.length > 90) {
+    const s = left[0]; let g = left.filter(q => hypot(F[q] - F[s], F[q + 2] - F[s + 2]) < .9), x = 0, z = 0; for (let t = 0; t < 4 && g.length; t++) { x = mid(g, 0); z = mid(g, 2); g = left.filter(q => hypot(F[q] - x, F[q + 2] - z) < .5); }
+    const R = g.reduce((r, q) => max(r, hypot(F[q] - x, F[q + 2] - z)), 0), y = F[s + 1], hoop = g.length > 90 && R > .1 && R < .5 && g.every(q => hypot(F[q] - x, F[q + 2] - z) > R * .7) && new Set(g.map(q => Math.round(atan2(F[q + 2] - z, F[q] - x) * 1.91) & 11)).size > 7; const used = new Set(hoop ? g : []); left = left.filter(q => !used.has(q) && hypot(F[q] - F[s], F[q + 2] - F[s + 2]) > .12);
+    if (!hoop || out.some(o => hypot(o[0] - x, o[2] - z) < .35)) continue; let open = true; for (let i = m.vbase, e = i + m.vcount; i < e && open; i++) if (F[i * 8 + 1] > y + .04 && hypot(F[i * 8] - x, F[i * 8 + 2] - z) < R * .9) open = false; if (open) out.push([x, y, z, R]); } }
+  return stacks[id] = out;
+}
+// The highest points of a model, a stride apart, the thinnest first: spires, valves, the tip of a flare.
+export function tips(id) {
+  if (peaks[id]) return peaks[id]; const o = shape(id); if (!o) return []; const [m, F] = o, best = new Map(); for (let i = m.vbase, e = i + m.vcount; i < e; i++) { const x = F[i * 8], y = F[i * 8 + 1], z = F[i * 8 + 2], k = Math.round(x * 8) * 4096 + Math.round(z * 8), q = best.get(k); if (!q || q[1] < y) best.set(k, [x, y, z]); }
+  const L = [...best.values()].sort((a, b) => b[1] - a[1]), out = []; for (const p of L) { if (out.length > 3) break; if (!out.some(q => hypot(q[0] - p[0], q[2] - p[2]) < .5)) out.push([...p, L.filter(q => hypot(q[0] - p[0], q[2] - p[2]) < .3 && q[1] > p[1] - .5).length]); }
+  return peaks[id] = out.sort((a, b) => a[3] - b[3]);
 }
 
 // ---- Small matter
@@ -38,7 +52,9 @@ export function skirt(x, z, w, h, n, v = 1, a = .3) {
 }
 export function puff(x, z, n, a = .4, w = .3, c = soilAt(x, z), y = .1) { for (let j = 0; j < n; j++) matter({ x: x + either(w), y: y + random() * .1, z: z + either(w), vx: either(.8), vy: .25 + random() * .4, vz: either(.8), size: .12 + random() * .12, grow: .5, life: .5 + random() * .5, r: c[0], g: c[1], b: c[2], a, drag: .93 }); }
 // Sharp bits that leave a blow, spin, land and bounce once. `dir` is where most of them go, `wide` how far they stray from it.
-export function chips(x, y, z, c, n, { dir = 0, wide = TAU, out = 2.4, up = 2.8, size = .075, life = .75, fall = 11, bounce = .35 } = {}) { for (let j = 0; j < n; j++) { const q = dir + either(wide / 2), s = out * (.45 + random() * .8), k = .72 + random() * .45; matter({ shape: 1, x: x + either(.08), y: y + either(.08), z: z + either(.08), vx: cos(q) * s, vy: up * (.5 + random() * .75), vz: sin(q) * s, fall, bounce, spin: either(18), size: size * (.6 + random() * .9), life: life * (.7 + random() * .6), r: c[0] * k, g: c[1] * k, b: c[2] * k, drag: .985 }); } }
+export function chips(x, y, z, c, n, { dir = 0, wide = TAU, out = 2.4, up = 2.8, size = .055, life = .75, fall = 11, bounce = .35 } = {}) { for (let j = 0; j < n; j++) { const q = dir + either(wide / 2), s = out * (.45 + random() * .8), k = .72 + random() * .45; matter({ shape: 1, x: x + either(.08), y: y + either(.08), z: z + either(.08), vx: cos(q) * s, vy: up * (.5 + random() * .75), vz: sin(q) * s, fall, bounce, spin: either(18), size: size * (.6 + random() * .9), life: life * (.7 + random() * .6), r: c[0] * k, g: c[1] * k, b: c[2] * k, drag: .985 }); } }
+// Petals of the pink trees: thin, light, and the wind's.
+export const FROND = [.66, .43, .46]; export function petals(x, y, z, n, o = {}) { for (let j = 0; j < n; j++) { const k = .7 + random() * .55; matter({ shape: 1, leaf: 1, x: x + either(.32), y: y * (.72 + random() * .5), z: z + either(.32), vx: either(.9), vy: .4 + random(), vz: either(.9), fall: 2.6, drag: .95, drift: 1.4, spin: either(8), size: .035 + random() * .04, life: 1.2 + random(), r: FROND[0] * k, g: FROND[1] * k, b: FROND[2] * k, ...o }); } }
 // Hot metal: streaks along their flight.
 export function sparks(x, y, z, n, { dir = 0, wide = TAU, out = 2.6, up = 2.2, c = [1, .62, .24], size = .030, life = .42, long = 5, fall = 9 } = {}) { for (let j = 0; j < n; j++) { const q = dir + either(wide / 2), s = out * (.3 + random()); matter({ shape: 2, glow: 1, x, y, z, vx: cos(q) * s, vy: up * (.2 + random()), vz: sin(q) * s, fall, bounce: .4, size: size * (.7 + random() * .7), long, life: life * (.5 + random()), r: c[0], g: c[1], b: c[2], drag: .985 }); } }
 // A star on polished brass: a point and four short rays.

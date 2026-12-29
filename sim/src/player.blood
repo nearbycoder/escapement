@@ -237,6 +237,7 @@ fn step_moon(mut g: Game) {
     let px = g.px
     let py = g.py
     let got: u64 = 0
+    let lumps: u64 = 0
     for i in 0u64..g.shards.len() {
         let s = g.shards[i]
         if s.t > 0.0 {
@@ -248,16 +249,16 @@ fn step_moon(mut g: Game) {
         let ay = s.y - py
         let d = std.f64.sqrt(ax * ax + ay * ay)
         if d < 3.5 { g.shards[i].x = s.x - ax * 0.12; g.shards[i].y = s.y - ay * 0.12 }
-        if d < 0.7 { got = got + s.n; g.shards[i].n = 0 }
+        if d < 0.7 { got = got + s.n; lumps = lumps + 1; g.shards[i].n = 0 }
     }
     if got > 0 {
         inv_force(mut g, MOONSHARD, got)
         note_made(mut g, MOONSHARD, got)
         emit(mut g, EV_PICKUP, g.px, g.py, MOONSHARD, got)
-        // A piece of the Moon is worth studying while something is being studied.
-        if g.queue.len() > 0 {
+        // A piece of the Moon is worth a dial to anyone who has begun to study.
+        if g.queue.len() > 0 && g.ndone > 0 {
             let t = g.queue[0]
-            g.tprog[t] = g.tprog[t] + got.to_f64()
+            g.tprog[t] = g.tprog[t] + lumps.to_f64()
             if g.tprog[t] >= tech_cost(g, t).to_f64() { finish_tech(mut g, t) }
         }
         g.shards.retain { s => s.n > 0 }

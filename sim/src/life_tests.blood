@@ -26,6 +26,13 @@ test "corners turn him aside, and no machine ever holds him" {
         if g.px < 30.0 || g.px > 66.0 || g.py < 30.0 || g.py > 66.0 { g.px = 43.5; g.py = 43.5 }
     }
     assert far > 100.0
+    // The Cradle is a floor, but nobody walks through the hull that stands on it.
+    let c = add(mut g, b(CRADLE, 70, 70, 0))
+    g.stage = 1
+    g.px = 74.7
+    g.py = 81.0
+    for _i in 0..240 { tick(mut g, IN_UP, false, 0, 0); assert (g.px - 74.5) * (g.px - 74.5) + (g.py - 74.5) * (g.py - 74.5) > 4.6 }
+    assert g.py < 71.0 && g.ents[c].kind == CRADLE
     // Something built on top of him lets him out.
     g.px = 90.5
     g.py = 90.5
@@ -41,7 +48,7 @@ test "a belt carries him, and the first tree is always a few steps away" {
     g.py = 40.5
     run(mut g, 300)
     assert g.px > 45.0 && g.past.rode > 5.0
-    assert g.me.tool == POSE_RIDE
+    assert g.me.tool == POSE_RIDE && g.me.deck > 0.15
     for seed in [1u64, 5u64, 7u64, 11u64, 42u64, 123u64, 900u64, 31337u64] {
         let w = new_game(seed)
         let near: u64 = 0

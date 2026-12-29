@@ -13,6 +13,8 @@
     node tools/checks/ledger.mjs   # graphs end on the live rate, "Why?" reaches a machine, the plan sets recipes and counts
     node tools/checks/hud.mjs      # the cockpit appears as it is earned, goals pay, notices and tips keep off what is used
     node tools/checks/saves.mjs    # closed tabs, damage, a full disk, two tabs, files
+    node tools/checks/title.mjs    # direct start, panels over the title, postcard, lost graphics, telephones
+    node tools/checks/rough.mjs    # a crashed tab, a full disk, a hidden tab, no network
     python3 tools/checks/imports.py  # every name a file uses is imported
 
-`OUT=folder/` keeps the pictures they take.
+`OUT=folder/` keeps the pictures they take. `node tools/guide.mjs` takes the pictures in the guide again.

@@ -86,7 +86,7 @@ export function cameraFrame(dt, t) {
   if (G.playing) {
     follow(dt); Z.d += (Math.log(G.zoom) - Z.d) * (1 - Math.exp(-11 * dt)); Z.b *= Math.exp(-9 * dt); const z = Math.exp(Z.d) * (1 + Z.b); cam.dist = z; trip(dt); cam.tilt = tiltAt(cam.dist); cam.lift = liftAt(cam.dist); cam.fov = .5; glance(dt); if (!G.cine) home(dt); cineFrame(dt, t); if (plain) last = null;
   } else { const a = t / 40000; cam.x = h.px + Math.sin(a) * 9; cam.y = h.py + Math.cos(a * .7) * 5; cam.dist = 30; cam.tilt = .8; cam.lift = 0; cam.fov = .5; }
-  knocks(dt);
+  G.pose?.(cam, dt, t); knocks(dt);
 }
 // Close up, looking up and in films the picture is only the picture: badges, bars and marks fade away.
 export function bareView(f, N) { const a = G.cine || L.p > .15 ? 0 : clamp((Math.exp(Z.d) - 8.6) / 2.4, 0, 1); if (a >= 1 || !G.playing) return; const t = f.table, d = f.data; if (a <= 0) { t[N.mark * 2 + 1] = t[N.bar * 2 + 1] = 0; return; } for (let o = t[N.mark * 2], e = o + t[N.mark * 2 + 1]; o < e; o += 8) d[o + 6] *= a; }

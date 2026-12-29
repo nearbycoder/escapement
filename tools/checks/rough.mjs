@@ -1,0 +1,17 @@
+// The ugly cases, for real: a tab that crashes, a disk that is full, a network that goes away, and a computer left alone.
+import assert from 'assert'; import { up } from './lib.mjs';
+const a = await up([1280, 800]), c = a.p.context(); let p = a.p; const kill = setTimeout(() => { console.log('TIMEOUT', a.errs.slice(0, 5)); process.exit(2); }, 170000), say = t => console.log('ok', t);
+const ready = async q => { q.setDefaultTimeout(25000); await q.addInitScript(() => { try { localStorage.setItem('escapement.opening', 'false'); localStorage.setItem('escapement.offline', 'true'); } catch { } }); }, begun = () => p.waitForFunction(() => window.ESC?.playing);
+try {
+  await ready(p); await p.goto(a.url + 'play/?new'); await begun(); await p.waitForFunction(() => ESC.keptAt); await p.evaluate(async () => { ESC.do(90, 1, 20, 33); await ESC.save(undefined, true); });
+  // The tab dies without a word. The browser stays.
+  const q = await c.newPage(); await ready(q); const dev = await c.newCDPSession(p); dev.send('Page.crash').catch(() => { }); await new Promise(k => p.once('crash', k)); p = q; await p.goto(a.url + 'play/'); await p.click('text=Continue'); await begun(); assert.equal(await p.evaluate(() => ESC.has(20)), 33); say('a crashed tab loses nothing since the last save');
+  // The browser says there is no more room, and then there is.
+  const d = await c.newCDPSession(p), origin = new URL(a.url).origin; await d.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: 1 }); let bad = null; for (let i = 0; i < 4 && !bad; i++) { await p.evaluate(() => ESC.save(undefined, true)); bad = await p.$('#unsaved'); }
+  if (bad) { assert(/out of room|would not/.test(await bad.textContent())); await a.p.screenshot().catch(() => { }); await p.screenshot({ path: a.OUT + '/rough-full.png' }); await d.send('Storage.overrideQuotaForOrigin', { origin }); await p.click('#unsaved >> text=Try again'); await p.waitForFunction(() => !document.querySelector('#unsaved')); say('a full disk is said once, stays said, and is over when a save lands'); } else console.log('note: this browser took the save with a quota of one byte');
+  // Left alone in another tab: the works go on, and say what they did.
+  await p.evaluate(() => { Object.defineProperty(document, 'hidden', { get: () => window.far, configurable: true }); window.far = true; document.dispatchEvent(new Event('visibilitychange')); }); await p.waitForTimeout(2500); const t0 = await p.evaluate(() => ESC.e.json(1).tick); await p.waitForTimeout(3000); const t1 = await p.evaluate(() => ESC.e.json(1).tick); assert(t1 > t0 + 60, 'stood still while hidden'); await p.evaluate(() => { window.far = false; document.dispatchEvent(new Event('visibilitychange')); }); await p.waitForTimeout(400); say('the works go on in a hidden tab');
+  // No network: the page opens from what it put by.
+  await p.waitForFunction(() => ESC.put, null, { timeout: 40000 }); await p.evaluate(() => ESC.save(undefined, true)); await c.setOffline(true); await p.reload(); await p.waitForSelector('#menu .btn'); await p.click('text=Continue'); await begun(); assert.equal(await p.evaluate(() => ESC.has(20)), 33); await p.screenshot({ path: a.OUT + '/rough-offline.png' }); say('it opens and goes on without a network'); await c.setOffline(false);
+  console.log('the ugly cases hold');
+} catch (e) { console.log('FAIL', e.message.slice(0, 500), a.errs.slice(0, 4)); process.exitCode = 1; } finally {  clearTimeout(kill); setTimeout(() => process.exit(), 9000).unref(); await a.down(); }

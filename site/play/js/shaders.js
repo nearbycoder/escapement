@@ -55,25 +55,51 @@ uniform float uStep; // moves the grain along every frame, so that the steady pa
 float ign(vec2 p){ return fract(52.9829189*fract(dot(p+uStep*5.588238,vec2(.06711056,.00583715)))); }
 vec2 vogel(int i,int n,float r){ float t=float(i)*2.3999632+r; return sqrt((float(i)+.5)/float(n))*vec2(cos(t),sin(t)); }`;
 
+// ---- The near side of the Moon, drawn once as a map: craters in five sizes, dark seas, young rays, and the great cracks.
+// Seen through a projection that keeps circles round (stereographic, -1.06 to 1.06). o: slope x, slope y, height, distance to a crack; p: brightness, warmth, hollow, rays.
+const FS_MOON = HEAD + `in vec2 vT; layout(location=0) out vec4 o; layout(location=1) out vec4 p;` + TILE_NOISE + `
+const vec4 SEG[17]=vec4[17](vec4(-.13,.06,-.20,.30),vec4(-.20,.30,-.27,.62),vec4(-.27,.62,-.12,1.02),vec4(-.27,.62,-.52,.80),vec4(-.13,.06,-.48,-.06),vec4(-.48,-.06,-.72,-.15),vec4(-.72,-.15,-1.04,-.12),vec4(-.13,.06,.10,.02),vec4(.10,.02,.36,.14),vec4(.36,.14,.62,.26),vec4(.62,.26,1.02,.20),vec4(.62,.26,.60,.56),vec4(.60,.56,.38,.98),vec4(-.13,.06,.02,-.28),vec4(.02,-.28,-.03,-.60),vec4(-.03,-.60,.12,-1.02),vec4(.10,.02,.30,-.22));
+const float WID[17]=float[17](1.,.85,.5,.4,.85,.6,.35,1.,.9,.7,.35,.55,.3,.95,.7,.35,.4);
+float seg(vec2 q,vec4 e){ vec2 d=e.zw-e.xy, k=q-e.xy; return length(k-d*clamp(dot(k,d)/dot(d,d),0.,1.)); }
+// Distance to the nearest crack, counted from its edge. Rock breaks in steps, so the path is bent by three sizes of noise.
+float rift(vec2 s,vec2 u){ vec2 q=s+(vec2(N(u,7.),N(u+.31,7.))-.5)*.20+(vec2(N(u+.11,23.),N(u+.53,23.))-.5)*.085+(vec2(N(u+.7,71.),N(u+.2,71.))-.5)*.030+(vec2(N(u+.6,190.),N(u+.9,190.))-.5)*.010; float d=9., near=9.; for(int i=0;i<17;i++){ float k=seg(q,SEG[i]); near=min(near,k); d=min(d,k+.022*(1.-WID[i])); }
+  vec2 w=W(u+(vec2(N(u,31.),N(u+.4,31.))-.5)*.05,9.), v=W(u+(vec2(N(u+.3,60.),N(u+.8,60.))-.5)*.03+.17,21.); d=min(d,(w.y-w.x)*.10+.012+smoothstep(.02,.42,near)*.13); return min(d,(v.y-v.x)*.05+.016+smoothstep(.0,.17,near)*.09); }
+void pits(vec2 u,float P,float lo,float hi,float many,float deep,float seas,inout float h,inout float lit,inout float ray){ vec2 g=u*P, i=floor(g); for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ vec2 c=i+vec2(x,y); float a=H(c,P); if(a>many*(1.-seas*.72)) continue; float b=H(c+31.,P), e=H(c+67.,P), f=H(c+103.,P), young=H(c+151.,P); vec2 d=g-c-.5-(vec2(b,e)-.5)*.6; float R=mix(lo,hi,f*f); float n=N(u+b*.37,P*3.)-.5, r=length(d)/R*(1.+n*.26); if(r>3.2) continue; float D=R/P*deep*mix(.35,1.,young);
+    float bowl=r<1.?pow(r,mix(3.2,2.,smoothstep(.12,.3,R)))-1.:0., rim=exp(-pow((r-1.)*(r<1.?7.:2.6),2.)), hill=smoothstep(.30,.0,r)*step(.26,R*step(P,12.)); h+=D*(bowl+rim*.38+hill*.55); float in_=smoothstep(1.02,.85,r); lit+=in_*(-.05+.03*young)+rim*.07*young;
+    if(young>.86){ float t=atan(d.y,d.x), s=pow(N(vec2(t*.159+.5,b),19.),2.)*2.2+.2; ray+=s*exp(-r*.75)*smoothstep(.8,1.2,r)*(young-.86)*5.; lit+=in_*.10; } } }
+vec2 wide_(vec2 u){ return vec2(F(u,4.),F(u+.43,4.)); }
+float ground(vec2 u,out float lit,out float seas,out float ray){ vec2 s=(u-.5)*2.12, q=s+(wide_(u)-.5)*.62; seas=0.; const vec3 M[7]=vec3[7](vec3(-.42,.36,.30),vec3(-.60,.02,.26),vec3(.18,.44,.21),vec3(.46,.20,.17),vec3(.40,-.10,.15),vec3(-.24,-.36,.20),vec3(.74,.40,.11)); for(int i=0;i<7;i++) seas=max(seas,smoothstep(1.12,.80,length(q-M[i].xy)/M[i].z)); float h=(F(u,9.)-.5)*.034*(1.-seas*.8)-seas*.004+(F(u+.2,40.)-.5)*.010*(1.-seas*.6); lit=.66-.36*seas+(F(u+.6,14.)-.5)*.30; ray=0.;
+  pits(u,4.,.18,.40,.75,.30,seas,h,lit,ray); pits(u+.13,8.,.16,.44,.85,.36,seas,h,lit,ray); pits(u+.29,18.,.14,.44,.90,.42,seas,h,lit,ray); pits(u+.51,42.,.13,.44,.85,.44,seas*.7,h,lit,ray); pits(u+.77,100.,.12,.42,.75,.40,seas*.4,h,lit,ray); return h; }
+float top(vec2 u,out float lit,out float seas,out float ray,out float e){ float h=ground(u,lit,seas,ray); e=rift((u-.5)*2.12,u); vec2 c=floor(u*26.); h+=exp(-max(e,0.)*26.)*((N(u,26.)-.5)*.050+.006)-smoothstep(.012,-.004,e-.010)*.060; return h; }
+void main(){ float l,m,r,e,l2,m2,r2,e2, k=1./1536.; float h=top(vT,l,m,r,e), x=top(vT+vec2(k,0.),l2,m2,r2,e2), y=top(vT+vec2(0.,k),l2,m2,r2,e2); float a=F(vT,20.); o=vec4(vec2(x-h,y-h)/(k*2.12),h,e); p=vec4(clamp(l+min(r,1.)*.24,.05,1.),m,clamp(.5+h*6.,0.,1.),a); }`;
+
 // ---- The sky, with the Moon where the pools can catch it.
 const SKY = `
 float lum3(vec3 c){ return dot(c,vec3(.3,.5,.2)); }
 uniform vec4 uMoonV; // towards the Moon, and how big it looks
+uniform vec4 uMoonL; // where its light comes from (as the Moon's own right, up, and towards us), and how far the cracks have opened
+uniform vec3 uZen,uHor,uHorA,uSunAt; // overhead, the horizon under the Sun and across from it, and where the Sun really is, even when it has set
+uniform sampler2D uMoonA,uMoonB;
 #define MOON uMoonV.xyz
-vec4 moon(vec3 d){ float R=uMoonV.w; vec3 r=normalize(cross(vec3(0.,1.,0.),MOON)), u=cross(MOON,r); vec2 q=vec2(dot(d,r),dot(d,u))/R; float l=length(q); if(l>1.06||dot(d,MOON)<0.) return vec4(0.);
-  float z=sqrt(max(1.-l*l,0.)); vec2 s=q/(1.+z*.55); vec3 n=q.x*r+q.y*u-MOON*z; float maria=textureLod(uMatA,s*.13+.62,1.5).r, c=.86-.42*smoothstep(.44,.60,maria); vec2 tilt=vec2(0.);
-  for(int i=0;i<16;i++){ float k=float(i); vec4 h=fract(sin(vec4(k*12.99,k*78.23,k*37.72,k*93.99)+2.)*43758.5); float g=h.x*6.283, w=.05+.17*h.y*h.y; vec2 o=s-vec2(cos(g),sin(g))*sqrt(h.z)*.86; float e=length(o)/w; if(e<1.5){ float bowl=smoothstep(1.,.75,e), lip=smoothstep(.72,.98,e)*smoothstep(1.45,1.02,e); c*=1.-.24*bowl; c+=lip*.13; tilt+=o/w*(smoothstep(.3,.9,e)*smoothstep(1.05,.92,e)*1.1-lip*.55); } }
-  n=normalize(n-(tilt.x*r+tilt.y*u)*.6); float day=smoothstep(-.12,.75,dot(n,normalize(vec3(-.55,.05,.75)))); vec3 m=vec3(1.0,.97,.91)*c*(.13+.98*day)*(vec3(.95,.93,.9)*(lum3(uSunCol)*.36+.16)+vec3(.30,.38,.5)*uNight);
-  float cr=smoothstep(.28,.85,textureLod(uMatA,s*.105+.18,.5).b); m=mix(m,vec3(.06,.045,.04),cr*.8); m+=vec3(1.,.34,.10)*cr*cr*(.35+1.5*uNight); return vec4(m,smoothstep(1.02,.985,l)); }
-vec3 sky(vec3 d){ float y=max(d.y,0.); vec3 zen=uSkyCol*vec3(.50,.74,1.18)*1.25, hor=mix(uSkyCol*1.75,uSunCol*.62,.42); vec3 c=mix(hor,zen,pow(y,.45));
-  vec2 p=d.xz/(y+.22)*.11; float f=textureLod(uMatA,p+uDrift*.0011,0.).r*.65+textureLod(uMatA,p*2.7-uDrift*.0017,1.).r*.35; float cl=smoothstep(.50,.72,f)*smoothstep(.02,.3,y); c=mix(c,hor*.55+uSunCol*.55+uSkyCol*.3,cl*.62);
-  float s=max(dot(d,uSunDir),0.); c+=uSunCol*(pow(s,9.)*.22+pow(s,90.)*.7);
-  if(uNight>.4&&y>.035){ float t=textureLod(uMatA,d.xz/(y+.5)*2.3,0.).a*smoothstep(.035,.12,y); c+=vec3(.7,.8,1.)*smoothstep(.80,.9,t)*(uNight-.4)*1.2*(1.-cl); }
-  return c; }`;
+vec3 moonward(vec3 d){ vec3 r=normalize(cross(MOON,vec3(0.,1.,0.))); return vec3(dot(d,r),dot(d,cross(r,MOON)),dot(d,MOON))/vec3(sin(uMoonV.w),sin(uMoonV.w),1.); }
+vec4 moonAt(vec3 d,float lod,bool fine){ vec3 m3=moonward(d); vec2 q=m3.xy; float l=length(q); if(l>1.004||m3.z<0.) return vec4(0.);
+  float z=sqrt(max(1.-l*l,0.)); vec2 s=q/(1.+z), t=s/2.12+.5; vec3 n=vec3(q,z), tx=normalize(vec3(1.,0.,0.)-n*n.x), ty=cross(n,tx); vec4 A=textureLod(uMoonA,t,lod), B=textureLod(uMoonB,t,lod); vec3 L=uMoonL.xyz; vec3 N=normalize(n-(tx*A.x+ty*A.y)*mix(1.,.6,l*l));
+  float up=dot(n,L), day=smoothstep(-.03,.12,up)*max(dot(N,L),0.); vec2 lt=vec2(dot(L,tx),dot(L,ty)); float shade=1.; if(fine&&up<.75){ vec2 dir=normalize(lt+1e-4)*.012; float rise=max(up,.02)/max(length(lt),.05)*.012*(1.+l*l)*.5; for(int i=1;i<=9;i++){ float k=float(i)*(.55+float(i)*.12); shade=min(shade,1.-smoothstep(-.001,.004,textureLod(uMoonA,t+dir*k/2.12,lod).z-A.z-rise*k)); } } day*=shade;
+  vec3 stone=mix(vec3(1.,.95,.87),vec3(.78,.83,.93),B.y)*B.x*(.80+.40*B.w)*(.55+.90*B.z); vec3 lit=vec3(1.30,1.23,1.12)*(lum3(uSunCol)*.36+.30)+vec3(.95,1.08,1.30)*uNight*1.15; vec3 m=stone*(lit*day*1.20+lit*.030+uSkyCol*.16);
+  // The cracks: charred walls, then the fire at the bottom, wider as the end comes nearer.
+  float e=A.w, w=uMoonL.w*.026-.013, deep=smoothstep(w+.020,w+.002,e), hot=smoothstep(w,w-.020,e); m*=1.-.93*deep; float glow=.75+.72*uNight; m+=(vec3(1.,.14,.015)*deep*.20+vec3(1.,.36,.07)*hot*1.9+vec3(1.,.78,.38)*hot*hot*2.0*uMoonL.w)*glow+vec3(1.,.24,.05)*exp(-max(e-w,0.)*42.)*.20*uMoonL.w*glow;
+  return vec4(m,smoothstep(1.004,.990,l)); }
+vec4 moon(vec3 d){ return moonAt(d,3.,false); }
+// The air alone: brighter towards the ground, warmer towards the Sun.
+vec3 air(vec3 d){ float y=max(d.y,0.), az=dot(d.xz,uSunAt.xz)/(length(d.xz)*length(uSunAt.xz)+1e-4)*.5+.5; vec3 c=mix(mix(uHorA,uHor,az*az),uZen,1.-exp(-y*4.6)); float s=max(dot(d,uSunAt),0.); return c+uHor*(pow(s,7.)*.30+pow(s,60.)*.8)*(1.-uNight); }
+vec3 sky(vec3 d){ float y=max(d.y,0.); vec3 c=air(d);
+  // High ice cloud combed out by the wind, and dust lying in sheets over the horizon.
+  vec2 p=mat2(.88,.47,-.47,.88)*d.xz/(y+.20); vec2 bend=vec2(textureLod(uMatA,p*.045+uDrift*.0004,2.).r,textureLod(uMatA,p*.05+.4,2.).r)-.5; float f=textureLod(uMatA,(p+bend*1.4)*vec2(.055,.16)+uDrift*vec2(.0011,.0003),0.).r*.62+textureLod(uMatA,(p+bend*2.)*vec2(.15,.50)-uDrift*.0009,0.).r*.38; float cl=smoothstep(.52,.80,f)*smoothstep(.03,.22,y); float s=dot(d,uSunAt)*.5+.5; c=mix(c,mix(uHorA,uHor,s)*(1.05+.35*s)+uSunCol*.10,cl*.60*(1.-.45*uNight));
+  float az=atan(d.x,-d.z)*.15915494; float dust=smoothstep(.42,.66,textureLod(uMatA,vec2(az*3.+uDrift*.0002,y*2.6+.1),1.).r)*smoothstep(.0,.02,y)*exp(-y*9.); return mix(c,mix(uHorA,uHor,s)*vec3(1.05,.98,.90),dust*.38); }`;
 const FS_ENV = HEAD + `in vec2 vT; out vec4 o; uniform vec3 uSunDir,uSunCol,uSkyCol,uGndCol; uniform float uNight,uDrift; uniform sampler2D uMatA,uMatN;` + SKY + `
 void main(){ float a=(vT.x-.5)*6.2831853, e=(vT.y-.5)*3.1415927; vec3 d=vec3(cos(a)*cos(e),sin(e),sin(a)*cos(e));
   vec3 g=vec3(.60,.53,.43)*(uSunCol*.62+uSkyCol)*mix(.42,1.,smoothstep(.0,-.75,d.y)); float ridge=.10+.13*textureLod(uMatA,vec2(vT.x*2.,.31),2.).r; vec3 far=mix(g*.42,uSkyCol,.18);
-  vec3 c=sky(vec3(d.x,max(d.y,0.),d.z)); vec4 m=moon(d); c=mix(c,m.rgb,m.a); c+=uSunCol*smoothstep(.955,.985,dot(d,uSunDir))*7.; c=mix(c,far,smoothstep(ridge+.02,ridge-.02,d.y)); c=mix(c,g,smoothstep(.0,-.09,d.y)); o=vec4(c,1.); }`;
+  vec3 c=sky(vec3(d.x,max(d.y,0.),d.z)); vec4 m=moon(d); c=mix(c,m.rgb,m.a); c+=uSunCol*smoothstep(.955,.985,dot(d,uSunDir))*7.*(1.-.75*uNight); c=mix(c,far,smoothstep(ridge+.02,ridge-.02,d.y)); c=mix(c,g,smoothstep(.0,-.09,d.y)); o=vec4(c,1.); }`;
 
 // ---- Night lamps: every glow is splatted into a map of the ground, so any number of them light everything.
 const VS_LAMP = HEAD + `layout(location=0) in vec4 a; layout(location=1) in vec4 b; uniform vec4 uLampRect; out vec2 q; flat out vec4 vB; flat out vec2 vR;
@@ -149,7 +175,7 @@ void main(){
 #endif
   sh*=cs; vec3 f0=mix(vec3(.04),base,metal), dif=base*(1.-metal);
   // Sun, hemisphere, lamps.
-  vec3 sun=uSunCol*sh; vec3 F=f0+(1.-f0)*pow(1.-max(dot(V,normalize(V+L)),0.),5.); vec3 direct=dif*sun*nl+min(ggx(N,V,L,rough)*3.1416*F,vec3(9.))*sun*nl;
+  vec3 sun=uSunCol*sh; vec3 F=f0+(1.-f0)*pow(1.-max(dot(V,normalize(V+L)),0.),5.); vec3 direct=dif*sun*nl+F*min(ggx(N,V,L,rough)*3.1416,mix(9.,2.2,uNight))*mix(sun,lum(sun)*vec3(1.12,1.,.86),uNight*metal*.8)*nl; // brass stays brass by moonlight
   vec3 lsp, lc=lamp(vP,N,V,rough,lsp); direct+=(dif+.02*metal)*lc+lsp*f0*3.;
   vec3 amb=mix(uGndCol,uSkyCol,N.y*.5+.5)*(1.-.22*(1.-cs)); vec3 bounce=lin(vec3(.86,.78,.66))*uSunCol*.17*max(.35-N.y*.65,0.)*exp(-vP.y*.35); vec3 R=reflect(-V,N); float so=clamp(pow(nv+ao,exp2(-16.*rough-1.))-1.+ao,0.,1.);
   vec3 ambient=dif*(amb+bounce)*ao+tame(env(R,rough),metal)*envF(f0,rough,nv)*so*mix(1.15,.8,rough);
@@ -183,7 +209,7 @@ const vec3 LODE[10]=vec3[10](vec3(0.),vec3(.2),vec3(.50,.45,.37),vec3(.045,.045,
 vec4 rnd4(vec2 p){ vec4 q=fract(p.xyxy*vec4(.1031,.1030,.0973,.1099)); q+=dot(q,q.wzxy+33.33); return fract((q.xxyz+q.yzzw)*q.zywx); }
 vec3 soil(vec2 p,float w[6]){ vec2 uv=p*.17, uv2=mat2(.8,.6,-.6,.8)*p*.061; vec3 c=vec3(0.); float s=(w[0]+w[1]+w[2]+w[3]+.0001)*1.42; for(int k=0;k<4;k++) if(w[k]>.002){ vec3 a=texture(uTex,vec3(uv,float(k))).rgb,b=texture(uTex,vec3(uv2,float(k))).rgb; c+=w[k]/s*lin(mix(a,b,.42)); } return c; }
 // ---- 07 planar reflection: the mirrored factory where there is one, the sky and Moon where there is not.
-vec4 mirror4(vec3 N,vec3 V,float r){ vec2 u=gl_FragCoord.xy/uView+N.xz*vec2(.055,.05); vec3 R=reflect(-V,N); R.y=abs(R.y); vec3 s=sky(R); vec4 m=moon(R); float k=m.a; s=mix(s,m.rgb,m.a); s+=uSunCol*pow(max(dot(R,uSunDir),0.),900.)*14.;
+vec4 mirror4(vec3 N,vec3 V,float r){ vec2 u=gl_FragCoord.xy/uView+N.xz*vec2(.055,.05); vec3 R=reflect(-V,normalize(mix(vec3(0.,1.,0.),N,.38))); R.y=abs(R.y); vec3 s=sky(R); vec4 m=moon(R); R=reflect(-V,N); R.y=abs(R.y); float k=m.a; s=mix(s,m.rgb,m.a); s+=uSunCol*pow(max(dot(R,uSunDir),0.),900.)*14.*(1.-uNight);
 #ifdef REFLECT
   vec4 f=textureLod(uMirror,clamp(u,.002,.998),r); s=mix(s,f.rgb,clamp(f.a,0.,1.)); k=max(k,f.a);
 #endif
@@ -229,7 +255,7 @@ void main(){
     vec3 rv=refract(-V,Nw,.752); vec2 bed=vW+rv.xz/max(-rv.y,.2)*dep; vec3 floorC=soil(bed*1.3,w)*.62*(.6+.6*n1(bed*.12))*(1.-texture(uMatA,bed*.11).b*.15); if(w[0]+w[1]+w[2]+w[3]<.02) floorC=lin(texture(uTex,vec3(bed*.21,2.)).rgb)*.55*(.45+.9*n1(bed*.12));
     float ca=dance(bed*.62,t*.8)*.75+dance(bed*.37+3.,t*.55)*.6; vec3 through=exp(-dep*1.7*vec3(1.75,.46,.34)); float ws=mix(sh,1.,.12);
     vec3 under=floorC*(uSunCol*ws*(.34+ca*2.1*exp(-dep*.45))+amb*.85+lc)*through+vec3(.003,.052,.066)*(uSunCol*ws*.62+uSkyCol*1.1)*(1.-through.g);
-    float fr=.045+.90*pow(1.-max(dot(Nw,V),0.),5.); vec4 re=mirror4(Nw,V,0.); vec3 wc=mix(under,re.rgb,clamp(fr*mix(1.05,6.5,re.a),0.,.66)); wc+=uSunCol*sh*min(ggx(Nw,V,L,.11)*.12,8.);
+    float fr=.045+.90*pow(1.-max(dot(Nw,V),0.),5.); vec4 re=mirror4(Nw,V,0.); vec3 wc=mix(under,re.rgb*mix(vec3(1.),vec3(.78,.94,1.08),re.a*uNight),clamp(fr*mix(1.05,6.5,re.a),0.,mix(.66,.46,uNight))); wc+=uSunCol*sh*min(ggx(Nw,V,L,.11)*.12,8.);
     float lip=smoothstep(.70,.50,w[4]), foam=lip*smoothstep(.40,.60,texture(uMatA,vW*.42+t*.012).r+lip*.12)*.34; wc=mix(wc,vec3(.60,.60,.56)*(uSunCol*sh*.8+amb),foam); c=mix(c,wc,water); af=mix(af,.08,water); }
   // The trench: follow the eye down past the lip until it meets the cliff, or only mist.
   if(w[5]>.3){ float cut=smoothstep(.46,.54,w[5]+(A.r-.5)*.16); vec2 dn=-V.xz/max(V.y,.2); float hit=-1.; for(int k=1;k<=14;k++){ float h=float(k)*.42; vec2 q=vW+dn*h+wob*3.4+fw*.75; q+=(texture(uMatA,vec2(q.x+q.y,h*3.)*.045).r-.5)*1.1; ivec2 t=ivec2(floor(q)); if(any(lessThan(t,ivec2(0)))||any(greaterThan(t,ivec2(319)))) break; if(int(texelFetch(uTiles,t,0).r*255.+.5)!=5){ hit=h; break; } }
@@ -262,17 +288,38 @@ const FS_BLUR = HEAD + `in vec2 vT; out vec4 o; uniform sampler2D uSrc; uniform 
 // ---- 10 volumetric fog: walk each ray through drifting sea mist, asking the shadow map where the sun gets in.
 const FS_FOG = HEAD + `in vec2 vT; out vec4 o; ` + VIEW + `uniform mat4 uSunVP; uniform vec3 uSunDir,uSunCol,uSkyCol; uniform float uNight,uDrift,uMist; uniform vec4 uLampRect,uSh; uniform sampler2DShadow uShadow; uniform sampler2D uMatA,uLampC,uWater;` + COLOR + `
 void main(){ vec3 d=ray(vT); float z=min(far(vT),240.); const float TOP=5.5; float t0=d.y<-.001?max((TOP-uEye.y)/d.y,0.):0.; if(uEye.y<TOP) t0=0.; if(t0>=z){ o=vec4(0.,0.,0.,1.); return; } float len=length(d), dt=(z-t0)/float(FOG), t=t0+dt*ign(gl_FragCoord.xy); vec3 dir=d/len; float mu=dot(dir,uSunDir); float g=.62, ph=.10+.62*(1.-g*g)/pow(1.+g*g-2.*g*mu,1.5)*.22; vec3 s=vec3(0.); float T=1.;
-  for(int i=0;i<FOG;i++){ vec3 p=uEye+d*t; float n=textureLod(uMatA,p.xz*.021+vec2(uDrift*.0042,p.y*.03),0.).r*.6+textureLod(uMatA,p.xz*.063-vec2(uDrift*.006,uDrift*.002),1.).r*.4; float wet=textureLod(uWater,p.xz/320.,0.).r; float den=exp(-max(p.y,0.)*.62)*(smoothstep(.40,.72,n)*1.9+.12+wet*.8)*uMist;
-    vec3 q=(uSunVP*vec4(p,1.)).xyz*.5+.5; float sh=uSh.w<=0.||q.x<0.||q.y<0.||q.x>1.||q.y>1.?1.:texture(uShadow,vec3(q.xy,q.z-.001)); vec3 l=uSunCol*sh*ph*3.1+uSkyCol*.62+textureLod(uLampC,(p.xz-uLampRect.xy)*uLampRect.zw,0.).rgb*1.1*exp(-p.y*.25); float a=1.-exp(-den*dt*len); s+=T*a*l; T*=1.-a; t+=dt; }
+  for(int i=0;i<FOG;i++){ vec3 p=uEye+d*t; float n=textureLod(uMatA,p.xz*.021+vec2(uDrift*.0042,p.y*.03),0.).r*.6+textureLod(uMatA,p.xz*.063-vec2(uDrift*.006,uDrift*.002),1.).r*.4; float wet=textureLod(uWater,p.xz/320.,0.).r; float den=exp(-max(p.y,0.)*.62)*(1.-.85*smoothstep(50.,170.,t*len))*(smoothstep(.40,.72,n)*1.9+.12+wet*.8)*uMist;
+    vec3 q=(uSunVP*vec4(p,1.)).xyz*.5+.5; float sh=uSh.w<=0.||q.x<0.||q.y<0.||q.x>1.||q.y>1.?1.:texture(uShadow,vec3(q.xy,q.z-.001)); vec3 l=uSunCol*sh*ph*3.1+uSkyCol*.62+textureLod(uLampC,(p.xz-uLampRect.xy)*uLampRect.zw,0.).rgb*(.85-.6*min(wet*1.5,1.))*exp(-p.y*.25); float a=1.-exp(-den*dt*len); s+=T*a*l; T*=1.-a; t+=dt; }
   o=vec4(s,T); }`;
-const FS_COMBINE = HEAD + `in vec2 vT; out vec4 o; ` + VIEW + `uniform sampler2D uScene,uAO,uFog,uMatA,uMatN; uniform vec2 uHalf; uniform vec3 uSunDir,uSunCol,uSkyCol,uGndCol; uniform float uNight,uDrift;` + SKY + `
-void main(){ vec4 c=textureLod(uScene,vT,0.); float mv=step(.5,c.a), z=far(vT); c.a=(c.a-mv*.51)*2.04; vec3 d=normalize(ray(vT)); vec3 h=normalize(vec3(d.x,.03,d.z));
-  if(z>700.){ vec3 s=sky(vec3(d.x,max(d.y,0.),d.z)); vec4 m=moon(d); c.rgb=mix(s,m.rgb,m.a); }
+// What only a camera that looks up can see: stars, the wreckage round the Moon, and the far side of the drained sea.
+const HEAVENS = `
+vec4 rnd(vec2 p){ vec4 q=fract(p.xyxy*vec4(.1031,.1030,.0973,.1099)); q+=dot(q,q.wzxy+33.33); return fract((q.xxyz+q.yzzw)*q.zywx); }
+vec3 stars(vec3 d,float px){ if(uNight<.5||d.y<.01) return vec3(0.); vec2 u=d.xz/(1.+d.y); vec3 c=vec3(0.); float veil=smoothstep(.01,.30,d.y)*smoothstep(.5,.98,uNight); float band=dot(d,normalize(vec3(.62,.36,.70))), milk=exp(-band*band*14.); float cloud=textureLod(uMatA,u*1.3+.3,0.).r; c+=vec3(.030,.036,.062)*milk*smoothstep(.34,.75,cloud)*1.1;
+  for(int k=0;k<2;k++){ float K=k==0?46.:104.; vec2 g=u*K+float(k)*17.3, i=floor(g); vec4 h=rnd(i+3.); if(h.x>(k==0?.55:.50+.4*milk)) continue; vec2 o=(fract(g)-.5-(h.yz-.5)*.7)/K; float r=length(o)*(1.+d.y)*.72, b=pow(h.w,k==0?9.:5.), w=px*(.75+1.5*b); c+=mix(vec3(1.,.80,.62),vec3(.72,.84,1.),fract(h.y*7.))*exp(-r*r/(w*w))*(k==0?.10+3.2*b:.05+.5*b); }
+  return c*veil; }
+float ridge(float az,float n,float row,float lod){ return textureLod(uMatA,vec2(az*n,row),lod).r; }
+// Three ranges of dead hills, each paler than the one before it. Shaded by the slope of their own outline.
+vec3 hills(vec3 d,vec3 c,vec3 hz,float px){ float az=atan(d.x,-d.z)*.15915494; if(d.y>.13) return c; vec3 land=vec3(.52,.40,.31), sh=vec3(.30,.27,.30); float side=dot(normalize(vec2(d.z,-d.x)),uSunAt.xz);
+  for(int k=0;k<3;k++){ float f=float(k), n=k==0?3.:k==1?5.:8., row=.17+f*.29, a=ridge(az,n,row,1.), b=ridge(az,n*5.,row+.11,1.), h=(k==0?.090:k==1?.055:.026)*(pow(max(a-.28,0.)*1.9,1.6)+.16+(b-.5)*.22), e=smoothstep(h+px,h-px,d.y); if(e<=0.) continue;
+    float sl=(ridge(az+.0016,n,row,1.)-ridge(az-.0016,n,row,1.))*7.+(ridge(az+.0005,n*5.,row+.11,1.)-ridge(az-.0005,n*5.,row+.11,1.))*2.2, gul=textureLod(uMatA,vec2(az*n*11.+(h-d.y)*n*.6,(h-d.y)*n*2.2+row),1.).r-.5; float lit=clamp(.55-sl*side*1.3+gul*1.5*smoothstep(0.,.5,(h-d.y)/h),0.,1.); vec3 g=mix(sh,land,lit)*(uSunCol*(.06+.50*lit)*(1.-uNight*.6)+uSkyCol*.90); g=mix(g,hz,max(k==0?.58:k==1?.38:.18,exp(-d.y*95.))); c=mix(c,g,e); }
+  return c; }
+// Pieces of the Moon that have come away: a ragged ring of dust and rock, behind the disc on one side and before it on the other.
+vec4 wreckage(vec3 d,float px){ vec3 m3=moonward(d); vec2 q=m3.xy; float l=length(q); if(m3.z<.2||l>2.7) return vec4(0.); const float C=.906, S=.423, I=.150; vec2 k=vec2(q.x*C+q.y*S,-q.x*S+q.y*C), p=vec2(k.x,k.y/I); float rr=length(p), one=px/sin(uMoonV.w); bool back=k.y>0.; vec3 L=uMoonL.xyz; L=vec3(L.x*C+L.y*S,-L.x*S+L.y*C,L.z); vec3 lit=vec3(1.25,1.12,.95)*(lum3(uSunCol)*.34+.30)+vec3(.95,1.05,1.25)*uNight*.9; vec4 o=vec4(0.); float far_=smoothstep(2.65,2.2,l);
+  if(rr>1.2&&rr<2.6&&!(back&&l<1.)){ float az=atan(p.y,p.x)*.15915494, lod=max(0.,log2(1024.*one/I*.5)-1.5); float lanes=smoothstep(.36,.62,textureLod(uMatA,vec2(rr*.55,.23),lod).r), clump=textureLod(uMatA,vec2(az*4.+uDrift*.0005,rr*.30),max(lod-1.,0.)).r, grain=textureLod(uMatA,vec2(az*18.+uDrift*.002,rr*1.4),lod).r; float arc=.25+.75*pow(max(.5+.5*cos(6.2831*(az-.06)),0.),1.3); float den=smoothstep(1.24,1.40,rr)*smoothstep(2.55,1.75,rr)*(.25+.75*lanes)*smoothstep(.30,.72,clump*.7+grain*.35)*arc; vec3 P=vec3(k.x,k.y,-p.y*sqrt(1.-I*I)); float b=dot(P,L), sh=b<0.?smoothstep(.92,1.04,length(P-L*b)):1.; float edge=smoothstep(2.,8.,1./(one/I+1e-4)*.02+4.); o=vec4(vec3(.62,.56,.49)*lit*(.10+.95*sh),1.)*den*.62*edge; }
+  for(int i=0;i<30;i++){ float f=float(i); vec4 h=rnd(vec2(f*3.7+1.,f*1.3+9.)); float a=h.x*6.2831+uDrift*.0035*(1.4-h.y), R=1.30+.95*h.y*h.y; vec2 c=vec2(cos(a)*R,sin(a)*R*I+(h.z-.5)*.16); float sz=.007+.040*pow(h.w,5.); vec2 e=(k-c)/sz; float r=length(e); if(r>1.6||(sin(a)>0.&&l<1.)) continue; float an=atan(e.y,e.x)+uDrift*.05*(h.z-.5)+h.x*9.; r*=1.+.16*sin(an*3.+h.y*9.)+.10*sin(an*5.+h.z*20.)+.06*sin(an*9.); float aa=one/sz; if(r>1.+aa) continue; vec3 N=normalize(vec3(e,sqrt(max(1.05-r*r,.0))+.25)); N=normalize(N+(vec3(sin(e.x*4.+f),sin(e.y*5.+f*2.),0.))*.35); vec3 P=vec3(c,sin(a)*-R); float b=dot(P,L), sh=b<0.?smoothstep(.92,1.04,length(P-L*b)):1.; vec3 g=vec3(.60,.55,.49)*lit*(max(dot(N,L),0.)*1.1*sh+.05); float al=smoothstep(1.+aa,1.-aa,r); o=vec4(mix(o.rgb,g,al),mix(o.a,1.,al)); }
+  return o*far_; }`;
+const FS_COMBINE = HEAD + `in vec2 vT; out vec4 o; ` + VIEW + `uniform sampler2D uScene,uAO,uFog,uMatA,uMatN; uniform vec2 uHalf,uView; uniform float uFar; uniform vec3 uSunDir,uSunCol,uSkyCol,uGndCol; uniform float uNight,uDrift;` + SKY + HEAVENS + `
+void main(){ vec4 c=textureLod(uScene,vT,0.); float mv=step(.5,c.a), z=far(vT); c.a=(c.a-mv*.51)*2.04; vec3 d=normalize(ray(vT)), h=normalize(vec3(d.x,.02,d.z)), hz=air(h); hz=mix(hz,hz*vec3(1.03,.97,.90),.5);
+  if(z>700.){ float px=2.*uCam.y/uView.y, y=max(d.y,0.); vec3 up=vec3(d.x,y,d.z), s=sky(up); s+=stars(d,px); float R=uMoonV.w, far_=max(acos(clamp(dot(d,MOON),-1.,1.))-R,0.)/R, thin=smoothstep(-.02,.30,d.y); vec4 m=moonAt(d,max(0.,log2(724.*px/R)),true), w=wreckage(d,px); vec3 veil=air(up);
+    s+=(vec3(.62,.72,.95)*uNight*.16+vec3(1.,.42,.16)*uMoonL.w*uNight*.05+uHor*(1.-uNight)*.05)*(exp(-far_*2.6)+.35*exp(-far_*.8))*(1.-m.a);
+    // By day the air in front of the Moon is as bright as the sky beside it; low down it sinks into the dust.
+    float day=1.-uNight; s=mix(s,m.rgb*mix(.45,1.,thin)+veil*mix(.60,.36,thin)*day+veil*(1.-thin)*.35*uNight,m.a); s=s*(1.-w.a*mix(.35,1.,thin))+(w.rgb+veil*.22*day*w.a)*mix(.35,1.,thin);
+    s+=uSunCol*smoothstep(.99985,.99992,dot(d,uSunAt))*24.*day; c.rgb=hills(d,s,hz,px); c.rgb=mix(c.rgb,hz,smoothstep(.004,-.002,d.y)); }
   else {
 #if AO > 0
     vec2 q=vT/uHalf-.5, f=fract(q); q=(floor(q)+.5)*uHalf; float s=0.,w=0.; for(int y=0;y<2;y++) for(int x=0;x<2;x++){ vec2 a=textureLod(uAO,q+vec2(x,y)*uHalf,0.).rg; float k=(x==0?1.-f.x:f.x)*(y==0?1.-f.y:f.y)*max(.0,1.-abs(a.g-z)*2.)+.0005; s+=a.r*k; w+=k; } float ao=s/w; c.rgb*=mix(vec3(1.),mix(vec3(ao),vec3(1.),vec3(.10,.05,.02)*(1.-ao)),clamp(c.a*1.0+.34,0.,1.));
 #endif
-    float hz=1.-exp(-max(z-95.,0.)*.0075); if(hz>0.) c.rgb=mix(c.rgb,sky(h),hz); }
+    float far_=1.-exp(-max(z-uFar,0.)*.0075); if(far_>0.) c.rgb=mix(c.rgb,hz,far_); }
   vec4 g=vec4(0.); for(int i=0;i<4;i++) g+=textureLod(uFog,vT+(vec2(i&1,i>>1)*2.-1.)*uHalf*1.0,0.)*.25; o=vec4(c.rgb*g.a+g.rgb,z>700.?0.:mv); }`;
 
 // ---- Steady: the last picture is moved to where the camera is now and averaged in. Grain in shadows, mist and fine brass melts away;
@@ -348,4 +395,4 @@ vec3 aces(vec3 c){ c=mat3(.59719,.07600,.02840,.35458,.90834,.13383,.04823,.0156
 void main(){ vec3 c=textureLod(uSrc,vT,0.).rgb+textureLod(uBloom,vT,0.).rgb*uGlow; vec2 q=vT-.5; c*=uExp*(1.-dot(q,q)*.42); c=aces(c); float l=lum(c); c=max(mix(vec3(l),c,1.14),0.); c=mix(c,c*vec3(.95,1.0,1.07)+vec3(0.,.003,.008),smoothstep(.45,.0,l)*.6);
   c=mix(c*12.92,1.055*pow(max(c,vec3(.0031308)),vec3(1./2.4))-.055,step(.0031308,c)); c+=(ign(gl_FragCoord.xy)-.5)/255.; o=vec4(c,1.); }`;
 
-export { HEAD, FULL, FS_NOISE, FS_BUMP, VS_MESH, FS_MESH, VS_SHADOW, FS_SHADOW, FS_ENV, VS_LAMP, FS_LAMP, VS_GROUND, FS_GROUND, VS_WIRE, FS_WIRE, FS_AO, FS_LOW, FS_BLUR, FS_FOG, FS_COMBINE, FS_STEADY, VS_PRINT, FS_PRINT, VS_QUAD, FS_QUAD, FS_DOWN, FS_UP, FS_FILM };
+export { HEAD, FULL, FS_MOON, FS_NOISE, FS_BUMP, VS_MESH, FS_MESH, VS_SHADOW, FS_SHADOW, FS_ENV, VS_LAMP, FS_LAMP, VS_GROUND, FS_GROUND, VS_WIRE, FS_WIRE, FS_AO, FS_LOW, FS_BLUR, FS_FOG, FS_COMBINE, FS_STEADY, VS_PRINT, FS_PRINT, VS_QUAD, FS_QUAD, FS_DOWN, FS_UP, FS_FILM };

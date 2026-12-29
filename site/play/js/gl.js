@@ -36,6 +36,7 @@ function persp(f, a, n, r) { const t = 1 / Math.tan(f / 2); return new Float32Ar
 function ortho(w, h, n, f) { return new Float32Array([1 / w, 0, 0, 0, 0, 1 / h, 0, 0, 0, 0, -2 / (f - n), 0, 0, 0, -(f + n) / (f - n), 1]); }
 
 
+const swap = (D, a, b) => { if (a !== b) for (let k = 0; k < 12; k++) { const t = D[a + k]; D[a + k] = D[b + k]; D[b + k] = t; } };
 export class Renderer {
   constructor(canvas, grade = 'high') {
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance' });
@@ -74,6 +75,7 @@ export class Renderer {
   noise() {
     const gl = this.gl; const bake = (fs, fmt) => { const t = this.target(1024, 1024, fmt, gl.LINEAR, 1, true), q = ready(gl, prog(gl, S.FULL, fs)); this.full(q, t); gl.deleteProgram(q.p); gl.deleteFramebuffer(t.fb); gl.bindTexture(gl.TEXTURE_2D, t.tex[0]); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT); const an = gl.getExtension('EXT_texture_filter_anisotropic'); if (an) gl.texParameteri(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, 8); return t.tex[0]; };
     this.matA = bake(S.FS_NOISE, this.hdr ? gl.RGBA16F : gl.RGBA8); this.matN = bake(S.FS_BUMP, gl.RGBA8); // fine steps matter in the sky, not in scratches
+    const m = this.target(1536, 1536, this.hdr ? gl.RGBA16F : gl.RGBA8, gl.LINEAR, 2, true), q = ready(gl, prog(gl, S.FULL, S.FS_MOON)); this.full(q, m); gl.deleteProgram(q.p); gl.deleteFramebuffer(m.fb); this.moonTex = m.tex; for (const t of m.tex) { gl.bindTexture(gl.TEXTURE_2D, t); gl.generateMipmap(gl.TEXTURE_2D); }
   }
   // Screen-sized buffers, remade when the window or the grade changes.
   buffers() {
@@ -137,30 +139,35 @@ export class Renderer {
     this.eye = e; this.right = v.x; this.up = v.y; this.fwd = v.z.map(q => -q); this.fov = F?.fov || c.fov; this.near = F ? .3 : Math.min(Math.max(1, c.dist * .12), Math.max(.3, e[1] * .3)); this.vp = mul(persp(this.fov, a, this.near, 900), v.m); this.aspect = a;
     // The ground in view. A camera that sees the horizon stops at what is worth drawing.
     const most = Math.max(110, c.dist * 1.9); let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const [nx, ny] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const p = this.pick(nx, ny), dx = p[0] - e[0], dz = p[1] - e[2], k = Math.min(1, most / (Math.hypot(dx, dz) + .01)), x = e[0] + dx * k, z = e[2] + dz * k; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, z); y1 = Math.max(y1, z); }
-    this.low_ = this.fwd[1] > -.5; this.rect = [x0, y0, x1, y1]; return this.rect;
+    this.rect = [x0, y0, x1, y1]; return this.rect;
   }
   pick(nx, ny, h = 0) { const t = Math.tan(this.fov / 2); const d = [0, 1, 2].map(i => this.fwd[i] + this.right[i] * nx * t * this.aspect + this.up[i] * ny * t); const k = d[1] < -0.02 ? (h - this.eye[1]) / d[1] : 300; return [this.eye[0] + d[0] * k, this.eye[2] + d[2] * k]; }
   project(x, y, z) { const m = this.vp; const w = m[3] * x + m[7] * y + m[11] * z + m[15]; return [((m[0] * x + m[4] * y + m[8] * z + m[12]) / w * .5 + .5) * this.canvas.clientWidth, (.5 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / w * .5) * this.canvas.clientHeight]; }
   light(sun, day) {
-    const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t); const az = day * 6.2832 + .9;
-    this.sunDir = norm([Math.cos(az) * .34 - .62, .62 + .08 * sun, -.34 + Math.sin(az) * .22]);
-    const dusk = Math.max(0, 1 - Math.abs(sun - .35) / .35);
-    this.sunCol = mix(mix([.17, .26, .52], [3.75, 3.05, 2.18], sun), [3.7, 1.55, .66], dusk * .62); this.sky = mix(mix([.045, .075, .17], [.27, .37, .56], sun), [.42, .33, .48], dusk * .35); this.gnd = mix([.022, .026, .045], [.27, .21, .145], sun); this.night = 1 - sun; this.mistiness = .011 + .010 * dusk + .014 * this.night; this.exposure = .86 + .10 * dusk + .62 * this.night; if (this.glare) { const f = this.glare; this.sky = this.sky.map((v, i) => v + f * [.8, .85, 1][i]); this.glare = 0; }
+    const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t), T = day * 6.2832, dim = Math.max(0, 1 - Math.abs(sun - .35) / .35), dusk = dim * dim * (3 - 2 * dim), dawn = day % 1 > .5 ? 1 : 0; this.day = day % 1; this.dawn = dawn;
+    // The Sun crosses the whole sky, so shadows swing from one side to the other and stretch at each end; the Moon takes over while the light is weakest.
+    const S = norm([-Math.sin(T) * 1.05 - .12, Math.max(.27, .32 + .60 * Math.max(0, Math.cos(T))), -.42]), M = norm([-.30, .62, -.50]), k = Math.min(1, Math.max(0, sun / .16)); this.sunDir = norm(mix(M, S, k * k * (3 - 2 * k)));
+    this.sunAt = norm([-Math.sin(T) * 1.05 - .12, .10 + .85 * Math.cos(T) + .12 * dim, -.42]);
+    this.sunCol = mix(mix([.17, .26, .52], [3.75, 3.05, 2.18], sun), dawn ? [3.3, 2.0, 1.30] : [3.7, 1.55, .66], dusk * .72); this.sky = mix(mix([.045, .075, .17], [.27, .37, .56], sun), dawn ? [.40, .44, .60] : [.42, .33, .48], dusk * .45); this.gnd = mix([.022, .026, .045], [.27, .21, .145], sun);
+    this.zen = mix(mix([.010, .018, .062], [.085, .245, .80], sun), dawn ? [.20, .33, .66] : [.17, .17, .44], dusk * .85); this.hor = mix(mix([.055, .090, .20], [1.22, 1.14, 1.02], sun), dawn ? [2.3, 1.45, .86] : [2.5, .92, .30], dusk * .85); this.horA = mix(mix([.040, .068, .165], [.86, .96, 1.10], sun), dawn ? [.66, .54, .66] : [.62, .38, .50], dusk * .85);
+    this.night = 1 - sun; this.mistiness = (.011 + .010 * dusk + .014 * this.night) * (dawn ? 1 + 1.6 * Math.max(0, Math.min(1, (.95 - sun) / .4)) * Math.min(1, sun * 5) : 1); this.exposure = .86 + .10 * dusk + .62 * this.night; if (this.glare) { const f = this.glare; this.sky = this.sky.map((v, i) => v + f * [.8, .85, 1][i]); this.glare = 0; }
   }
   // Where the Moon hangs. Pools show it high; a camera that looks up finds it low over the horizon, always ahead. `moon` may be set to place it by hand.
   hang() {
-    const m = this.moon, v = this.moonAuto ??= { dir: [0, 1, 0], radius: .088, glow: 1 }, low = Math.max(0, Math.min(1, (this.fwd[1] + .72) / .5)), e = low * low * (3 - 2 * low), w = Math.atan2(this.fwd[0], -this.fwd[2]), hi = [-.1193, .8192, -.5611], lo = norm([Math.sin(w + .16), .20, -Math.cos(w + .16)]);
-    v.dir = norm(hi.map((q, i) => q + (lo[i] - q) * e)); v.radius = .088 + .012 * (this.stage || 0) + (.03 + .008 * (this.stage || 0)) * e; const d = norm(m?.dir || v.dir); this.moonNow = { dir: d, radius: m?.radius ?? v.radius, glow: m?.glow ?? v.glow }; this.moonV = [d[0], d[1], d[2], this.moonNow.radius];
+    const m = this.moon, v = this.moonAuto ??= { dir: [0, 1, 0], radius: .088, glow: 1 }, a = Math.asin(Math.max(-1, Math.min(1, -this.fwd[1]))), low = Math.max(0, Math.min(1, (.82 - a) / .55)), e = low * low * (3 - 2 * low), w = Math.atan2(this.fwd[0], -this.fwd[2]) - .20 + .36 * e, h = a + (.20 - a) * e, c = Math.cos(h);
+    v.dir[0] = Math.sin(w) * c; v.dir[1] = Math.sin(h); v.dir[2] = -Math.cos(w) * c; v.radius = .088 + .012 * (this.stage || 0) + (.03 + .008 * (this.stage || 0)) * e; const d = norm(m?.dir || v.dir); this.moonNow = { dir: d, radius: m?.radius ?? v.radius, glow: m?.glow ?? v.glow }; this.moonV = [d[0], d[1], d[2], this.moonNow.radius];
+    // The Sun goes round it as it goes round us: lit from one side at dusk, from the other at dawn, full at midnight.
+    const T = this.day * 6.2832, l = norm([-Math.sin(T) * .95, .16 + .34 * Math.cos(T), .52]); this.moonL = [l[0], l[1], l[2], .5 + .11 * (this.stage || 0) + (this.moonNow.glow - 1) * .5];
   }
   // One place that knows every uniform; each program takes the ones it declares.
   common(q) {
     const g = this.gl, u = q.u, v3 = (k, v) => u[k] && g.uniform3fv(u[k], v), f = (k, v) => u[k] && g.uniform1f(u[k], v), m = (k, v) => u[k] && g.uniformMatrix4fv(u[k], false, v), v4 = (k, v) => u[k] && g.uniform4fv(u[k], v);
-    m('uVP', this.vp); m('uSunVP', this.svp); v3('uEye', this.eye); v3('uFwd', this.fwd); v3('uRight', this.right); v3('uUp', this.up); v3('uSunDir', this.sunDir); v3('uSunCol', this.sunCol); v3('uSkyCol', this.sky); v3('uGndCol', this.gnd); v3('uSR', this.sr); v3('uSU', this.su); v4('uSh', this.sh); v4('uLampRect', this.lrect); v4('uMoonV', this.moonV);
+    m('uVP', this.vp); m('uSunVP', this.svp); v3('uEye', this.eye); v3('uFwd', this.fwd); v3('uRight', this.right); v3('uUp', this.up); v3('uSunDir', this.sunDir); v3('uSunCol', this.sunCol); v3('uSkyCol', this.sky); v3('uGndCol', this.gnd); v3('uSR', this.sr); v3('uSU', this.su); v4('uSh', this.sh); v4('uLampRect', this.lrect); v3('uZen', this.zen); v3('uHor', this.hor); v3('uHorA', this.horA); v3('uSunAt', this.sunAt); f('uFar', this.fwd[1] < -.6 ? Math.max(95, this.cam.dist * 1.25) : 95); v4('uMoonV', this.moonV); v4('uMoonL', this.moonL);
     f('uTime', this.time); f('uStep', this.g.steady ? this.tick % 64 : 0); f('uNight', this.night); f('uDrift', this.clock); f('uMist', this.mistiness); f('uExp', this.exposure); f('uPatterns', this.patterns ? 1 : 0); const t = Math.tan(this.fov / 2); v4('uCam', [t * this.aspect, t, this.near, 900]); if (u.uView) g.uniform2f(u.uView, this.vw ?? this.canvas.width, this.vh ?? this.canvas.height); if (u.uHalf) g.uniform2f(u.uHalf, 1 / this.mist.w, 1 / this.mist.h);
   }
   use(q, extra) {
     const gl = this.gl; gl.useProgram(q.p); q.t.forEach((n, i) => { gl.activeTexture(gl.TEXTURE0 + i); const raw = n === 'uShRaw'; gl.bindSampler(i, raw ? this.raw : null);
-      const x = extra?.[n] || (n === 'uShadow' || raw ? this.sun.depth : n === 'uMatA' ? this.matA : n === 'uMatN' ? this.matN : n === 'uEnv' ? this.env.tex[0] : n === 'uLampC' ? this.lamps.tex[0] : n === 'uLampD' ? this.lamps.tex[1] : n === 'uShLow' ? this.low.tex[0] : n === 'uWater' ? this.water.tex[0] : n === 'uTiles' ? this.tiles : n === 'uPrints' ? this.prints.tex[0] : n === 'uTex' ? this.tex : n === 'uDetail' ? this.detail : n === 'uIcons' ? this.icons : n === 'uMirror' ? this.mir?.tex[0] : n === 'uDepth' ? this.scene.depth : null);
+      const x = extra?.[n] || (n === 'uShadow' || raw ? this.sun.depth : n === 'uMatA' ? this.matA : n === 'uMatN' ? this.matN : n === 'uMoonA' ? this.moonTex[0] : n === 'uMoonB' ? this.moonTex[1] : n === 'uEnv' ? this.env.tex[0] : n === 'uLampC' ? this.lamps.tex[0] : n === 'uLampD' ? this.lamps.tex[1] : n === 'uShLow' ? this.low.tex[0] : n === 'uWater' ? this.water.tex[0] : n === 'uTiles' ? this.tiles : n === 'uPrints' ? this.prints.tex[0] : n === 'uTex' ? this.tex : n === 'uDetail' ? this.detail : n === 'uIcons' ? this.icons : n === 'uMirror' ? this.mir?.tex[0] : n === 'uDepth' ? this.scene.depth : null);
       gl.bindTexture(n === 'uTex' ? gl.TEXTURE_2D_ARRAY : gl.TEXTURE_2D, x); }); gl.activeTexture(gl.TEXTURE15);
   }
   full(q, t, extra, set) { const gl = this.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.fb : null); gl.viewport(0, 0, t ? t.w : this.canvas.width, t ? t.h : this.canvas.height); this.use(q, extra); if (this.eye && this.sh) this.common(q); set?.(q.u); this.blank(); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
@@ -169,10 +176,12 @@ export class Renderer {
     const gl = this.gl, u = p.u; gl.bindBuffer(gl.ARRAY_BUFFER, this.inst); const zoomed = this.cam.dist > 46; if (u.uClass) gl.uniform1f(u.uClass, this.classed ? 1 : 0);
     for (let id = 0; id < this.models.length; id++) {
       const m = this.models[id]; if (!m) continue; const X = this.more.t, n = table[id * 2 + 1] / 12, e = X[id * 2 + 1] / 12; if (!n && !e) continue; if (mode === 1 && (m.noShadow || (m.item && zoomed))) continue; if (mode === 2 && m.item) continue;
-      const l = zoomed || mode === 2 || (mode === 1 && this.cam.dist > 30) ? m.far : m.near; gl.bindVertexArray(l.vao);
+      const far = zoomed || mode === 2 || (mode === 1 && this.cam.dist > 30), S = this.sorted ? this.split : null, runs = S ? [[m.near, table[id * 2], S[id * 2]], [m.far, table[id * 2] + S[id * 2] * 12, (mode ? n : S[id * 2 + 1]) - S[id * 2]], [m.near, X[id * 2], e]] : [[far ? m.far : m.near, table[id * 2], n], [far ? m.far : m.near, X[id * 2], e]]; let bound = null;
       gl.uniform1f(u.uSway, m.sway); gl.uniform1f(u.uMini, m.mini); gl.uniform1f(u.uHero, m.hero); if (mode !== 1) { gl.uniform1f(u.uReveal, m.reveal); gl.uniform1f(u.uSoft, m.soft); gl.uniform1f(u.uStill, m.still ? 1 : 0); }
-      for (let k = 0; k < 2; k++) { const c = k ? e : n, o = (k ? X : table)[id * 2] * 4; if (!c) continue; gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 48, o); gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 48, o + 16); gl.vertexAttribPointer(7, 4, gl.FLOAT, false, 48, o + 32);
-        for (const q of l.parts) { if (!q.n) continue; gl.uniform1i(u.uAnim, q.anim); if (q.anim) { gl.uniform3fv(u.uPivot, q.pivot); gl.uniform3fv(u.uAxis, q.axis); gl.uniform1f(u.uRate, q.rate); gl.uniform1f(u.uAmp, q.amp); } if (m.hero) gl.uniform1i(u.uLimb, q.limb); gl.drawElementsInstanced(gl.TRIANGLES, q.n, gl.UNSIGNED_INT, q.off, c); this.tris += q.n / 3 * c; } }
+      for (const [l, at, c] of runs) {
+        if (!c) continue; if (bound !== l) gl.bindVertexArray((bound = l).vao); const o = at * 4; gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 48, o); gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 48, o + 16); gl.vertexAttribPointer(7, 4, gl.FLOAT, false, 48, o + 32);
+        for (const q of l.parts) { if (!q.n) continue; gl.uniform1i(u.uAnim, q.anim); if (q.anim) { gl.uniform3fv(u.uPivot, q.pivot); gl.uniform3fv(u.uAxis, q.axis); gl.uniform1f(u.uRate, q.rate); gl.uniform1f(u.uAmp, q.amp); } if (m.hero) gl.uniform1i(u.uLimb, q.limb); gl.drawElementsInstanced(gl.TRIANGLES, q.n, gl.UNSIGNED_INT, q.off, c); this.tris += q.n / 3 * c; }
+      }
     }
   }
   wires(table, L, vp) { const gl = this.gl, wn = table[L.wire * 2 + 1] / 6; if (!wn) return; const q = this.P.wire; this.use(q); this.common(q); gl.uniformMatrix4fv(q.u.uVP, false, vp); gl.bindVertexArray(this.empty); gl.bindBuffer(gl.ARRAY_BUFFER, this.inst); const o = table[L.wire * 2] * 4; for (const [l, k] of [[0, 0], [1, 12]]) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 3, gl.FLOAT, false, 24, o + k); gl.vertexAttribDivisor(l, 1); } gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 26, wn); }
@@ -194,6 +203,17 @@ export class Renderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.inst); if (end * 4 > this.instCap) { this.instCap = Math.max(end * 6, 1 << 20); gl.bufferData(gl.ARRAY_BUFFER, this.instCap, gl.DYNAMIC_DRAW); } gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, count); if (at) gl.bufferSubData(gl.ARRAY_BUFFER, count * 4, q.f, 0, at);
     for (let m = 0; m < 512; m++) T[m * 2] += count; let o = count + at; for (const k in q.q) { const p = q.q[k]; T[L[k] * 2] = o; T[L[k] * 2 + 1] = p.n * 8; if (p.n) gl.bufferSubData(gl.ARRAY_BUFFER, o * 4, p.d, 0, p.n * 8); o += p.n * 8; p.n = 0; } q.n = 0;
   }
+  // A low camera sees from its own feet to the hills: put what is close first, then what is far, then what is out of sight, so each can be drawn as it deserves.
+  sort(D, table) {
+    const S = this.split ??= new Uint32Array(1024), [ex, , ez] = this.eye, F = this.fwd, R = this.right, U = this.up, th = Math.tan(this.fov / 2), tv = th * this.aspect, near = 30 * 30; S.fill(0);
+    for (let id = 0; id < this.models.length; id++) {
+      const m = this.models[id], n = table[id * 2 + 1] / 12, o = table[id * 2]; if (!m || !n) continue; let a = 0, b = 0, big = Math.max(3, m.height);
+      for (let i = 0; i < n; i++) {
+        const p = o + i * 12, x = D[p] - ex, y = D[p + 1] - this.eye[1], z = D[p + 2] - ez, f = x * F[0] + y * F[1] + z * F[2], r = x * R[0] + z * R[2], u = x * U[0] + y * U[1] + z * U[2]; if (f < -big || Math.abs(r) > f * tv + big * 1.3 || u < -f * th - big * 1.3 || u > f * th + big) continue;
+        swap(D, o + i * 12, o + b * 12); if (x * x + z * z < near) { swap(D, o + b * 12, o + a * 12); a++; } b++;
+      } S[id * 2] = a; S[id * 2 + 1] = b;
+    }
+  }
   // Leave a mark: kind 0 a boot, 1 a scuff, 2 a claw, 3 a crater; yaw as the models use it.
   press(x, z, yaw, size, strength = 1, kind = 0) { if (this.treads.length < 200) this.treads.push([x, z, yaw, size, strength, kind]); }
   tracks() {
@@ -208,7 +228,7 @@ export class Renderer {
     const gl = this.gl, P = this.P, g = this.g; this.time = opt.time; this.clock += Math.min(opt.dt, .1); this.tick++; this.tris = 0; this.stage = opt.stage; this.light(opt.sun, opt.day); this.hang(); this.buffers(); const W = this.canvas.width, H = this.canvas.height; this.vw = W; this.vh = H;
     // A simulation from before the diver had orders sends plain white; walk him by his stride alone.
     const me = table[118], legacy = table[119] && data[me + 4] === 1 && data[me + 5] === 1 && data[me + 6] === 1; if (legacy) { const p = data[me + 8]; data[me + 4] = p ? 1 : 0; data[me + 5] = data[me + 6] = 0; data[me + 8] = p ? p + 1.5708 : 0; } for (let o = table[L.bar * 2], n = o + table[L.bar * 2 + 1]; o < n; o += 8) if (data[o + 5] === 9 && data[o + 6] === 0) { data[o + 4] = data[o + 3]; data[o + 6] = 1; }
-    this.upload(data, count, L);
+    this.sorted = this.classed && this.fwd[1] > -.62; if (this.sorted) this.sort(data, table); this.upload(data, count, L);
     // Shadow frustum hugs the visible ground and snaps to texels so edges do not crawl.
     const r = this.rect, cx = (r[0] + r[2]) / 2, cy = (r[1] + r[3]) / 2, half = Math.min(Math.max(r[2] - r[0], r[3] - r[1]) / 2 + 4, 75); const sv = look([cx + this.sunDir[0] * 90, this.sunDir[1] * 90, cy + this.sunDir[2] * 90], [cx, 0, cy], [0, 0, -1]); const tx = half * 2 / g.shadow; sv.m[12] = Math.round(sv.m[12] / tx) * tx; sv.m[13] = Math.round(sv.m[13] / tx) * tx; this.svp = mul(ortho(half, half, 1, 220), sv.m); this.sr = sv.x; this.su = sv.y; this.sh = [.5 / half, 1 / 219, 0, this.shadows ? 1 : 0];
     const lw = Math.max(r[2] - r[0], r[3] - r[1]) + 6; this.lrect = [cx - lw / 2, cy - lw / 2, 1 / lw, 1 / lw];
@@ -220,7 +240,7 @@ export class Renderer {
     const pools = this.wet(r); if (g.mirror) { gl.bindFramebuffer(gl.FRAMEBUFFER, this.mir.fb); gl.viewport(0, 0, this.mir.w, this.mir.h); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); if (pools && this.cam.dist < 70) { const flip = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), eye = this.eye; this.use(P.mirror); this.eye = [eye[0], -eye[1], eye[2]]; this.common(P.mirror); this.eye = eye; gl.uniformMatrix4fv(P.mirror.u.uVP, false, mul(this.vp, flip)); this.drawModels(P.mirror, table, 2); gl.bindTexture(gl.TEXTURE_2D, this.mir.tex[0]); gl.generateMipmap(gl.TEXTURE_2D); } }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.ms.fb); gl.viewport(0, 0, W, H); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     this.use(P.mesh); this.common(P.mesh); this.drawModels(P.mesh, table, 0);
-    this.use(P.ground); this.common(P.ground); const u = P.ground.u; gl.uniform4f(u.uRect, r[0] - 2, r[1] - 2, r[2] + 2, r[3] + 2); gl.uniform4f(u.uCursor, opt.cx, opt.cy, 0, 0); gl.uniform1f(u.uGrid, opt.grid ? 1 : 0); gl.uniform4f(u.uTrack, this.track[0] + .5, this.track[1] + .5, 31, 0); this.blank(); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    this.use(P.ground); this.common(P.ground); const u = P.ground.u; if (this.sorted) gl.uniform4f(u.uRect, this.eye[0] - 850, this.eye[2] - 850, this.eye[0] + 850, this.eye[2] + 850); else gl.uniform4f(u.uRect, r[0] - 2, r[1] - 2, r[2] + 2, r[3] + 2); gl.uniform4f(u.uCursor, opt.cx, opt.cy, 0, 0); gl.uniform1f(u.uGrid, opt.grid ? 1 : 0); gl.uniform4f(u.uTrack, this.track[0] + .5, this.track[1] + .5, 31, 0); this.blank(); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     this.wires(table, L, this.vp);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.ms.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.scene.fb); gl.blitFramebuffer(0, 0, W, H, 0, 0, W, H, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST); gl.bindFramebuffer(gl.FRAMEBUFFER, this.ms.fb); gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
     gl.disable(gl.DEPTH_TEST); gl.depthMask(false);

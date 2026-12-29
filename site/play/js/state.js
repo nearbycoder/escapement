@@ -19,7 +19,7 @@ const ears = {};
 G.on = (name, f) => { (ears[name] ??= []).push(f); };
 G.emit = (name, e) => { for (const f of ears[name] || []) { try { f(e); } catch (x) { console.error(name, x); } } };
 // Numbers the simulation sends, and the names they are announced under. Each carries { x, y, a, b, near }.
-export const EVENTS = { 1: 'placed', 2: 'removed', 3: 'mined', 4: 'crafted', 5: 'researched', 6: 'staged', 7: 'goal', 8: 'feat', 9: 'moonfall', 10: 'impact', 11: 'shard', 12: 'core', 13: 'full', 14: 'launch', 16: 'stalled', 17: 'escaped', 18: 'alternate' };
+export const EVENTS = { 1: 'placed', 2: 'removed', 3: 'mined', 4: 'crafted', 5: 'researched', 6: 'staged', 7: 'goal', 8: 'feat', 9: 'moonfall', 10: 'impact', 11: 'shard', 12: 'core', 13: 'full', 14: 'launch', 16: 'stalled', 17: 'escaped', 18: 'alternate', 19: 'blow', 20: 'felled', 21: 'popped', 22: 'first', 23: 'best', 24: 'built_ship' };
 
 // Player's settings. Read one with G.opt('shake', 1); change one with G.set, which keeps it and announces 'setting' { key, value }.
 G.opt = (k, d) => pref.get(k, d);

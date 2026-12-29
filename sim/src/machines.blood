@@ -29,7 +29,7 @@ fn energise(mut g: Game, i: u64) -> f64 {
     let kw = g.ents[i].pw
     if g.ents[i].kind == INS_BURNER { g.ents[i].status = ST_WORK; return 1.0 }
     if g.db.kinds[g.ents[i].kind].burner {
-        if burn(mut g, i, kw) { return 1.0 }
+        if burn(mut g, i, kw) { g.ents[i].status = ST_WORK; return 1.0 }
         g.ents[i].status = ST_NOFUEL
         return 0.0
     }
@@ -321,9 +321,11 @@ fn offer_power(mut g: Game) {
 /// Settles each network: sun first, then engines and reactors, then accumulators.
 pub fn step_power(mut g: Game) {
     for n in mut g.pnets { n.demand = n.want; n.want = 0.0; n.avail = 0.0; n.solar = 0.0; n.store = 0.0; n.cap = 0.0 }
+    let sun = daylight(g)
     offer_power(mut g)
     let made = 0.0f64
     let want = 0.0f64
+    g.power_by = [0.0; 4]
     for j in 1u64..g.pnets.len() {
         let n = g.pnets[j]
         let rest = n.demand - n.solar
@@ -342,6 +344,8 @@ pub fn step_power(mut g: Game) {
         g.pnets[j].made = gen + std.f64.max(flow, 0.0)
         g.pnets[j].sat = if n.demand <= 0.01 { if n.solar + n.avail + n.store > 0.0 { 1.0 } else { 0.0 } } else { std.f64.min(1.0, (gen + std.f64.max(flow, 0.0)) / n.demand) }
         g.pnets[j].store = if n.cap > 0.0 { flow * DT / n.cap } else { 0.0 }   // reused below: share of capacity to move
+        g.power_by[0] = g.power_by[0] + std.f64.min(n.solar, n.demand)
+        g.power_by[3] = g.power_by[3] + std.f64.max(flow, 0.0)
         made = made + g.pnets[j].made
         want = want + n.demand
     }
@@ -351,23 +355,95 @@ pub fn step_power(mut g: Game) {
         let k = g.ents[i].kind
         if k < ENGINE || k > REACTOR { continue }
         let n = g.ents[i].pnet
-        if n == 0 { continue }
+        if n == 0 { g.ents[i].duty = 0.0; continue }
         let load = g.pnets[n].load
+        let now = 0.0f64
         if k == ENGINE {
             let f = g.ents[i].fnet[0]
             let share = g.ents[i].aux / (900.0 * (1.0 + g.bonus[S_STEAM] / 100.0))
             if f > 0 && share > 0.0 { g.fnets[f].amt = std.f64.max(0.0, g.fnets[f].amt - 30.0 * DT * share * load) }
             g.ents[i].phase = g.ents[i].phase + 0.16 * share * load
+            now = share * load
+            g.power_by[1] = g.power_by[1] + g.ents[i].aux * load
         } else if k == REACTOR && g.ents[i].aux > 0.0 {
             g.ents[i].heat = g.ents[i].heat - DT * std.f64.max(load, 0.1)
             let f = g.ents[i].fnet[0]
             g.fnets[f].amt = std.f64.max(0.0, g.fnets[f].amt - 100.0 * DT * load)
             g.ents[i].phase = g.ents[i].phase + 0.05
+            now = load
+            g.power_by[2] = g.power_by[2] + g.ents[i].aux * load
+        } else if k == SOLAR && g.pnets[n].solar > 0.0 {
+            now = std.f64.min(1.0, g.pnets[n].demand / g.pnets[n].solar) * sun
         } else if k == ACCUMULATOR {
             let cap = 5000.0 * (1.0 + g.bonus[S_ACCU] / 100.0)
             g.ents[i].heat = std.f64.clamp(g.ents[i].heat - g.pnets[n].store * cap, 0.0, cap)
             g.ents[i].aux = g.ents[i].heat / cap
         }
+        g.ents[i].duty = g.ents[i].duty + (now - g.ents[i].duty) * ease(g, i)
+    }
+}
+
+pub const MEAN_SUN: f64 = 0.608          // daylight() over a whole day
+
+/// The kind of trouble a building is in: 0 none, 1 low power, 2 no power, 3 a burner without fuel, 4 a boiler or reactor without fuel,
+/// 5 an observatory waiting for a dial, 6 the wrong fluid.
+pub fn trouble(e: Ent) -> u64 {
+    if e.status == ST_LOWPOWER { 1 } else if e.status == ST_NOPOWER && e.kind != LAMP { 2 } else if e.status == ST_NOFUEL { if e.kind == BOILER || e.kind == REACTOR { 4 } else { 3 } }
+    else if e.status == ST_WRONGFLUID { 6 } else if e.status == ST_STARVED && e.kind == LAB { 5 } else { 0 }
+}
+/// Once a second: what the power stations could give, and what is wrong where. Nothing here changes the factory.
+pub fn look_over(mut g: Game) {
+    // Steam engines can give what their boilers keep up with, or everything while ten seconds of steam is in the pipes.
+    let nf = g.fnets.len()
+    let engines = zerof(nf)
+    let hot = zerof(nf)
+    for e in g.ents {
+        if e.kind == ENGINE && e.pnet > 0 && e.fnet[0] > 0 { engines[e.fnet[0]] = engines[e.fnet[0]] + 1.0 }
+        else if e.kind == BOILER && e.fnet[2] > 0 && (e.status == ST_WORK || (e.status == ST_FULL && (e.fuel_n > 0 || e.heat > 100.0))) { hot[e.fnet[2]] = hot[e.fnet[2]] + 2.0 }
+    }
+    let steady = 0.0f64
+    for f in 1u64..nf {
+        if engines[f] == 0.0 || g.fnets[f].fluid != STEAM { continue }
+        let n = if g.fnets[f].amt >= engines[f] * 300.0 { engines[f] } else { std.f64.min(engines[f], hot[f]) }
+        steady = steady + n * 900.0 * (1.0 + g.bonus[S_STEAM] / 100.0)
+    }
+    g.power_steam = steady
+    let suns = 0.0f64
+    let store = 0.0f64
+    let room = 0.0f64
+    let per = 5000.0 * (1.0 + g.bonus[S_ACCU] / 100.0)
+    let found: [Alarm; 7] = [Alarm { kind: 0, n: 0, x: 0, y: 0, arg: 0, far: 1000000 }; 7]
+    let px = g.px.to_i64()
+    let py = g.py.to_i64()
+    for e in g.ents {
+        if e.kind == 0 { continue }
+        if e.kind == SOLAR { if e.pnet > 0 { suns = suns + 60.0 * (1.0 + g.bonus[S_SOLAR] / 100.0) }; continue }
+        if e.kind == ACCUMULATOR { if e.pnet > 0 { store = store + e.heat; room = room + per }; continue }
+        if e.kind == REACTOR && e.pnet > 0 { steady = steady + e.aux }
+        let k = trouble(e)
+        if k == 0 { continue }
+        found[k].n = found[k].n + 1
+        let far = (e.x - px) * (e.x - px) + (e.y - py) * (e.y - py)
+        let arg = e.kind
+        if k == 1 { arg = (g.pnets[e.pnet].sat * 100.0).to_u64(); if found[1].n > 1 { arg = std.num.min(arg, found[1].arg) }; found[1].arg = arg }
+        if far >= found[k].far { continue }
+        if k == 5 { arg = e.seek }
+        if k == 6 { arg = 0; let r = g.db.recipes[e.recipe]; for q in 0u64..r.nfin { let f = e.fnet[q]; if f > 0 && g.fnets[f].amt > 1.0 && g.fnets[f].fluid != r.fin_id[q] { arg = g.fnets[f].fluid } } }
+        let half = g.db.kinds[e.kind].w / 2
+        found[k] = Alarm { kind: k, n: found[k].n, x: e.x + half, y: e.y + half, arg, far }
+    }
+    g.alarms.clear()
+    for k in 1u64..7u64 { if found[k].n > 0 { g.alarms.push(found[k]) } }
+    g.power_cap = steady + suns * daylight(g) + std.f64.min(store / DT, room * 0.06)
+    g.power_rated = steady + suns * MEAN_SUN
+    g.power_store = store
+    g.power_room = room
+    if g.tick % 240 < 60 {
+        let at = (g.tick / 240) % 120 * NGRID
+        g.grid[at] = g.power_want
+        g.grid[at + 1] = g.power_cap
+        for q in 0u64..4u64 { g.grid[at + 2 + q] = g.power_by[q] }
+        g.grid[at + 6] = store
     }
 }
 
@@ -441,6 +517,7 @@ fn grab(mut g: Game, x: i64, y: i64, tgt: u64, filter: u64, d: u64) -> u64 {
                 let item = g.belts[e.sub].it[lane * 4 + q]
                 if filter != 0 && item != filter { continue }
                 if tgt != 0 && !takes(g, tgt - 1, item) { continue }
+                g.belts[e.sub].cnt[lane] = g.belts[e.sub].cnt[lane] + 1
                 return belt_del(mut g.belts[e.sub], lane, q)
             }
         }
@@ -515,7 +592,7 @@ pub fn free_arms(mut g: Game, i: u64) {
     }
 }
 
-fn hand_size(g: Game, kind: u64) -> u64 {
+pub fn hand_size(g: Game, kind: u64) -> u64 {
     if kind == INS_STACK { 3 + g.bonus[S_STACK].to_u64() } else if kind == INS_BURNER { 1 } else { 1 + g.bonus[S_INS].to_u64() }
 }
 
@@ -556,10 +633,11 @@ fn step_inserter(mut g: Game, i: u64) {
         if c == C_BELT || c == C_TUNNEL || c == C_SPLIT {
             let t = g.ents[tgt - 1]
             let lane: u64 = if t.d == e.d || (t.d + 2) % 4 == e.d || c == C_SPLIT { 1 } else if e.d == (t.d + 3) % 4 { 0 } else { 1 }
-            if belt_put(mut g.belts[t.sub], lane, e.held, 128) || belt_put(mut g.belts[t.sub], lane, e.held, 40) { g.ents[i].held_n = g.ents[i].held_n - 1 }
+            if belt_put(mut g.belts[t.sub], lane, e.held, 128) || belt_put(mut g.belts[t.sub], lane, e.held, 40) { g.ents[i].held_n = g.ents[i].held_n - 1; g.ents[i].cnt = g.ents[i].cnt + 1 }
         } else {
             let n = give_hand(mut g, tgt - 1, e.held, g.ents[i].held_n)
             g.ents[i].held_n = g.ents[i].held_n - n
+            g.ents[i].cnt = g.ents[i].cnt + n
         }
         if g.ents[i].held_n > 0 { g.ents[i].status = ST_FULL; return }
         g.ents[i].made = e.made + 1
@@ -575,41 +653,51 @@ fn step_inserter(mut g: Game, i: u64) {
     }
 }
 
+/// How fast the 20 second averages move. A machine just built averages over the time it has stood.
+@inline fn ease(g: Game, i: u64) -> f64 { let age = g.tick - g.ents[i].born; if age > 1200 { 0.0008333333 } else { 1.0 / (age + 1).to_f64() } }
+
 pub fn step_machines(mut g: Game) {
     for i in 0u64..g.ents.len() {
         let kind = g.ents[i].kind
         if kind == 0 { continue }
         let c = g.db.kinds[kind].class
-        if c == C_INS { step_inserter(mut g, i) }
-        else if c == C_CRAFT { step_craft(mut g, i) }
-        else if c == C_DRILL { if g.ents[i].aux == 0.0 { let q = survey(g, kind, g.ents[i].x, g.ents[i].y, g.ents[i].d); g.ents[i].aux = std.f64.max(q.0, 0.01) }; step_drill(mut g, i) }
-        else if c == C_LAB { step_lab(mut g, i) }
-        else if c == C_BOILER { step_boiler(mut g, i) }
-        else if c == C_PUMP {
-            let n = put_fluid(mut g, g.ents[i].fnet[2], SEAWATER, 1200.0 * DT)
-            g.ents[i].status = if g.ents[i].fnet[2] == 0 { ST_IDLE } else if n > 0.0 { ST_WORK } else { ST_FULL }
-            if n > 0.0 { g.ents[i].phase = g.ents[i].phase + 0.12 }
+        if c <= C_SPLIT || c == C_CHEST || (c >= C_PIPE && c <= C_TANK) || (c >= C_ENGINE && c <= C_POLE) { continue }
+        step_one(mut g, i, kind, c)
+        let st = g.ents[i].status
+        let now: f64 = if st == ST_WORK { 1.0 } else if st == ST_LOWPOWER { g.pnets[g.ents[i].pnet].sat } else { 0.0 }
+        g.ents[i].duty = g.ents[i].duty + (now - g.ents[i].duty) * ease(g, i)
+    }
+}
+fn step_one(mut g: Game, i: u64, kind: u64, c: u64) {
+    if c == C_INS { step_inserter(mut g, i) }
+    else if c == C_CRAFT { step_craft(mut g, i) }
+    else if c == C_DRILL { if g.ents[i].aux == 0.0 { let q = survey(g, kind, g.ents[i].x, g.ents[i].y, g.ents[i].d); g.ents[i].aux = std.f64.max(q.0, 0.01) }; step_drill(mut g, i) }
+    else if c == C_LAB { step_lab(mut g, i) }
+    else if c == C_BOILER { step_boiler(mut g, i) }
+    else if c == C_PUMP {
+        let n = put_fluid(mut g, g.ents[i].fnet[2], SEAWATER, 1200.0 * DT)
+        g.ents[i].status = if g.ents[i].fnet[2] == 0 { ST_IDLE } else if n > 0.0 { ST_WORK } else { ST_FULL }
+        if n > 0.0 { g.ents[i].phase = g.ents[i].phase + 0.12 }
+    }
+    else if c == C_PUMPJACK {
+        if g.ents[i].aux == 0.0 { let q = survey(g, kind, g.ents[i].x, g.ents[i].y, g.ents[i].d); g.ents[i].aux = std.f64.max(q.0, 0.1) }
+        let f = g.ents[i].fnet[2]
+        if f == 0 || g.fnets[f].cap - g.fnets[f].amt < 0.2 { g.ents[i].status = ST_FULL; return }
+        let p = energise(mut g, i)
+        if p > 0.0 { let _ = put_fluid(mut g, f, CRUDE, g.ents[i].sp * g.ents[i].aux * DT * p * (1.0 + g.ents[i].pr)); g.ents[i].phase = g.ents[i].phase + 0.05 * p }
+    }
+    else if c == C_CATCHER {
+        if g.ents[i].out[0] >= 50 { g.ents[i].status = ST_FULL; return }
+        let p = energise(mut g, i)
+        if p > 0.0 {
+            g.ents[i].phase = g.ents[i].phase + 0.02 * p
+            g.ents[i].prog = g.ents[i].prog + g.ents[i].sp * DT * p * (1.0 + g.ents[i].pr) * 5.0
+            if g.ents[i].prog >= 1.0 { g.ents[i].prog = g.ents[i].prog - 1.0; g.ents[i].out[0] = g.ents[i].out[0] + 1; note_made(mut g, MOONSHARD, 1) }
         }
-        else if c == C_PUMPJACK {
-            if g.ents[i].aux == 0.0 { let q = survey(g, kind, g.ents[i].x, g.ents[i].y, g.ents[i].d); g.ents[i].aux = std.f64.max(q.0, 0.1) }
-            let f = g.ents[i].fnet[2]
-            if f == 0 || g.fnets[f].cap - g.fnets[f].amt < 0.2 { g.ents[i].status = ST_FULL; continue }
-            let p = energise(mut g, i)
-            if p > 0.0 { let _ = put_fluid(mut g, f, CRUDE, g.ents[i].sp * g.ents[i].aux * DT * p * (1.0 + g.ents[i].pr)); g.ents[i].phase = g.ents[i].phase + 0.05 * p }
-        }
-        else if c == C_CATCHER {
-            if g.ents[i].out[0] >= 50 { g.ents[i].status = ST_FULL; continue }
-            let p = energise(mut g, i)
-            if p > 0.0 {
-                g.ents[i].phase = g.ents[i].phase + 0.02 * p
-                g.ents[i].prog = g.ents[i].prog + g.ents[i].sp * DT * p * (1.0 + g.ents[i].pr) * 5.0
-                if g.ents[i].prog >= 1.0 { g.ents[i].prog = g.ents[i].prog - 1.0; g.ents[i].out[0] = g.ents[i].out[0] + 1; note_made(mut g, MOONSHARD, 1) }
-            }
-        }
-        else if c == C_BEACON || c == C_PORT || c == C_LAMP {
-            if c == C_LAMP && daylight(g) > 0.4 { g.ents[i].status = ST_IDLE; continue }
-            let p = energise(mut g, i)
-            if p > 0.0 { g.ents[i].phase = g.ents[i].phase + 0.05 * p }
-        }
+    }
+    else if c == C_BEACON || c == C_PORT || c == C_LAMP {
+        if c == C_LAMP && daylight(g) > 0.4 { g.ents[i].status = ST_IDLE; return }
+        let p = energise(mut g, i)
+        if p > 0.0 { g.ents[i].phase = g.ents[i].phase + 0.05 * p }
     }
 }

@@ -22,7 +22,7 @@ export const Panels = Base => class extends Base {
 
   // ---- One building
   building(i, kind) {
-    const G = this.G; if (G.item(kind).class === 23) return this.ark(i); this.closeAll(); this.open = 'building'; this.b = i; const it = G.item(kind), cl = it.class; const inert = [1, 2, 11, 12, 19, 22].includes(cl); let g;
+    const G = this.G; if (G.item(kind).class === 23) return this.ark(i); this.begin('building'); this.b = i; const it = G.item(kind), cl = it.class; const inert = [1, 2, 11, 12, 19, 22].includes(cl); let g;
     if (!inert && ![4, 3, 10, 13, 16, 17].includes(cl)) { const a = this.panel('Pack'); g = this.packGrid((id, n, e) => { const t = e.ctrlKey || e.metaKey ? G.has(id) : e.shiftKey ? Math.ceil(n / 2) : n; const k = cl === 5 && e.altKey ? 0 : G.do(30, i, id, t); G.snd.play(k ? 'pickup' : 'error', .7); if (!k) this.say(`${it.name} will not take ${G.item(id).name}`); G.refreshSoon = true; }); a.b.append(g); }
     const p = this.panel(it.name); p.style.minWidth = '340px'; p.style.maxWidth = '470px'; const top = el('div', 'row'); const st = el('span'); top.append(this.ic(kind), st); p.b.append(top); const box = el('div'); p.b.append(box); let sig = '';
     this.live = () => {
@@ -67,7 +67,7 @@ export const Panels = Base => class extends Base {
 
   // ---- The Ark
   ark(i) {
-    const G = this.G, h = G.hud; this.closeAll(); this.open = 'ark'; const p = this.panel('The Ark'); p.style.width = '440px'; const b = p.b; let sig = ''; const id = i ?? (h.cradle ? h.cradle - 1 : -1);
+    const G = this.G, h = G.hud; if (this.open !== 'ark') this.begin('ark'); const p = this.panel('The Ark'); p.style.width = '440px'; const b = p.b; let sig = ''; const id = i ?? (h.cradle ? h.cradle - 1 : -1);
     this.live = () => { const h = G.hud, s = JSON.stringify([h.stage, h.ark, h.cradle, h.launch > 0, h.inv.length]); if (s === sig) return; sig = s; b.textContent = ''; const bar = el('div', 'ark'); const S = G.d.stages[h.stage]; const f = S ? S.item.reduce((a, _, j) => a + Math.min(1, h.ark[j] / h.arkNeed[j]) / S.item.length, 0) : 0; for (let q = 0; q < 6; q++) { const e = el('i', q < h.stage ? 'on' : q === h.stage ? 'now' : ''); e.style.setProperty('--f', f * 100 + '%'); e.dataset.tip = G.d.stages[q].name; bar.append(e); } b.append(bar);
       if (!h.cradle && h.stage < 6) { b.append(el('p', '', 'Six stages, built on a Cradle. Research it in the first era, then find nine by nine tiles of open seabed.')); }
       if (!S) { b.append(el('h3', '', h.escaped ? 'Gone, and well built.' : 'The Ark is ready.')); if (!h.escaped) { const g = el('button', 'btn go', 'Release the escapement'); g.type = 'button'; g.style.cssText = 'margin-top:14px;font-size:18px;min-height:50px;width:100%'; g.onclick = () => { if (!G.do(16)) this.say('The Cradle is missing'); }; b.append(g); } return; }

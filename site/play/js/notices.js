@@ -1,0 +1,45 @@
+import { $, el, fmt } from './util.js';
+// Notices queue in the lower right corner and never cover a panel. Alarms are chips under the research pill.
+const GAP = 380, STAY = 5200;
+export const Notices = Base => class extends Base {
+  noticeMake() {
+    this.notes = []; this.cards = []; this.alarms = new Map(); this.mute = new Set(); const a = this.alarmEl = el('div'); a.id = 'alarms'; $('hud').append(a);
+  }
+  // title, one line under it, an icon, warn paints it red and lets it through, kind groups cards of one sort. `go` is what a click does.
+  toast(t, s, item, warn, kind, go) { this.notes.push({ t, s, item, warn, kind, go }); if (!this.G.playing || warn) this.noticeTick(performance.now()); }
+  covered() {
+    const b = document.querySelector('#panels .wide'); if (b) return true; const k = this.size, x = innerWidth - 330 * k, y = innerHeight - 110 * k; for (const p of document.querySelectorAll('#panels .panel')) { const r = p.getBoundingClientRect(); if (r.right > x + 80 * k && r.bottom > y) return true; } return false;
+  }
+  noticeTick(t) {
+    for (const c of this.cards) if (!c.hold && t > c.end) this.dismiss(c); if (!this.notes.length || t - (this.noteT || 0) < GAP) return; const G = this.G, urgent = this.notes.findIndex(q => q.warn); if (urgent < 0 && G.playing && (G.cine || this.covered())) return;
+    const room = Math.max(1, Math.min(3, Math.floor((innerHeight / this.size - 430) / 78))); if (this.cards.length >= room && urgent < 0) return; if (this.cards.length >= room) this.dismiss(this.cards[0]);
+    let q = this.notes.splice(Math.max(0, urgent), 1)[0]; const same = q.kind ? this.notes.filter(o => o.kind === q.kind) : [];
+    if (same.length > 1) { this.notes = this.notes.filter(o => o.kind !== q.kind); same.unshift(q); q = { ...q, t: q.kind === 'feat' ? `${same.length} complications earned` : `${same.length} things learned`, s: same.map(o => o.t).join(', ') }; }
+    this.noteT = t; this.card(q, t);
+  }
+  card(q, t) {
+    const e = el('button', 'toast' + (q.warn ? ' warn' : '') + (q.kind ? ' ' + q.kind : '')), d = el('div'), c = { e, end: t + STAY + (q.s?.length || 0) * 22 }; e.type = 'button'; if (q.kind === 'feat') { const f = el('canvas'); f.width = f.height = 80; this.dial(f, 1, 1); e.append(f); } else if (q.item) e.append(this.ic(q.item));
+    d.append(el('b', '', q.t)); if (q.s) d.append(el('small', '', q.s)); e.append(d); e.onpointerenter = () => { c.hold = true; }; e.onpointerleave = () => { c.hold = false; c.end = Math.max(c.end, performance.now() + 1500); }; e.onclick = () => { this.dismiss(c); q.go?.(); }; $('toasts').append(e); this.cards.push(c);
+  }
+  // The card slides out and the ones above it settle down into its place.
+  dismiss(c) {
+    const i = this.cards.indexOf(c); if (i < 0) return; this.cards.splice(i, 1); const e = c.e, all = this.cards.map(q => [q.e, q.e.getBoundingClientRect().top]); e.classList.add('out'); e.onclick = null; const b = e.getBoundingClientRect(), k = this.size; e.style.cssText = `position:absolute;left:0;bottom:${(innerHeight - 16 * k - b.bottom) / k}px;width:${b.width / k}px`; setTimeout(() => e.remove(), 260);
+    for (const [q, y] of all) { const n = q.getBoundingClientRect().top; if (n !== y) this.play(q, [{ transform: `translateY(${(y - n) / k}px)` }, { transform: 'none' }], 180); }
+  }
+
+  // ---- Alarms. The simulation counts what is wrong once a second; a chip waits five seconds before it speaks.
+  alarmAt(kind) { const a = this.alarms.get(kind); return a?.x === undefined ? null : [a.x, a.y]; }
+  alarmTick(t) {
+    const G = this.G, h = G.hud, now = new Map((h.alarm || this.guess(h)).map(q => [q[0], q])); for (const [k, q] of now) { let a = this.alarms.get(k); if (!a) this.alarms.set(k, a = { from: t }); a.seen = t; [, a.n, a.x, a.y] = q; }
+    for (const [k, a] of this.alarms) {
+      const live = now.has(k); if (!live && t - a.seen > (a.e ? 2000 : 0)) { if (a.e) { const e = a.e; e.classList.add('out'); setTimeout(() => e.remove(), 240); G.emit('alarm', { kind: k, on: false }); } this.alarms.delete(k); continue; } if (this.mute.has(k)) continue;
+      if (!a.e && live && t - a.from > 5000 && this.alarmEl.children.length < 3) { const e = a.e = el('button', 'chip k' + k); e.type = 'button'; e.append(el('i'), el('span')); e.onclick = () => { const p = this.alarmAt(k); if (p) this.goto(...p); }; e.oncontextmenu = () => { this.mute.add(k); e.remove(); a.e = null; this.say('Muted until the next visit'); }; e.dataset.tip = 'Click to go there. Right click to mute.'; this.alarmEl.append(e); G.emit('alarm', { kind: k, on: true }); }
+      if (a.e) { a.e.classList.toggle('well', !live); if (live) { const s = this.alarmText(k, a); if (s !== a.s) { a.s = s; a.e.lastChild.textContent = s; } } }
+    }
+  }
+  alarmText(k, a) {
+    const n = a.n, h = this.G.hud, s = (o, m) => `${fmt(n)} ${n === 1 ? o : m}`; if (k === 5 && a.need === undefined) { const q = a.x !== undefined && this.G.e.json(3, a.x | 0, a.y | 0); a.need = q?.need || 0; }
+    return k === 1 ? h.made < 1 ? 'No power is being made' : `Low power, ${Math.min(99, Math.floor(h.made / Math.max(1, h.want) * 100))}%` : k === 2 ? s('machine has', 'machines have') + ' no power' : k === 3 ? s('burner is', 'burners are') + ' out of fuel' : k === 4 ? s('boiler is', 'boilers are') + ' out of fuel' : k === 5 ? (n === 1 ? 'Observatory needs ' : 'Observatories need ') + (a.need ? this.G.item(a.need).name + 's' : 'dials') : 'Wrong fluid in a pipe';
+  }
+  guess(h) { return h.want > h.made * 1.02 && h.want > 1 ? [[1, 1]] : []; }
+};

@@ -1,0 +1,48 @@
+import { $, el, fmt } from './util.js';
+import { brush } from './input.js';
+// What moves over the world: the tag beside the pointer, figures that rise from a spot, and things that fly to the pack.
+const RISE = 1100, BACK = 'cubic-bezier(.3,1.5,.5,1)';
+export const Air = Base => class extends Base {
+  airMake() {
+    const h = $('hud'), T = this.tagEl = el('div'), top = el('div', 'top'); T.id = 'tag'; T.hidden = true; top.append(this.ic(0), el('b', 'num')); T.append(top, el('p', 'read'), el('p', 'why')); this.tag = { n: null, sig: '' };
+    this.air = el('div'); this.air.id = 'air'; h.append(this.air, T); this.risers = [];
+  }
+
+  // ---- Beside the pointer. Input says what is in hand every frame: { n, text, tone: 'ok' | 'bad' | 'warn', icon }.
+  cursor(q) {
+    const T = this.tagEl, G = this.G, was = this.tag; if (!q || G.cine) { if (!T.hidden) { T.hidden = true; was.n = null; was.sig = ''; } return; }
+    const i = q.icon ?? G.sel, bad = q.tone === 'bad', r = bad ? null : this.reading(), s = i + '|' + q.n + '|' + (q.text || '') + '|' + q.tone + '|' + (r?.t || '') + '|' + (r?.f ?? '');
+    if (s !== was.sig) {
+      const [top, read, why] = T.children, [ic, n] = top.children; was.sig = s; top.hidden = !i && q.n === undefined; ic.hidden = !i; ic.style.setProperty('--c', i % 16); ic.style.setProperty('--r', i / 16 | 0); n.textContent = q.n === undefined ? '' : fmt(q.n); T.className = (q.tone || 'ok') + (q.n < 10 ? ' low' : '') + (q.n === 0 ? ' none' : '');
+      why.hidden = !q.text; why.textContent = q.text || ''; read.hidden = !r; if (r) { read.textContent = ''; if (r.f !== undefined) { const m = el('i', 'steps ' + r.tone); for (let j = 0; j < 5; j++) m.append(el('i', j < Math.round(r.f * 5) ? 'on' : '')); read.append(m); } read.append(r.t); }
+      if (was.i === i && was.n !== null && q.n < was.n) this.play(top, q.n ? [{ transform: 'scale(1)' }, { transform: 'scale(1.16)' }, { transform: 'scale(1)' }] : [0, -4, 4, -3, 2, 0].map(x => ({ transform: `translateX(${x}px)` })), q.n ? 150 : 200); was.n = q.n ?? null; was.i = i;
+    }
+    T.hidden = false; const k = this.size, w = T.offsetWidth, h = T.offsetHeight, x = G.mx / k, y = G.my / k; T.style.transform = `translate(${x + 20 + w > innerWidth / k ? x - w - 14 : x + 20}px,${y + 20 + h > innerHeight / k ? y - h - 12 : y + 20}px)`;
+  }
+  // What the building in hand would do right here, asked again only when the spot changes.
+  reading() {
+    const G = this.G, b = brush(); if (b.mode !== 1) return null; const c = G.item(b.kind).class; if (![6, 7, 19, 20, 24].includes(c)) return null; const at = b.kind + ':' + G.dir + ':' + b.x + ':' + b.y; if (at === this.readAt) return this.read; this.readAt = at; const s = G.e.json(12, b.kind | G.dir << 8, b.x | b.y << 9); this.spotCode = s?.code; let r = null;
+    if (s && c === 6 && s.ore) { r = { f: Math.min(1, s.rich), t: `${G.item(s.ore).name}, ${fmt(s.rpm)} a minute`, tone: s.rich < .4 ? 'bad' : s.rich < .7 ? 'warn' : 'ok' }; } else if (s && c === 7 && s.rpm) r = { t: `${fmt(s.rpm)} crude a minute` }; else if (s && c === 19) r = { t: s.reaches ? `Powers ${s.reaches} ${s.reaches > 1 ? 'machines' : 'machine'}` : 'Nothing to power here yet' }; else if (s && c === 20) r = { t: `Reaches ${s.reaches || 'no'} ${s.reaches === 1 ? 'machine' : 'machines'}` };
+    return this.read = r;
+  }
+
+  // ---- A small +12 that rises from a spot in the world.
+  floater(x, y, icon, text, tone = '') {
+    const G = this.G, t = performance.now(); if (!G.playing || G.cine) return; let f = this.risers.find(q => q.end < t), row = 0; for (const q of this.risers) if (q.end > t && t - q.t < 700 && Math.hypot(q.x - x, q.y - y) < 1.2) row++;
+    if (!f) { if (this.risers.length > 27) return; f = { e: el('div', 'fl'), b: el('span') }; f.e.append(f.b); this.air.append(f.e); this.risers.push(f); }
+    Object.assign(f, { x, y, t, row, end: t + RISE }); f.b.className = tone; f.b.textContent = ''; if (icon) f.b.append(this.ic(icon)); f.b.append(String(text)); f.e.hidden = false; f.a?.cancel(); f.a = f.b.animate(this.still() ? [{ opacity: 1 }, { opacity: 1, offset: .8 }, { opacity: 0 }] : [{ opacity: 0, transform: 'translateY(10px) scale(.8)' }, { opacity: 1, transform: 'translateY(0) scale(1.06)', offset: .1 }, { opacity: 1, transform: 'translateY(-4px)', offset: .18 }, { opacity: 1, transform: 'translateY(-20px)', offset: .72 }, { opacity: 0, transform: 'translateY(-30px)' }], { duration: RISE, easing: 'linear' });
+  }
+  airFrame(t) { const r = this.G.r, k = this.size; for (const f of this.risers) { if (f.end < t) { if (!f.e.hidden) f.e.hidden = true; continue; } const p = r.project(f.x, .9, f.y); f.e.style.transform = `translate(${p[0] / k}px,${p[1] / k - f.row * 24}px)`; } }
+
+  // ---- An icon that flies along an arc from one place to another. A place is an element or a point on the screen.
+  spot(a) { const k = this.size; if (a instanceof Element) { const b = a.getBoundingClientRect(); return [(b.left + b.width / 2) / k, (b.top + b.height / 2) / k]; } return [a[0] / k, a[1] / k]; }
+  fly(i, from, to, { delay = 0, ms = 420, size = 1, done } = {}) {
+    if (this.still() || !this.G.playing || !to) { done?.(); return; } const a = this.spot(from), b = this.spot(to), e = this.air.appendChild(this.ic(i, 'fly')), lift = Math.min(150, 46 + Math.hypot(a[0] - b[0], a[1] - b[1]) * .16), mx = (a[0] + b[0]) / 2, my = Math.min(a[1], b[1]) - lift, K = [];
+    for (let j = 0; j <= 10; j++) { const u = j / 10, v = u * u * (3 - 2 * u), w = 1 - v; K.push({ transform: `translate(${w * w * a[0] + 2 * w * v * mx + v * v * b[0]}px,${w * w * a[1] + 2 * w * v * my + v * v * b[1]}px) scale(${(size * (.7 + .5 * Math.sin(Math.PI * Math.min(1, u * 1.2))) * (1 - .25 * v)).toFixed(3)})`, opacity: u < .05 ? .2 : 1 }); }
+    e.animate(K, { duration: ms, delay, fill: 'both' }).onfinish = () => { e.remove(); done?.(); };
+  }
+  // Where an item lives on the screen: its place on the hotbar, else the pack button.
+  home(i) { const n = this.G.bar.indexOf(i), b = $('bar'); if (n >= 0 && !b.classList.contains('yet')) return b.children[n]; const p = document.querySelector('#tools [data-tool=pack]'); return p && !p.classList.contains('yet') ? p : b.classList.contains('yet') ? null : b; }
+  play(e, frames, ms, easing = 'ease-out') { if (!this.still()) e?.animate(frames, { duration: ms, easing }); }
+  bump(e) { this.play(e, [{ transform: 'scale(1)' }, { transform: 'scale(1.13)' }, { transform: 'scale(1)' }], 190, BACK); }
+};

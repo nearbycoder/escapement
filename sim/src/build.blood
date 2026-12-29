@@ -144,6 +144,7 @@ pub fn put(mut g: Game, b: Ghost) -> u64 {
     e.x = b.x
     e.y = b.y
     e.d = b.d
+    e.born = g.tick
     e.recipe = if b.recipe < g.db.recipes.len() && g.known[b.recipe] { b.recipe } else { 0 }
     e.lock = e.recipe != 0
     e.filter = b.filter
@@ -233,10 +234,13 @@ pub fn remove_ent(mut g: Game, i: u64) {
     mark_dirty(mut g, class, ports(e.kind).len() > 0)
 }
 
-fn remember(mut g: Game, placed: bool, b: Ghost) {
+/// Notes something the player did, so it can be taken back. Doing anything new forgets what had been taken back.
+fn remember(mut g: Game, u: Undo) {
     if g.undo.len() >= 4000 { let keep: Vec<Undo> = g.undo.slice(1000, g.undo.len()); g.undo = move keep }
-    g.undo.push(Undo { group: g.group, placed, g: b })
+    g.redo.clear()
+    g.undo.push(Undo { group: g.group, ..u })
 }
+fn step_of(act: u64, b: Ghost) -> Undo { Undo { group: 0, act, g: b, x: b.x, y: b.y, d: b.d } }
 
 /// The player places one building. Returns 1 built, 2 left as a ghost, 0 refused.
 pub fn place(mut g: Game, b0: Ghost, ghost_ok: bool, log: bool) -> u64 {
@@ -249,30 +253,33 @@ pub fn place(mut g: Game, b0: Ghost, ghost_ok: bool, log: bool) -> u64 {
     if g.inv[b.kind] == 0 {
         // Turning something already there costs nothing.
         let o = who(g, b.x, b.y)
-        if c == 4 && o > 0 && g.ents[o - 1].kind == b.kind { return turn_to(mut g, o - 1, b.d) }
+        if c == 4 && o > 0 && g.ents[o - 1].kind == b.kind { return turn_ent(mut g, o - 1, b.d, log) }
         if ghost_ok && g.bonus[S_BLUEPRINT] > 0.0 { add_ghost(mut g, b); return 2 }
         return 0
     }
     if c == 4 {
         let o = who(g, b.x, b.y) - 1
-        if g.ents[o].kind == b.kind { return turn_to(mut g, o, b.d) }
-        if log { remember(mut g, false, ghost_of(g.ents[o])) }
+        if g.ents[o].kind == b.kind { return turn_ent(mut g, o, b.d, log) }
+        if log { remember(mut g, step_of(1, ghost_of(g.ents[o]))) }
         swap_kind(mut g, o, b)
     } else {
         let _ = put(mut g, b)
     }
     g.inv[b.kind] = g.inv[b.kind] - 1
     g.placed[b.kind] = g.placed[b.kind] + 1
-    if log { remember(mut g, true, b) }
+    if log { remember(mut g, step_of(0, b)) }
     drop_ghosts_at(mut g, b)
     let f = foot(g.db.kinds[b.kind], b.d)
     emit(mut g, EV_PLACE, b.x.to_f64() + f.0.to_f64() / 2.0, b.y.to_f64() + f.1.to_f64() / 2.0, b.kind, 0)
     1
 }
 
-fn turn_to(mut g: Game, i: u64, d: u64) -> u64 {
+/// Turns a building in place. Only for square ones, or half a turn.
+pub fn turn_ent(mut g: Game, i: u64, d: u64, log: bool) -> u64 {
     if g.ents[i].d == d { return 0 }
+    if log { remember(mut g, Undo { d: g.ents[i].d, ..step_of(3, Ghost { d, ..ghost_of(g.ents[i]) }) }) }
     g.ents[i].d = d
+    if g.db.kinds[g.ents[i].kind].class == C_DRILL { g.ents[i].aux = 0.0 }
     let k = g.ents[i].kind
     let class = g.db.kinds[k].class
     mark_dirty(mut g, class, ports(k).len() > 0)
@@ -316,6 +323,12 @@ fn drop_ghosts_at(mut g: Game, b: Ghost) {
     g.ghosts.retain { q => q.x < b.x || q.y < b.y || q.x >= b.x + f.0 || q.y >= b.y + f.1 }
 }
 
+/// Tells the page what went, from the middle of where it stood and which way it faced.
+fn gone(mut g: Game, e: Ent) {
+    let f = foot(g.db.kinds[e.kind], e.d)
+    emit(mut g, EV_REMOVE, e.x.to_f64() + f.0.to_f64() / 2.0, e.y.to_f64() + f.1.to_f64() / 2.0, e.kind, e.d)
+}
+
 /// Removes everything inside a rectangle. Returns how many buildings went.
 pub fn remove_area(mut g: Game, x0: i64, y0: i64, x1: i64, y1: i64, log: bool) -> u64 {
     let n: u64 = 0
@@ -325,9 +338,9 @@ pub fn remove_area(mut g: Game, x0: i64, y0: i64, x1: i64, y1: i64, log: bool) -
             if o == 0 { continue }
             let e = g.ents[o - 1]
             if e.kind == CRADLE && g.stage > 0 { emit(mut g, EV_DENY, x.to_f64(), y.to_f64(), 1, 0); continue }
-            if log { remember(mut g, false, ghost_of(e)) }
+            if log { remember(mut g, step_of(1, ghost_of(e))) }
             remove_ent(mut g, o - 1)
-            if n < 12 { emit(mut g, EV_REMOVE, x.to_f64() + 0.5, y.to_f64() + 0.5, e.kind, 0) }
+            if n < 120 { gone(mut g, e) }
             n = n + 1
         }
     }
@@ -335,18 +348,124 @@ pub fn remove_area(mut g: Game, x0: i64, y0: i64, x1: i64, y1: i64, log: bool) -
     n
 }
 
-pub fn undo_last(mut g: Game) -> u64 {
-    if g.undo.is_empty() { return 0 }
-    let grp = g.undo[g.undo.len() - 1].group
-    let n: u64 = 0
-    while !g.undo.is_empty() && g.undo[g.undo.len() - 1].group == grp {
-        let u = g.undo[g.undo.len() - 1]
-        g.undo.truncate(g.undo.len() - 1)
-        if u.placed {
-            let o = who(g, u.g.x, u.g.y)
-            if o > 0 && g.ents[o - 1].kind == u.g.kind && !(u.g.kind == CRADLE && g.stage > 0) { remove_ent(mut g, o - 1); n = n + 1 }
-        } else if place(mut g, u.g, true, false) > 0 { n = n + 1 }
+/// Can this building stand at x y facing d, once it has let go of where it stands now? 0 when it can, else a `can_place` code.
+fn can_move(mut g: Game, i: u64, x: i64, y: i64, d: u64) -> u64 {
+    let e = g.ents[i]
+    hold_ground(mut g, e, 0)
+    let c = can_place(g, e.kind, x, y, d)
+    hold_ground(mut g, e, i + 1)
+    if c == 4 { 1 } else { c }
+}
+fn hold_ground(mut g: Game, e: Ent, v: u64) {
+    let f = foot(g.db.kinds[e.kind], e.d)
+    for j in 0i64..f.1 { for i in 0i64..f.0 { g.occ[at(e.x + i, e.y + j)] = v } }
+}
+/// Moves a building with everything in it. Returns 1, or 0 when it does not fit there.
+pub fn move_ent(mut g: Game, i: u64, x: i64, y: i64, d: u64, log: bool) -> u64 {
+    let e = g.ents[i]
+    let class = g.db.kinds[e.kind].class
+    if class == C_CRADLE && g.stage > 0 { return 0 }
+    if e.x == x && e.y == y && e.d == d { return 0 }
+    if can_move(mut g, i, x, y, d) != 0 { return 0 }
+    if log { remember(mut g, Undo { x: e.x, y: e.y, d: e.d, ..step_of(2, Ghost { x, y, d, ..ghost_of(e) }) }) }
+    hold_ground(mut g, e, 0)
+    shift(mut g, i, x, y, d)
+    1
+}
+/// Sets a building that has let go of its old ground down on new ground.
+fn shift(mut g: Game, i: u64, x: i64, y: i64, d: u64) {
+    g.ents[i].x = x
+    g.ents[i].y = y
+    g.ents[i].d = d
+    let e = g.ents[i]
+    let class = g.db.kinds[e.kind].class
+    let f = foot(g.db.kinds[e.kind], d)
+    for j in 0i64..f.1 { for q in 0i64..f.0 { if g.deco[at(x + q, y + j)] != 0 { harvest(mut g, x + q, y + j, true) } } }
+    hold_ground(mut g, e, i + 1)
+    if class == C_DRILL || class == C_PUMPJACK { g.ents[i].aux = 0.0; g.ents[i].seek = 0 }
+    if class == C_POLE { g.dirty_power = true }
+    mark_dirty(mut g, class, ports(e.kind).len() > 0)
+    attach_power(mut g, i)
+    refresh_boost(mut g, i)
+    refresh_mods(mut g, i)
+    drop_ghosts_at(mut g, ghost_of(e))
+}
+/// Moves everything standing wholly or partly in a rectangle by dx dy, contents and all. All of it or none of it.
+pub fn move_area(mut g: Game, x0: i64, y0: i64, x1: i64, y1: i64, mx: i64, my: i64) -> u64 {
+    let who_goes: Vec<u64> = []
+    for i in 0u64..g.ents.len() {
+        let e = g.ents[i]
+        if e.kind == 0 { continue }
+        let f = foot(g.db.kinds[e.kind], e.d)
+        if e.x > x1 || e.y > y1 || e.x + f.0 <= x0 || e.y + f.1 <= y0 { continue }
+        if e.kind == CRADLE && g.stage > 0 { return 0 }
+        who_goes.push(i)
     }
+    if who_goes.is_empty() || (mx == 0 && my == 0) { return 0 }
+    for i in who_goes { let e = g.ents[i]; hold_ground(mut g, e, 0) }
+    let ok = true
+    for i in who_goes { let e = g.ents[i]; if ok && can_place(g, e.kind, e.x + mx, e.y + my, e.d) != 0 { ok = false } }
+    if !ok { for i in who_goes { let e = g.ents[i]; hold_ground(mut g, e, i + 1) }; return 0 }
+    for i in who_goes {
+        let e = g.ents[i]
+        remember(mut g, Undo { x: e.x, y: e.y, d: e.d, ..step_of(2, Ghost { x: e.x + mx, y: e.y + my, ..ghost_of(e) }) })
+        shift(mut g, i, e.x + mx, e.y + my, e.d)
+    }
+    who_goes.len()
+}
+
+/// Takes one step back and returns the step that would do it again.
+fn unstep(mut g: Game, u: Undo) -> Option<Undo> {
+    let o = who(g, u.g.x, u.g.y)
+    let here = o > 0 && g.ents[o - 1].kind == u.g.kind && g.ents[o - 1].x == u.g.x && g.ents[o - 1].y == u.g.y
+    if u.act == 0 {
+        if !here || (u.g.kind == CRADLE && g.stage > 0) { return .None }
+        let e = g.ents[o - 1]
+        let was = ghost_of(e)
+        remove_ent(mut g, o - 1)
+        gone(mut g, e)
+        return .Some(step_of(1, was))
+    }
+    if u.act == 1 { return if place(mut g, u.g, true, false) > 0 { .Some(step_of(0, u.g)) } else { .None } }
+    if !here { return .None }
+    let e = g.ents[o - 1]
+    if turn_ent(mut g, o - 1, u.d, false) == 0 { return .None }
+    .Some(Undo { group: 0, act: 3, g: ghost_of(g.ents[o - 1]), x: e.x, y: e.y, d: e.d })
+}
+/// A block that moved goes back as a block: one building at a time would trip over its neighbours.
+fn unmove(mut g: Game, us: Vec<Undo>) -> Vec<Undo> {
+    let out: Vec<Undo> = []
+    let go: Vec<u64> = []
+    for u in us { let o = who(g, u.g.x, u.g.y); if o > 0 && g.ents[o - 1].kind == u.g.kind && g.ents[o - 1].x == u.g.x && g.ents[o - 1].y == u.g.y { go.push(o - 1) } else { return out } }
+    for i in go { let e = g.ents[i]; hold_ground(mut g, e, 0) }
+    let ok = true
+    for q in 0u64..go.len() { if ok && can_place(g, us[q].g.kind, us[q].x, us[q].y, us[q].d) != 0 { ok = false } }
+    if !ok { for i in go { let e = g.ents[i]; hold_ground(mut g, e, i + 1) }; return out }
+    for q in 0u64..go.len() {
+        let e = g.ents[go[q]]
+        shift(mut g, go[q], us[q].x, us[q].y, us[q].d)
+        out.push(Undo { group: us[q].group, act: 2, g: ghost_of(g.ents[go[q]]), x: e.x, y: e.y, d: e.d })
+    }
+    out
+}
+/// Takes back the last thing the player did, or does again the last thing taken back. Returns how many buildings changed.
+pub fn undo_last(mut g: Game) -> u64 { wind(mut g, true) }
+pub fn redo_last(mut g: Game) -> u64 { wind(mut g, false) }
+fn wind(mut g: Game, back: bool) -> u64 {
+    let from: Vec<Undo> = if back { g.undo.clone() } else { g.redo.clone() }
+    if from.is_empty() { return 0 }
+    let grp = from[from.len() - 1].group
+    let n: u64 = 0
+    let left = from.len()
+    let to: Vec<Undo> = []
+    let moved: Vec<Undo> = []
+    while left > 0 && from[left - 1].group == grp {
+        left = left - 1
+        if from[left].act == 2 { moved.push(from[left]); continue }
+        match unstep(mut g, from[left]) { .Some(v) => { to.push(Undo { group: grp, ..v }); n = n + 1 }, .None => { } }
+    }
+    if moved.len() > 0 { for v in unmove(mut g, moved) { to.push(v); n = n + 1 } }
+    if back { g.undo.truncate(left); for t in to { g.redo.push(t) } } else { g.redo.truncate(left); for t in to { g.undo.push(t) } }
     n
 }
 
@@ -675,7 +794,7 @@ pub fn jewel_fx(j: u64) -> (f64, f64, f64) {
 fn refresh_boost(mut g: Game, i: u64) {
     let e = g.ents[i]
     let c = g.db.kinds[e.kind].class
-    if c != C_CRAFT && c != C_DRILL && c != C_LAB && c != C_PUMPJACK && c != C_CATCHER { return }
+    if !boosted(c) { return }
     let f = foot(g.db.kinds[e.kind], e.d)
     let seen: Vec<u64> = []
     let b = 0.0f64
@@ -702,6 +821,33 @@ fn refresh_boost(mut g: Game, i: u64) {
     g.ents[i].bjp = jp
 }
 
+/// What research does to a machine's speed.
+fn learned(g: Game, k: Kind) -> f64 {
+    let s = if k.class == C_DRILL || k.class == C_PUMPJACK { S_MINE } else if k.class == C_LAB { S_LAB } else if k.class == C_CATCHER { S_MOON }
+        else if k.class != C_CRAFT { return 1.0 }
+        else if (k.cats & R_FURN) != 0 { S_FURN } else if (k.cats & R_ASM) != 0 { S_ASM } else if (k.cats & (R_CHEM | R_REFINE)) != 0 { S_CHEM } else { S_FINE }
+    1.0 + g.bonus[s] / 100.0
+}
+/// Where a machine's speed comes from. Six factors whose product is the speed it runs at now:
+/// its own, research, jewels, metronomes, regulator, power.
+pub fn mults(g: Game, i: u64) -> [f64; 6] {
+    let e = g.ents[i]
+    let k = g.db.kinds[e.kind]
+    if !boosted(k.class) { return [1.0; 6] }
+    let jm = 1.0 + g.bonus[S_JEWEL] / 100.0
+    let j = 1.0f64
+    for q in 0u64..4u64 { j = j + jewel_fx(e.jw[q]).0 * jm }
+    j = std.f64.max(j, 0.1)
+    let all = std.f64.max(j + e.boost + e.bjs * jm, 0.1)
+    [k.speed, learned(g, k), j, all / j, e.clock.to_f64() / 100.0, if k.burner { 1.0 } else if e.pnet == 0 { 0.0 } else { g.pnets[e.pnet].sat }]
+}
+pub fn boosted(c: u64) -> bool { c == C_CRAFT || c == C_DRILL || c == C_LAB || c == C_PUMPJACK || c == C_CATCHER }
+/// Is any part of a building within `r` tiles of a rectangle?
+fn within(g: Game, e: Ent, x0: i64, y0: i64, x1: i64, y1: i64, r: i64) -> bool {
+    let f = foot(g.db.kinds[e.kind], e.d)
+    e.x < x1 + r && e.y < y1 + r && e.x + f.0 > x0 - r && e.y + f.1 > y0 - r
+}
+
 /// Caches speed, power draw and free-output fraction for one building.
 pub fn refresh_mods(mut g: Game, i: u64) {
     let e = g.ents[i]
@@ -718,16 +864,7 @@ pub fn refresh_mods(mut g: Game, i: u64) {
     }
     let c = e.clock.to_f64() / 100.0
     let thrift = 1.0 - g.bonus[S_THRIFT] / 100.0
-    let b = 1.0f64
-    if k.class == C_DRILL || k.class == C_PUMPJACK { b = 1.0 + g.bonus[S_MINE] / 100.0 }
-    else if k.class == C_LAB { b = 1.0 + g.bonus[S_LAB] / 100.0 }
-    else if k.class == C_CATCHER { b = 1.0 + g.bonus[S_MOON] / 100.0 }
-    else if k.class == C_CRAFT {
-        b = if (k.cats & R_FURN) != 0 { 1.0 + g.bonus[S_FURN] / 100.0 }
-            else if (k.cats & R_ASM) != 0 { 1.0 + g.bonus[S_ASM] / 100.0 }
-            else if (k.cats & (R_CHEM | R_REFINE)) != 0 { 1.0 + g.bonus[S_CHEM] / 100.0 }
-            else { 1.0 + g.bonus[S_FINE] / 100.0 }
-    }
+    let b = learned(g, k)
     g.ents[i].sp = k.speed * std.f64.max(s, 0.1) * c * b
     g.ents[i].pr = y
     let load = std.f64.pow(c, 1.6)

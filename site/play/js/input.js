@@ -65,7 +65,7 @@ function key(ev) {
 const tool = t => { G.sel = 0; G.tool = G.tool === t ? '' : t; }; G.setTool = tool;
 const undo = () => { if (G.do(3)) { G.snd.play('remove'); G.refreshSoon = true; } else G.ui.say('Nothing to undo'); };
 const paste = () => { if (!G.hud.bp) return G.ui.say(BP); if (G.hud.clip) { G.sel = 0; G.tool = 'paste'; } else G.ui.say('Copy something first with C'); };
-const zoom = d => { G.zoom = Math.max(15, Math.min(105, G.zoom * Math.pow(1.13, d))); pref.set('zoom', G.zoom); };
+const zoom = d => G.cam.zoom(d);
 export function wireInput() {
   const v = $('view'); v.addEventListener('pointerdown', e => { v.setPointerCapture?.(e.pointerId); press(e); }); addEventListener('pointerup', e => G.playing && release(e)); addEventListener('pointercancel', () => { G.drag = null; G.mine = false; });
   addEventListener('pointermove', e => { G.mx = e.clientX; G.my = e.clientY; G.inView = e.target === v; if (G.pan) { G.offx = (G.offx || 0) - (e.clientX - G.pan[0]) * G.zoom / 900; G.offy = (G.offy || 0) - (e.clientY - G.pan[1]) * G.zoom / 750; G.pan = [e.clientX, e.clientY]; } if (G.playing && G.drag) { aimMouse(); dragOn(); } });

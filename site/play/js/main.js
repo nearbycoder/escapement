@@ -1,7 +1,7 @@
 import { Engine } from './engine.js';
 import { Renderer } from './gl.js';
 import { UI } from './ui.js';
-import { $, el, smooth } from './util.js';
+import { $, smooth } from './util.js';
 import { pref, unpack } from './store.js';
 import { unshuffle } from './pack.js';
 import { G, EVENTS, TPS } from './state.js';
@@ -21,7 +21,7 @@ async function boot() {
   const [wasm, mj, mb, ij, ii, det, ...gr] = await Promise.all([get('escapement.wasm', 'bin', on('w')), get(ASSETS + 'models.json', 'json'), get(ASSETS + 'models.z', 'bin', on('m')), get(ASSETS + 'icons.json', 'json'), image(ASSETS + 'icons.webp'), image(ASSETS + 'ground_detail_n.webp'), ...['salt', 'sand', 'silt', 'reef'].map(k => image(`${ASSETS}ground_${k}.webp`))]);
   say.textContent = 'Setting the hands';
   G.e = await Engine.load(wasm); G.e.start(1); G.d = G.e.json(0);
-  G.gfx = pref.get('gfx', 'auto'); G.r = new Renderer($('view'), G.gfx === 'auto' ? pref.get('gfxAuto', 'high') : G.gfx); G.r.scale = pref.get('scale', 1); G.r.shadows = pref.get('shadows', true);
+  G.gfx = pref.get('gfx', 'auto'); G.r = new Renderer($('view'), G.gfx === 'auto' ? pref.get('gfxAuto', 'high') : G.gfx); G.r.scale = pref.get('scale', 1); G.r.shadows = pref.get('shadows', true); G.r.patterns = pref.get('patterns', false);
   const miss = G.r.loadModels(mj, unshuffle(await unpack(new Uint8Array(mb)), mj.vertexBytes).buffer, G.d.models, G.d.itemModel, G.d.items.map(i => !i.key ? '' : i.id < 100 ? 'item_' + i.key : /^belt/.test(i.key) ? 'belt_straight' : /^tunnel/.test(i.key) ? 'tunnel_in' : i.key === 'pipe' ? 'pipe_x' : i.key === 'inserter_fast' ? 'inserter' : i.key), G.d.items.map(i => [i.w, i.h])); if (miss.length) console.warn('models missing', miss);
   G.r.setGround(gr, det); atlas(ij, ii);
   G.ui = new UI(G); await titleMenu(); if (new URLSearchParams(location.search).has('works')) await demo(); requestAnimationFrame(loop);
@@ -31,7 +31,7 @@ async function boot() {
 // If the simulation ever stops itself, go back to the last good moment instead of losing the factory.
 let bad = 0;
 async function rescue(e) {
-  console.error('The simulation stopped', e); if (bad++ > 3 || !G.good) { G.playing = false; $('hud').hidden = true; G.ui.toast('The factory jammed', 'Reload the page and continue from your last save.', 0, 1); return; }
+  console.error('The simulation stopped', e); if (bad++ > 3 || !G.good) { G.stuck('jam', e); requestAnimationFrame(loop); return; }
   const wasm = await get('escapement.wasm', 'bin'); G.e = await Engine.load(wasm); G.e.start(1); G.e.load(G.good); G.refresh(); tiles(true); G.clear(); G.ui.toast('The factory jammed', 'It was wound back a few seconds.', 0, 1); requestAnimationFrame(loop);
 }
 function loop(t) { try { step(t); } catch (e) { if (e instanceof WebAssembly.RuntimeError) { rescue(e); return; } console.error(e); } requestAnimationFrame(loop); }
@@ -48,18 +48,19 @@ function step(t) {
   const me = f.table[ME * 2]; if (f.table[ME * 2 + 1]) { const d = f.data; G.me = { x: d[me], z: d[me + 2], yaw: d[me + 3], walk: d[me + 4], work: d[me + 5], pose: d[me + 6], phase: d[me + 8], aux: d[me + 9] }; }
   if (G.playing || !G.simTime) G.simTime = (G.simTime ?? 0) + (G.ui.paused() ? 0 : dt * G.speed); G.simTime %= 64;
   fxFrame(G, dt, f); soundFrame(G, dt, f);
-  r.frame(f.data, f.n, f.table, LISTS, { time: G.simTime, dt, sun: h.sun, day: h.tick / 25200, cx: b.mode ? G.tx : -99, cy: G.ty, grid: b.mode > 0 }); G.rms = smooth(G.rms || 0, performance.now() - a, 4, dt); G.fps = smooth(G.fps || 60, 1 / Math.max(.001, dt), 2, dt);
+  r.frame(f.data, f.n, f.table, LISTS, { time: G.simTime, dt, sun: h.sun, day: h.tick / 25200, stage: h.stage, cx: b.mode ? G.tx : -99, cy: G.ty, grid: b.mode > 0 }); G.rms = smooth(G.rms || 0, performance.now() - a, 4, dt); G.fps = smooth(G.fps || 60, 1 / Math.max(.001, dt), 2, dt);
   if (G.playing) G.ui.frame(t, G.drag?.box); pace(t);
 }
 // Pictures are set to the best grade first. A machine that cannot hold 42 frames a second for three seconds gets the next one down, and that is remembered.
-G.setGfx = v => { G.gfx = v; pref.set('gfx', v); G.r.setGrade(v === 'auto' ? pref.get('gfxAuto', 'high') : v); G.slowAt = 0; };
+G.setGfx = v => { G.gfx = v; pref.set('gfx', v); G.r.setGrade(v === 'auto' ? pref.get('gfxAuto', 'high') : v); G.slowAt = 0; G.emit('grade', { grade: G.r.grade }); };
+G.on('setting', ({ key, value }) => { if (key === 'patterns') G.r.patterns = value; else if (key === 'shadows') G.r.shadows = value; else if (key === 'scale') G.r.scale = value; });
 function pace(t) {
   if (G.gfx !== 'auto' || G.r.grade === 'low' || !document.hasFocus()) { G.slowAt = 0; return; } if (t < (G.settle ??= t + 5000) || G.fps >= 42) { G.slowAt = 0; return; } if (!G.slowAt) { G.slowAt = t; return; }
-  if (t - G.slowAt > 3000) { const n = G.r.grade === 'high' ? 'medium' : 'low'; pref.set('gfxAuto', n); G.r.setGrade(n); G.slowAt = 0; G.settle = t + 4000; }
+  if (t - G.slowAt > 3000) { const n = G.r.grade === 'high' ? 'medium' : 'low'; pref.set('gfxAuto', n); G.r.setGrade(n); G.emit('grade', { grade: n }); G.slowAt = 0; G.settle = t + 4000; }
 }
 
 // ---- Tell everyone what the factory did
 function events() {
   const e = G.e.events(); for (let i = 0; i + 4 < e.length && i < 200 * 5; i += 5) { const [k, x, y, a, b] = e.slice(i, i + 5), name = EVENTS[k]; if (name) G.emit(name, { x, y, a, b, near: Math.max(0, 1 - Math.hypot(x - G.hud.px, y - G.hud.py) / 60) }); }
 }
-wireFx(G); wireSound(G); wireNotices(G); wireCamera(); wireInput(); wireShell(); boot().catch(e => { console.error(e); const m = $('menu'); m.textContent = ''; m.append(el('p', 'plate', 'The game could not start. ' + (e.message || e))); m.firstChild.style.padding = '14px'; });
+wireFx(G); wireSound(G); wireNotices(G); wireCamera(); wireInput(); Promise.resolve(wireShell()).then(boot).catch(e => G.stuck('boot', e));

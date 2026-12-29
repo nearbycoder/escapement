@@ -450,7 +450,7 @@ pub fn measure(g: Game, q: Goal) -> u64 {
     else if q.what == G_TECH { if q.arg < g.done.len() { g.done[q.arg] } else { 0 } }
     else if q.what == G_STAGE { g.stage + (if g.escaped { 1 } else { 0 }) }
     else if q.what == G_RATE { rate(g, q.arg) }
-    else if q.what == G_POWER { (g.power_made / 1000.0).to_u64() }
+    else if q.what == G_POWER { ((if q.arg == 1 { g.power_made } else { g.power_rated }) / 1000.0).to_u64() }
     else if q.what == G_TECHS { g.ndone }
     else if q.what == G_WRECK { g.opened }
     else if q.what == G_WALK { g.walked.to_u64() }
@@ -490,7 +490,7 @@ pub fn tick(mut g: Game, input: u64, mine: bool, mx: i64, my: i64) {
     if g.tick % 60 == 0 {
         g.sec = (g.sec + 1) % 60
         for i in 0u64..NITEM { g.hist[i * 60 + g.sec] = 0; g.uhist[i * 60 + g.sec] = 0 }
-        if g.sec == 0 { g.minute = (g.minute + 1) % 120; for i in 0u64..NITEM { g.mhist[i * 120 + g.minute] = 0 } }
+        if g.sec == 0 { g.minute = (g.minute + 1) % 120; for i in 0u64..NITEM { g.mhist[i * 120 + g.minute] = 0; g.muhist[i * 120 + g.minute] = 0 } }
         let s = (g.tick / 60) % 120
         g.phist[s * 2] = g.power_want
         g.phist[s * 2 + 1] = g.power_made
@@ -498,6 +498,8 @@ pub fn tick(mut g: Game, input: u64, mine: bool, mx: i64, my: i64) {
     step_power(mut g)
     step_belts(mut g)
     step_machines(mut g)
+    step_flow(mut g)
+    if g.tick % 60 == 1 { look_over(mut g) }
     step_drones(mut g)
     step_player(mut g, input)
     step_mine(mut g, mine, mx, my)

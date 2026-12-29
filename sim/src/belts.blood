@@ -54,7 +54,7 @@ fn split_target(mut g: Game, b: u64, item: u64, lane: u64) -> u64 {
     let e = g.ents[i]
     for q in 0u64..3u64 {
         // Direction order rotates so outputs share evenly. A priority or filter pins the front.
-        let turn = if e.mode == 1 || e.filter != 0 { q } else { (q + g.belts[b].rr) % 3 }
+        let turn = if e.mode == 1 || e.filter != 0 { q } else { (q + g.belts[b].rr[lane]) % 3 }
         let d = if turn == 0 { e.d } else if turn == 1 { (e.d + 1) % 4 } else { (e.d + 3) % 4 }
         if e.filter != 0 && (turn == 0) != (item == e.filter) { continue }
         let o = who(g, e.x + dx(d), e.y + dy(d))
@@ -66,7 +66,8 @@ fn split_target(mut g: Game, b: u64, item: u64, lane: u64) -> u64 {
         let s = t.sub
         let n = g.belts[s].n[lane]
         if n >= 4 || (n > 0 && g.belts[s].pos[lane * 4 + n - 1] < GAP) { continue }
-        g.belts[b].rr = (g.belts[b].rr + 1 + q) % 3
+        // Each lane takes its own turns: with one count for both, two lanes in step would each keep to one output.
+        g.belts[b].rr[lane] = (g.belts[b].rr[lane] + 1 + q) % 3
         return o
     }
     0
@@ -93,7 +94,7 @@ pub fn step_belts(mut g: Game) {
                     if t > 0 { gone = hand_on(mut g, t, lane, 0, item, p - 256) }
                 } else if nxt > 0 { gone = hand_on(mut g, nxt, lane, g.belts[b].join, item, p - 256) }
             }
-            if gone { let _ = belt_del(mut g.belts[b], lane, 0) }
+            if gone { let _ = belt_del(mut g.belts[b], lane, 0); g.belts[b].cnt[lane] = g.belts[b].cnt[lane] + 1 }
             else {
                 let stop: i64 = if nxt > 0 || split { 255 } else { 224 }
                 g.belts[b].pos[o] = std.num.max(g.belts[b].pos[o], std.num.min(p, stop))
@@ -106,5 +107,26 @@ pub fn step_belts(mut g: Game) {
                 g.belts[b].pos[o + q] = std.num.max(g.belts[b].pos[o + q], std.num.min(want, lim))
             }
         }
+    }
+}
+
+/// Turns counts into items a minute. Each belt and arm is looked at once a second, a sixtieth of them each tick.
+pub fn step_flow(mut g: Game) {
+    let b = g.tick % 60
+    while b < g.belts.len() {
+        for l in 0u64..2u64 {
+            g.belts[b].flow[l] = g.belts[b].flow[l] + (g.belts[b].cnt[l].to_f64() * 60.0 - g.belts[b].flow[l]) * 0.2
+            g.belts[b].cnt[l] = 0
+        }
+        b = b + 60
+    }
+    let i = g.tick % 60
+    while i < g.ents.len() {
+        if g.ents[i].kind != 0 {
+            let age = std.num.clamp((g.tick - g.ents[i].born) / 60, 1, 10).to_f64()
+            g.ents[i].flow = g.ents[i].flow + (g.ents[i].cnt.to_f64() * 60.0 - g.ents[i].flow) / age
+            g.ents[i].cnt = 0
+        }
+        i = i + 60
     }
 }

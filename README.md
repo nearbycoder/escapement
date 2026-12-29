@@ -4,7 +4,9 @@ The Moon is falling. It took the sea first. Build a clockwork factory on the dra
 
 **[Play it in your browser](https://nearbycoder.github.io/escapement/play/)** · [Website and trailer](https://nearbycoder.github.io/escapement/) · [Walk around a finished works](https://nearbycoder.github.io/escapement/play/?works)
 
-![Rows of enamel machines on a dry seabed under a cracked Moon](site/assets/og.jpg)
+![The Ark lifts off in front of a cracked Moon](site/assets/og.jpg)
+
+![A finished works from above: belts, observatories, refineries and the Ark on its pad](site/assets/cap-works.webp)
 
 ## The game
 

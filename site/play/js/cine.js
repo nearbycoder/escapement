@@ -1,6 +1,6 @@
 import { $, el } from './util.js';
 import { G } from './state.js';
-import { ss, mix, setView, playing, release, moonAt, moonMix, moonSize, sunAt } from './camera.js';
+import { ss, mix, setView, playing, release, moonAt, moonMix, sunAt } from './camera.js';
 // ---- Films: moments when a shot has the camera. The interface steps aside, the works keep running.
 // A film is { len, frame(T, dt), lines: [[from, words]...], tap: any key ends it, hold: a held key ends it, skip(), end() }.
 let reel = null, said = '';

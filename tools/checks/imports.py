@@ -15,5 +15,6 @@ for f,s in src.items():
             continue
         own=o==f or n in ('get','fmt') and f in ('gl.js','audio.js','engine.js') or n=='G' and re.search(r'\(G[,)]',s) or re.search(r'(?:const|let|function|class)\s+(?:[^;\n]*[,\s])?'+re.escape(n)+r'\b\s*[=(]',body)
         own=own or re.search(r'\((?:[^()]*[,{\s])?'+re.escape(n)+r'(?:\s*[,}=][^()]*)?\)\s*(?:=>|\{)',body) or re.search(r'(?:^\s+|[{;,]\s*)'+re.escape(n)+r'\([^()]*\)\s*\{',body,re.M) or re.search(r'(?:const|let)\s+[\[{][^=;\n]*\b'+re.escape(n)+r'\b',body) # a parameter, a method or an unpacked name
+        if (f,n) in (('music.js','ending'),('postcard.js','Ark')): continue # words in a pattern and in a sentence
         if not own: print('MISSING',f,n); bad=1
 print('imports ok' if not bad else 'imports broken'); sys.exit(bad)

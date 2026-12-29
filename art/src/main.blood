@@ -47,7 +47,7 @@ priv fn build(mode: str, page: u64, low: bool, baked: bool, names: str) -> blood
     let rig = Studio {
         mode: mode.clone(), page, low, baked, floor, panel
         sheet: if mode == "sheet" { build_sheets(mut g, page, baked, names)? } else { Sheet {} }
-        icons: if mode == "icon" { build_icons(mut g)? } else { IconSet {} }
+        icons: if mode == "icon" { build_icons(mut g, page)? } else { IconSet {} }
         reel: if mode == "sheet" || mode == "icon" { .None } else { .Some(build_reel(mut g, if mode == "key" || mode == "mobile" { 2 } else { 3 })?) }
     }
     let seq = bloodshot.Seq.new()

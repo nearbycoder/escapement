@@ -1,6 +1,6 @@
 import { G } from './state.js';
-import { ss, mix, ease, blend, towards, setView, playing, moonAt, moonMix, moonSize, sunAt } from './camera.js';
-import { roll, cut, veil, beat } from './cine.js';
+import { ss, mix, ease, blend, setView, playing, moonAt, moonMix, moonSize, sunAt } from './camera.js';
+import { roll, veil, beat } from './cine.js';
 import { keepsake } from './ending.js';
 // ---- The Ark's own films: a section comes down and seats, and one day the whole of it goes up.
 const ARK = 52, TAU = Math.PI * 2, topOf = n => n ? G.r.models[ARK + n].height : 0; // model of section n is ARK + n

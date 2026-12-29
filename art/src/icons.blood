@@ -41,7 +41,7 @@ priv fn droplet(mut m: Model, id: str) {
     let up: Vec<bloodshot.Profile3D> = []
     for i in 0..(n + 1) {
         let a = PI * i.to_f32() / n.to_f32()
-        let r = 0.60 * sinf(a) * std.f32.pow(cosf(a * 0.5), 0.75) * 1.18
+        let r = 0.60 * sinf(a) * std.f32.pow(maxf(0.0, cosf(a * 0.5)), 0.75) * 1.18
         let y = 0.60 - 0.60 * cosf(a) + 0.42 * std.f32.pow(a / PI, 3.0)
         up.push(pt(r, y))
     }
@@ -69,11 +69,16 @@ priv fn icon_model(id: str) -> Model {
     make(id, 3)
 }
 
-pub fn build_icons(mut g: bloodshot.Geometry3D) -> IconSet fails { bloodshot.Error } {
+/// The models are too many for one scene, so each slice of the render loads its own.
+pub const SLICES: u64 = 16
+pub fn build_icons(mut g: bloodshot.Geometry3D, slice: u64) -> IconSet fails { bloodshot.Error } {
     let shell = Model.new("dome", 1)
     shell.ball(at(0.0, 0.0, 0.0), 1.0, 32)
     let set = IconSet { dome: g.add(shell.parts[0].mesh.clone()) }
-    for id in icon_ids() {
+    let ids = icon_ids()
+    for n in 0..ids.len() {
+        let id = ids[n].clone()
+        if n * SLICES / ids.len() != slice { set.icons.push(Icon { prop: Prop { name: id.clone(), pieces: [] }, mid: v(0.0, 0.0, 0.0), half: 1.0, eye: v(0.0, 0.0, 1.0), tint: v(1.0, 1.0, 1.0), aux: 0.0 }); continue }
         let m = icon_model(id)
         let item = has(ITEMS, id)
         let drop = has(FLUIDS, id)

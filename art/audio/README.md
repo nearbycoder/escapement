@@ -6,7 +6,7 @@ no licence terms beyond this repository's own.
 
 - `art/audio/build.sh` regenerates `site/assets/audio/`. Name sounds to rebuild only those; `pack` rewrites only the pack and the table.
 - `art/audio/check.sh` decodes the beds and runs Bloodshot's audio QA on the region the game repeats.
-- `node tools/checks/sound.mjs` listens to the running game: names, levels, clipping, silence when hidden, the launch.
+- `node tools/checks/sound.mjs` listens to the running game: names, levels, clipping, silence when hidden.
 
 | Source | What is in it |
 | --- | --- |

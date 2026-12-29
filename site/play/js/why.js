@@ -37,7 +37,7 @@ export const Why = Base => class extends Base {
   }
 
   shortages(b) {
-    const G = this.G, top = el('div', 'crewbar'), two = el('div', 'trace'), L = el('div', 'waits'), R = el('div', 'chain'); two.append(L, R); b.append(top, two); let at = this.whyFor || null, sig = '', lsig = '', cards = []; this.whyFor = null; const go = (id, want) => { at = [id, want || 0]; draw(this.figures(), true); G.emit('ui', { what: 'click' }); };
+    const G = this.G, top = el('div', 'crewbar'), two = el('div', 'trace'), L = el('div', 'waits'), R = el('div', 'chain'); two.append(L, R); b.append(top, two); let at = this.whyFor || null, sig = '', lsig = '', cards = []; this.whyFor = null; const go = (id, want) => { at = [id, want || 0]; draw(this.figures(), true); };
     const goal = () => { const g = G.visit ? null : G.d.goals[G.hud.goal]; return g?.what === 4 ? [g.arg, g.n] : null; };
     const draw = s => {
       const all = s.machines || 0; if (!all) { if (!b.querySelector('.empty')) { top.hidden = two.hidden = true; b.append(this.empty(126, 'No machines yet', 'When something runs slow, this page walks back through whatever it waits for and shows you the machine at the end.')); } return; } if (top.hidden) { b.querySelector('.empty')?.remove(); top.hidden = two.hidden = false; }
@@ -59,7 +59,7 @@ export const Why = Base => class extends Base {
   }
 
   // ---- Show me: closes the page, takes the camera there and leaves a tag on the machine. With several, it goes round them.
-  showMe(c) { const [a] = this.whyWords(c), at = c.at.slice(0, 40); let n = 0; const go = () => { const m = at[n]; this.goto(m.x + m.w / 2, m.y + m.h / 2); this.call = { ...m, t0: performance.now(), end: performance.now() + 14000 }; const e = this.callEl ||= el('div', 'callout'); e.textContent = ''; e.append(this.ic(c.id), el('b', '', titleOf(this.G.d, c.id)), el('p', '', a)); const w = el('div', 'row'); if (at.length > 1) w.append(small(`Next, ${n + 1} of ${at.length}`, () => { n = (n + 1) % at.length; go(); })); w.append(small('Back', () => { this.call = null; e.remove(); this.why(c.top || c.id, 0); })); e.append(w); document.getElementById('hud').append(e); this.move(e, 'stamp'); }; go(); }
+  showMe(c) { const [a] = this.whyWords(c), at = c.at.slice(0, 40); let n = 0; const go = () => { const m = at[n]; this.goto(m.x + m.w / 2, m.y + m.h / 2); this.call = { ...m, t0: performance.now(), end: performance.now() + 14000 }; this.callEl ||= el('div', 'callout'); const e = this.callEl; e.textContent = ''; e.append(this.ic(c.id), el('b', '', titleOf(this.G.d, c.id)), el('p', '', a)); this.G.emit('ui', { what: 'click' }); const w = el('div', 'row'); if (at.length > 1) w.append(small(`Next, ${n + 1} of ${at.length}`, () => { n = (n + 1) % at.length; go(); })); w.append(small('Back', () => { this.call = null; e.remove(); this.why(c.top || c.id, 0); })); e.append(w); document.getElementById('hud').append(e); this.move(e, 'stamp'); }; go(); }
   frame(t, box) {
     super.frame(t, box); const m = this.call, e = this.callEl, G = this.G; if (!m) return; if (t > m.end || this.open || G.cine) { this.call = null; e.remove(); return; } const x = m.x + m.w / 2, y = m.y + m.h / 2, k = t - m.t0, beat = k < 2600 ? .55 + .45 * Math.abs(Math.cos(k / 2600 * Math.PI * 3)) : .7; G.r.area?.(x, y, m.w + .5, m.h + .5, 16, beat, 0); const z = +this.size || 1, [a, b] = G.r.project(x, m.h > 1 ? 2 : 1.3, m.h > 1 ? m.y + .3 : y); e.style.transform = `translate(${(a / z) | 0}px,${(b / z) | 0}px) translate(-50%,-100%)`;
   }

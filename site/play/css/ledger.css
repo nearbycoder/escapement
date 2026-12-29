@@ -198,8 +198,9 @@ canvas.spark{display:block;width:84px;height:22px}
 .mach b{font-weight:500}
 .plans .met td:nth-child(4){color:#2f6b49}
 .planside{border-left:1px solid #cbb98f;background:#f7efdd;padding:11px 13px;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line) #0000}
-.planside .sec{margin:12px 0 5px}
-.planside .row.between .sec{margin:0 0 4px}
+.led .planside .sec{margin:13px 0 5px}
+.led .planside .row.between .sec{margin:0 0 4px}
+.led .planside h3{font-size:19px}
 .need{display:grid;grid-template-columns:32px 1fr auto auto;align-items:center;gap:2px 7px;padding:4px 0;border-top:1px dotted var(--line)}
 .need .ic{width:32px;height:32px}
 .need b{font-weight:500;display:block;line-height:1.15}
@@ -209,6 +210,7 @@ canvas.spark{display:block;width:84px;height:22px}
 .planside .pick .slot{width:42px;height:42px}
 .slot.done em{color:var(--green)}
 .slot.dim .ic{opacity:.45}
+.btn.wide1{width:100%;margin-top:7px}
 .stephead{display:grid;grid-template-columns:42px 1fr auto;gap:9px;align-items:center;margin-bottom:8px}
 .stephead .ic{width:42px;height:42px}
 .stephead .btn{align-self:start}
@@ -242,6 +244,9 @@ div.way.on{box-shadow:0 0 0 1px #cbb98f}
 .led .sec{margin:4px 0 -2px}
 .nearly{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
 .faces{display:grid;grid-template-columns:repeat(auto-fill,minmax(222px,1fr));gap:4px 12px}
+.faces.kept{grid-template-columns:repeat(auto-fill,minmax(400px,1fr))}
+.recordPage .figs.big{gap:8px 25px}
+.recordPage .figs.big b{font-size:24px}
 .feat{display:flex;gap:11px;align-items:center;padding:4px;min-width:0}
 .feat>div{min-width:0;flex:1}
 .feat b{font-weight:500;line-height:1.2;display:block}

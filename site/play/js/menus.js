@@ -2,7 +2,7 @@ import { $, el, clock, fmt } from './util.js';
 import { pref, saves } from './store.js';
 import { ACTIONS } from './keys.js';
 import { lever, slider, pickOne, setting } from './controls.js';
-import { wheel } from './plates.js';
+import { balance } from './plates.js';
 import { picture, brief, story } from './title.js';
 import { onDay, christen, snap } from './shell.js';
 import { guide } from './guide.js';
@@ -15,7 +15,7 @@ const press = (t, f, c = '') => { const b = el('button', 'btn ' + c, t); b.type 
 export const Menus = Base => class extends Base {
   // Settings, Keys and the rest open as pages of the pause room; Help stands alone while the works run.
   menu(page = 'works') {
-    const live = G.playing, p = this.panel(PAGES[page], 'room'); if (page === 'works' && !live) page = 'settings'; const nav = el('nav'), out = el('div', 'page'); p.b.append(nav, out); p.head.prepend(wheel('rest'));
+    const live = G.playing, p = this.panel(PAGES[page], 'room'); if (page === 'works' && !live) page = 'settings'; const nav = el('nav'), out = el('div', 'page'); p.b.append(nav, out); p.head.prepend(balance('rest'));
     const go = k => { page = k; this.peek(k === 'settings'); this.h2.textContent = PAGES[k]; out.textContent = ''; out.scrollTop = 0; out.dataset.page = k; this.live = null; for (const b of nav.children) b.setAttribute?.('aria-current', b.page === k); this['page_' + k](out); };
     const item = (t, k, c = '') => { const b = press(t, typeof k === 'function' ? k : () => go(k), 'nav ' + c); if (typeof k === 'string') b.page = k; nav.append(b); return b; }, rule = () => nav.append(el('hr'));
     if (live) { item('Back to work', () => this.closeAll(), 'go'); rule(); item('The works', 'works'); item('Save', b => G.save().then(ok => { if (ok) { b.textContent = 'Saved'; setTimeout(() => { b.textContent = 'Save'; }, 1400); } })); }

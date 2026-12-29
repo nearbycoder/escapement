@@ -21,7 +21,7 @@
 #title:not(.gone){transition:opacity .3s}
 #art{position:fixed;inset:0;background:#8fa6b4 url(../../assets/keyart.webp) center/cover;transition:opacity 1.6s ease-in-out}
 #title.live #art{opacity:0}
-#title::before{content:"";position:fixed;inset:0;z-index:1;pointer-events:none;background:linear-gradient(90deg,#0e1722b8,#0e172266 30%,#0e172200 62%);opacity:.55;transition:opacity 1.6s}
+#title::before{content:"";position:fixed;inset:0;z-index:1;pointer-events:none;background:linear-gradient(90deg,#16243ab0,#16243a5c 26%,#16243a00 52%);opacity:.6;transition:opacity 1.6s}
 #title.live::before{opacity:1}
 #card{position:relative;z-index:2;margin:auto 0 auto clamp(20px,7vw,130px);padding:24px 0 14vh;width:min(420px,calc(100vw - 40px))}
 #card h1{font-size:clamp(52px,7vw,96px);letter-spacing:-.01em;color:#fff8e8;text-shadow:0 2px 24px #1d2b3988}
@@ -58,11 +58,14 @@
 .fresh #load b{top:0;bottom:auto;height:2px;background:var(--rim)}
 .fresh #load::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:#2a343e}
 
+/* walking in from the title: the instruments come up when the camera is nearly down */
+.arriving #hud{opacity:0;pointer-events:none}
+
 /* ---- paused: the colour goes out of the world and the light goes down */
 #view{transition:filter .24s ease-out}
 .paused #view{filter:saturate(.32) brightness(.8) contrast(.95)}
 .paused:has(#panels.peek) #view{filter:none}
-#hud{transition:opacity .2s}
+#hud{transition:opacity .3s}
 .paused #hud{opacity:.22;pointer-events:none}
 .paused #hud *{pointer-events:none!important}
 #panels.peek::before{opacity:0!important}

@@ -3,6 +3,7 @@ import { G } from './state.js';
 import { get, tiles } from './load.js';
 import { saves, unpack } from './store.js';
 import { resume } from './plates.js';
+import { vantage, stand, stepOff, descend } from './vista.js';
 import { beginGame, openGame, demo, onDay } from './shell.js';
 // ---- The title: the works themselves, seen from the seabed at dusk, and what to do about them.
 const urls = new Map(); // pictures of saved games, one address each
@@ -24,10 +25,17 @@ export async function titleMenu() {
   behind(list).catch(e => { console.warn('no backdrop', e); });
 }
 
-// Behind the title is the newest game that can be read, or the finished works. It runs, but nothing it does is kept.
-let on = false, slow = 0;
+// Behind the title are the player's own works, or the finished ones, a little before dark. They run, but nothing they do is kept.
+// Until they are ready, and where they cannot be carried, there is a painting of them, and then nothing is drawn behind it.
+let shown = null; const DUSK = 8500, DAY = 25200;
 async function behind(list) {
-  on = false; let ok = false; for (const g of list) { const r = await saves.best(g.key, raw => !!G.e.load(raw)); if (G.playing) return; if (r && (r.meta?.built || 0) > 40) { ok = true; break; } }
-  if (!ok) try { const w = await unpack(new Uint8Array(await get('works.esc', 'bin'))); if (G.playing) return; ok = !!G.e.load(w); } catch { if (!G.playing) G.e.start(7); } if (G.playing) return; G.refresh(); G.r.cam.x = G.hud.px; G.r.cam.y = G.hud.py; tiles(true); on = ok;
+  const t = $('title'), art = () => { t.classList.remove('live'); shown = null; setTimeout(() => { if (!G.playing && !shown) G.still = true; }, 1700); }; let here = G.begun ? { key: G.visit ? 'works' : G.slot, built: G.hud.built } : null;
+  if (!here || here.built < 40) { G.still = true; t.classList.remove('live'); here = null; for (const g of list) { if ((g.meta?.built || 0) < 40) continue; const r = await saves.best(g.key, raw => !!G.e.load(raw)); if (G.playing) return; if (r) { here = { key: g.key }; break; } }
+    if (!here) try { const raw = await unpack(new Uint8Array(await get('works.esc', 'bin'))); if (G.playing) return; if (G.e.load(raw)) here = { key: 'works' }; } catch { /* the painting stays */ } if (!here || G.playing) return;
+    G.refresh(); const h = G.hud.tick % DAY; G.e.do(90, 3, DUSK + (h > DUSK ? DAY : 0)); G.refresh(); tiles(true); }
+  shown = here.key; G.still = false; if (here.built) t.classList.add('live'); stand(vantage(), { gone: art, rise: !!here.built }); let n = 0; const look = () => { if (G.playing || !shown) return; if (++n > 5) t.classList.add('live'); else requestAnimationFrame(look); }; requestAnimationFrame(look);
 }
-export function wireTitle() { }
+export function wireTitle() {
+  // Walk down into the works that were behind the title; cut to any others.
+  G.on('begin', e => { G.still = false; G.begun = true; const same = shown && shown === (e.visit ? 'works' : G.slot); shown = null; if (same && !e.fresh) descend(); else stepOff(); });
+}

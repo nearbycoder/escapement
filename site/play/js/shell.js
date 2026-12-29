@@ -27,7 +27,7 @@ export async function openGame(key, how = '') {
   // Read it before anything moves, keep the game in hand, and only then change over.
   let r = await saves.read(key); const was = G.playing && !G.visit && !taken ? G.e.bytes(8) : null; if (was) await G.save(undefined, true); const slot = how === 'copy' ? fresh() : home; if (how !== 'copy') await saves.adopt(home);
   if (!r || !G.e.load(r.raw)) r = await saves.best(key, raw => !!G.e.load(raw)); if (!r || !start(r.raw, slot, r.meta)) { if (was) G.e.load(was); else hold.free(); G.ui.toast('That save could not be read', 'Your other saves are fine.', 0, 1); return false; }
-  if (how === 'copy') { hold.take(slot); G.save(undefined, true); } G.emit('begin', { fresh: false, visit: false }); if (r.key !== key) G.ui.toast('That save was damaged', `This is the one before it, from ${when(r.at)}.`, 0, 1); else recap.where(r); return true;
+  if (how === 'copy') { hold.take(slot); G.save(undefined, true); } G.emit('begin', { fresh: false, visit: false }); if (r.key !== key) G.ui.toast('That save was damaged', `This is the one before it, from ${onDay(r.at)}.`, 0, 1); else recap.where(r); return true;
 }
 export const onDay = t => { const d = new Date(t), today = new Date(), days = Math.round((today.setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5), at = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); return days < 1 ? `today at ${at}` : days < 2 ? `yesterday at ${at}` : days < 7 ? `${d.toLocaleDateString([], { weekday: 'long' })} at ${at}` : d.toLocaleDateString([], { day: 'numeric', month: 'long', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); };
 // A finished works anyone can walk around. It is not kept until the visitor saves it.
@@ -48,12 +48,13 @@ async function keep(slot, quiet) {
 // The page may be gone the moment this returns.
 G.saveNow = () => { if (!G.playing || G.visit || taken) return false; try { G.refresh(); return saves.now(G.slot, G.e.bytes(8), about(), G.shot); } catch { return false; } };
 G.unsaved = () => trouble; G.open = openGame; G.begin = beginGame;
-G.toTitle = async () => { if (!G.visit) await G.save(undefined, true); hold.free(); G.playing = false; G.emit('quit'); recap.off(); unsaved(null); G.ui.closeAll(true); $('hud').hidden = true; $('cine').hidden = true; $('title').classList.remove('gone'); await titleMenu(); };
+const portrait = () => new Promise(k => { snap.done = k; G.shotAt = -1e9; setTimeout(k, 400); }); // the works as they are at this moment
+G.toTitle = async () => { if (!G.visit) { await portrait(); await G.save(undefined, true); } hold.free(); G.playing = false; G.emit('quit'); recap.off(); unsaved(null); G.ui.closeAll(true); $('hud').hidden = true; $('cine').hidden = true; $('title').classList.remove('gone'); await titleMenu(); };
 
 // A small picture of the works as it was last seen, for the list of saved games. Taken straight after a frame is drawn, once a minute.
 export function snap(t) {
-  if (!G.playing || G.cine || G.ui.open || G.r.lost || t - (G.shotAt ?? -1e9) < (G.shot ? 60000 : 1500)) return; G.shotAt = t; const v = $('view'), w = 480, h = 300, c = snap.c ??= Object.assign(document.createElement('canvas'), { width: w, height: h }), k = Math.max(w / v.width, h / v.height), sw = w / k, sh = h / k, g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(v, (v.width - sw) / 2, (v.height - sh) / 2, sw, sh, 0, 0, w, h);
-  c.toBlob(async b => { if (b && G.playing) G.shot = await b.arrayBuffer(); }, 'image/webp', .82);
+  if (!G.playing || G.cine || G.pose || G.r.lost || t - (G.shotAt ?? -1e9) < (G.shot ? 30000 : 1500)) return; G.shotAt = t; const v = $('view'), w = 480, h = 300, c = snap.c ??= Object.assign(document.createElement('canvas'), { width: w, height: h }), k = Math.max(w / v.width, h / v.height), sw = w / k, sh = h / k, g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(v, (v.width - sw) / 2, (v.height - sh) / 2, sw, sh, 0, 0, w, h);
+  c.toBlob(async b => { if (b && G.playing) G.shot = await b.arrayBuffer(); snap.done?.(); }, 'image/webp', .82);
 }
 
 // ---- Files. A line of words about the game, then the game.
@@ -61,10 +62,10 @@ const HEAD = 'ESCAPEMENT 2\n';
 G.exportSave = async () => { G.refresh(); const b = new Blob([HEAD, JSON.stringify(about()), '\n', await pack(G.e.bytes(8))], { type: 'application/octet-stream' }); fileOut(b, `${G.name} ${clock(G.hud.tick / 60)}.esc`.toLowerCase().replace(/ /g, '-')); G.ui.toast('Exported', 'Keep the file anywhere. Import opens it again.', 0); };
 export function fileOut(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
 export async function takeFile(f) {
-  try {
+  let was = null; try {
     const b = new Uint8Array(await f.arrayBuffer()); let meta = null, z = b; if (new TextDecoder().decode(b.subarray(0, HEAD.length)) === HEAD) { const n = b.indexOf(10, HEAD.length); meta = JSON.parse(new TextDecoder().decode(b.subarray(HEAD.length, n))); z = b.subarray(n + 1); }
-    let raw; try { raw = await unpack(z); } catch { raw = z.slice(); } if (!G.e.load(raw)) throw 0; const slot = fresh(); hold.free(); if (G.playing && !G.visit) G.saveNow(); if (!start(raw, slot, meta)) throw 0; hold.take(slot); G.emit('begin', { fresh: false, visit: false }); G.save(undefined, true); G.ui.toast(G.name, 'Opened from the file and kept here.', 199);
-  } catch { if (G.playing && G.good) { G.e.load(G.good); G.refresh(); } G.ui.toast('That file is not an Escapement save', '', 0, 1); }
+    let raw; try { raw = await unpack(z); } catch { raw = z.slice(); } if (G.playing) { was = G.e.bytes(8); if (!G.visit) await G.save(undefined, true); } if (!G.e.load(raw)) throw 0; const slot = fresh(); hold.free(); if (!start(raw, slot, meta)) throw 0; hold.take(slot); G.emit('begin', { fresh: false, visit: false }); G.save(undefined, true); G.ui.toast(G.name, 'Opened from the file and kept here.', 199);
+  } catch { if (was) { G.e.load(was); G.refresh(); } G.ui.toast('That file is not an Escapement save', '', 0, 1); }
 }
 G.importSave = () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.esc'; i.onchange = () => i.files[0] && takeFile(i.files[0]); i.click(); };
 

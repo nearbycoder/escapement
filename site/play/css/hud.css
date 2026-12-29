@@ -107,6 +107,7 @@ kbd.lit{background:linear-gradient(#f7e2a8,#d3a64a);border-color:#8d6825;color:#
 #tools button:hover{border-color:var(--brass);background:#fffdf5}
 #tools button:active{transform:translateY(1.5px);box-shadow:0 0 0 #c7b07b,0 1px 3px #1a232c33}
 #tools [data-tool=pack]{order:1}#tools [data-tool=chart]{order:2}#tools [data-tool=help]{order:3}#tools [data-tool=menu]{order:4}#tools [data-tool=tree]{order:5}#tools [data-tool=ledger]{order:6}#tools [data-tool=prints]{order:7}
+#tools .news::after{content:"";position:absolute;right:-4px;top:-4px;width:10px;height:10px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#f0937c,var(--red) 60%);box-shadow:0 0 0 1.5px #fbf5e6}
 /* the button the goal needs next */
 .nudge{animation:nudge 1.7s ease-in-out infinite!important}
 @keyframes nudge{0%,100%{box-shadow:0 0 0 0 #d9a93f00,0 1.5px 0 #c7b07b}35%{box-shadow:0 0 0 3px #e0b352,0 0 16px 4px #e8c06a99}}

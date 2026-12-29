@@ -38,7 +38,7 @@ export const Gauges = Base => class extends Base {
   powerTo() { const h = this.G.hud, cap = h.cap ?? h.made + (h.want <= h.made + 1 ? this.spare() || 0 : 0); return h.want < .5 && cap < .5 ? 0 : Math.min(FULL - .02, h.want / Math.max(.5, cap)); }
   spare() { const t = performance.now(); if (t - (this.sp0 || 0) > 2000) { this.sp0 = t; this.sp1 = Math.max(0, ...this.G.e.json(5).power.map(q => q[0])) * .25; } return this.sp1; }
   power(t, dt) {
-    const G = this.G, h = G.hud, c = $('power'), n = this.nd, to = this.powerTo(), over = to > 1.005; for (let s = Math.min(.05, dt); s > 0; s -= .008) { const d = Math.min(.008, s); n.v += ((to - n.x) * 90 - n.v * 11) * d; n.x += n.v * d; } if (n.x < 0) { n.x = 0; n.v *= -.3; } if (this.still()) { n.x = to; n.v = 0; }
+    const G = this.G, h = G.hud, c = $('power'), n = this.nd, to = this.powerTo(), over = to > 1.005; for (let s = Math.min(.05, dt); s > 0; s -= .008) { const d = Math.min(.008, s); n.v += ((to - n.x) * 90 - n.v * 11) * d; n.x += n.v * d; } if (n.x < 0) { n.x = 0; n.v *= -.3; } if (this.calm) { n.x = to; n.v = 0; }
     const none = h.made < .5 && h.want < .5 && !(h.cap > .5), beat = over && !this.calm ? .5 + .5 * Math.sin(t / 1000 * TAU) : 0, words = none ? '' : watts(h.made), st = h.store?.[1] > 0 ? h.store[0] / h.store[1] : -1, s = [n.x.toFixed(4), words, over, beat.toFixed(2), st.toFixed(2)].join(); if (s === this.gsig.power && !c.stale) return; this.gsig.power = s;
     const R = 46, g = open(c, 92, this.size); c.stale = false; g.clearRect(-R, -R, 2 * R, 2 * R); stamp(g, plate('power', 92, this.size, g => { enamel(g, R - 5); rim(g, R, 5); g.strokeStyle = '#d5c7a2'; ring(g, 34, 3.4, LOW, LOW + SPAN); g.strokeStyle = RED; ring(g, 34, 3.4, LOW + SPAN / FULL, LOW + SPAN); for (let i = 0; i <= 12; i++) { const a = LOW + SPAN * i / 12, S = Math.sin(a), K = -Math.cos(a), q = i % 5 ? 29.6 : 27; g.strokeStyle = i > 10 ? RED : INK; g.lineWidth = i % 5 ? .8 : 1.5; g.beginPath(); g.moveTo(S * q, K * q); g.lineTo(S * 32.2, K * 32.2); g.stroke(); } }), R);
     if (over) { g.globalAlpha = .35 + .65 * beat; g.strokeStyle = RED; ring(g, R - 3.4, 3); g.globalAlpha = 1; } if (st >= 0) { g.strokeStyle = '#d5c7a2'; ring(g, 38.4, 2.2, LOW, LOW + SPAN); g.strokeStyle = '#5f8fc4'; ring(g, 38.4, 2.2, LOW, LOW + SPAN * Math.max(.004, st)); }
@@ -47,16 +47,16 @@ export const Gauges = Base => class extends Base {
   }
 
   moon() {
-    const h = this.G.hud, c = $('moon'), f = h.stage < 6 ? this.arkPart() : 0, s = h.stage + ':' + f.toFixed(3) + ':' + h.escaped; if (s === this.gsig.moon && !c.stale) return; this.gsig.moon = s; const R = 40, g = open(c, 80, this.size); c.stale = false; g.clearRect(-R, -R, 2 * R, 2 * R);
+    const h = this.G.hud, c = $('moon'), f = h.stage < 6 ? this.arkPart() : 0, s = h.stage + ':' + f.toFixed(3); if (s === this.gsig.moon && !c.stale) return; this.gsig.moon = s; const R = 40, g = open(c, 80, this.size); c.stale = false; g.clearRect(-R, -R, 2 * R, 2 * R);
     stamp(g, plate('moon', 80, this.size, g => { enamel(g, R - 5); rim(g, R, 5); g.fillStyle = '#26394f'; g.beginPath(); g.arc(0, 0, 21.5, 0, TAU); g.fill(); g.strokeStyle = '#5f4517'; ring(g, 21.5, .8); g.fillStyle = '#e8dfc8'; for (const [x, y, r] of [[-15, -8, .8], [13, -13, .9], [-12, 12, .7], [15, 9, .8], [-2, -18, .7], [4, 17, .6]]) { g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); } }), R);
     // The Moon is nearer with every stage.
     const r = 9.5 + h.stage * 1.75, q = g.createRadialGradient(-r * .35, -r * .4, 0, 0, 0, r); q.addColorStop(0, '#fffdf2'); q.addColorStop(.75, '#e6dcc3'); q.addColorStop(1, '#b9ad8f'); g.save(); g.beginPath(); g.arc(0, 0, 21, 0, TAU); g.clip(); g.fillStyle = q; g.beginPath(); g.arc(0, 0, r, 0, TAU); g.fill(); g.strokeStyle = '#8f8468'; g.lineWidth = .9; g.beginPath(); g.moveTo(r * .5, -r * .86); g.lineTo(r * .74, -r * .42); g.lineTo(r * .6, -r * .1); g.lineTo(r * .98, r * .2); g.stroke(); g.restore();
     for (let i = 0; i < 6; i++) { const a = i * TAU / 6 + .05, b = (i + 1) * TAU / 6 - .05; g.strokeStyle = '#d5c7a2'; ring(g, 28.4, 6, a, b); if (i < h.stage) { g.strokeStyle = BRASS; ring(g, 28.4, 6, a, b); g.strokeStyle = '#f3d995'; ring(g, 29.8, 1.4, a + .03, b - .03); } else if (i === h.stage && f > 0) { g.strokeStyle = STEEL; ring(g, 28.4, 6, a, a + (b - a) * f); } }
-    g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '400 15px Federo'; g.fillStyle = '#22303f'; g.fillText(h.stage < 6 ? ROM[h.stage] : h.escaped ? '✦' : '!', 0, 1);
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '400 15px Federo'; g.fillStyle = '#22303f'; g.fillText(h.stage < 6 ? ROM[h.stage] : '!', 0, 1);
   }
   gaugeWords() {
     this.calm = this.still(); const G = this.G, h = G.hud, f = h.stage < 6 ? this.arkPart() : 0, cap = h.cap; $('mini').dataset.tip = `Chart|${this.dayWords(h)}.`; $('power').dataset.tip = 'Power|' + (h.made < .5 && h.want < .5 && !(cap > .5) ? 'Nothing makes or wants power yet.' : `${watts(h.made)} made, ${watts(h.want)} wanted${cap ? `, ${watts(cap)} possible` : ''}.` + (h.store?.[1] > 0 ? ` Accumulators ${Math.round(h.store[0] / h.store[1] * 100)}% full.` : '') + (h.want > h.made * 1.02 ? ' Machines run slow.' : ''));
-    $('moon').dataset.tip = 'The Ark|' + (h.stage < 6 ? `${G.d.stages[h.stage].name}, ${Math.floor(f * 100)}% of its parts.` : h.escaped ? 'Gone, and well built.' : 'Ready to leave.');
+    const n = h.ships || 0; $('moon').dataset.tip = `${G.d.ships?.[n] || `Ship ${n + 1}`}|` + (h.stage < 6 ? `${G.d.stages[h.stage].name}, ${Math.floor(f * 100)}% of its parts.` : 'Ready to leave.') + (n ? ` ${n} away.` : '');
   }
   // Every frame. The dials only redraw when something on them has moved.
   gaugeFrame(t, dt) {

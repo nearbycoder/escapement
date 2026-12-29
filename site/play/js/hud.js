@@ -1,4 +1,4 @@
-import { $, el } from './util.js';
+import { $, el, fmt, watts } from './util.js';
 import { Air } from './air.js';
 import { Notices } from './notices.js';
 import { Goals, GOAL } from './goals.js';
@@ -60,6 +60,7 @@ export function wireNotices(G) {
   G.on('researched', e => ui().researched(e.a)); G.on('staged', e => { const s = G.d.stages[e.a - 1]; ui().toast(`${s.name} is finished`, e.a < 6 ? `Era ${e.a + 2} research is open.` : 'The Ark is ready. Open the Cradle when you are.', 199); ui().tree.dirty = true; }); G.on('goal', e => ui().goalDone(e.a));
   G.on('feat', e => { const f = G.d.feats[e.a]; ui().toast(f.name, 'Complication earned. ' + f.hint, 0, 0, 'feat', () => { ui().ledTab = 3; ui().show('ledger'); }); });
   G.on('moonfall', () => ui().toast('Moonfall', 'Shards are coming down nearby. Walk over them.', 10)); G.on('shard', e => ui().tally(e.a || 10, e.b || 1)); G.on('first', e => ui().first(e.a, e));
+  G.on('best', e => ui().toast('Your best yet', `${e.a ? item(e.a).name + 's' : 'Power'}, ${e.a ? fmt(e.b) + ' a minute' : watts(e.b)}`, e.a || 140, 0, 'best')); G.on('built_ship', e => ui().toast(`${G.d.ships?.[e.a - 1] || 'Ship ' + e.a} is away`, 'The whole works runs a tenth faster.', 199));
   G.on('core', () => ui().toast('A memory core', 'It holds another way to make something. Click to decode it.', 67, 0, '', () => { if (G.has(67)) ui().decode(); })); G.on('full', () => ui().say('Your pack is full')); G.on('stalled', e => ui().say(`Stopped crafting. Not enough ${item(e.b)?.name || 'parts'}.`));
   G.on('alternate', e => ui().toast('Alternate learned', G.d.recipes[e.a].name, G.d.recipes[e.a].out[0]?.[0])); G.on('removed', e => ui().lift(e)); G.on('taken', e => { ui().took(e); ui().quickSeen = (ui().quickSeen || 0) + 1; }); G.on('fed', e => ui().fed(e)); G.on('hold', () => ui().hover(null));
 }

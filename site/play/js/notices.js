@@ -15,7 +15,7 @@ export const Notices = Base => class extends Base {
     for (const c of this.cards) if (!c.hold && t > c.end) this.dismiss(c); if (!this.notes.length || t - (this.noteT || 0) < GAP) return; const G = this.G, urgent = this.notes.findIndex(q => q.warn); if (urgent < 0 && G.playing && (G.cine || this.covered())) return;
     const room = Math.max(1, Math.min(3, Math.floor((innerHeight / this.size - 430) / 78))); if (this.cards.length >= room && urgent < 0) return; if (this.cards.length >= room) this.dismiss(this.cards[0]);
     let q = this.notes.splice(Math.max(0, urgent), 1)[0]; const same = q.kind ? this.notes.filter(o => o.kind === q.kind) : [];
-    if (same.length > 1) { this.notes = this.notes.filter(o => o.kind !== q.kind); same.unshift(q); q = { ...q, t: q.kind === 'feat' ? `${same.length} complications earned` : `${same.length} things learned`, s: same.map(o => o.t).join(', ') }; }
+    if (same.length > 1) { this.notes = this.notes.filter(o => o.kind !== q.kind); same.unshift(q); q = { ...q, t: q.kind === 'feat' ? `${same.length} complications earned` : q.kind === 'best' ? `${same.length} new bests` : `${same.length} things learned`, s: same.map(o => q.kind === 'best' ? o.s : o.t).join(', ') }; }
     this.noteT = t; this.card(q, t);
   }
   card(q, t) {

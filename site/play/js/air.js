@@ -12,10 +12,10 @@ export const Air = Base => class extends Base {
   // ---- Beside the pointer. Input says what is in hand every frame: { n, text, tone: 'ok' | 'bad' | 'warn', icon }.
   cursor(q) {
     const T = this.tagEl, G = this.G, was = this.tag; if (!q || G.cine) { if (!T.hidden) { T.hidden = true; was.n = null; was.sig = ''; } return; }
-    const i = q.icon ?? G.sel, bad = q.tone === 'bad', r = bad || !G.sel ? null : this.reading(), say = q.text || r?.w || '', s = i + '|' + q.n + '|' + say + '|' + q.tone + '|' + (r?.t || '') + '|' + (r?.f ?? '');
+    const i = q.icon ?? G.sel, bad = q.tone === 'bad', r = bad || !G.sel ? null : this.reading(), say = q.text || r?.w || r?.m || '', s = i + '|' + q.n + '|' + say + '|' + q.tone + '|' + (r?.t || '') + '|' + (r?.f ?? '');
     if (s !== was.sig) {
       const [top, read, why] = T.children, [ic, n] = top.children; was.sig = s; top.hidden = !i && q.n === undefined; ic.hidden = !i; ic.style.setProperty('--c', i % 16); ic.style.setProperty('--r', i / 16 | 0); n.textContent = q.n === undefined ? '' : fmt(q.n); T.className = (q.tone || 'ok') + (q.n < 10 ? ' low' : '') + (q.n === 0 ? ' none' : '');
-      why.hidden = !say; why.textContent = say; why.classList.toggle('hm', !q.text && !!say); read.hidden = !r?.t; if (r) { read.textContent = ''; if (r.f !== undefined) { const m = el('i', 'steps ' + r.tone); for (let j = 0; j < 5; j++) m.append(el('i', j < Math.round(r.f * 5) ? 'on' : '')); read.append(m); } read.append(r.t); }
+      why.hidden = !say; why.textContent = say; why.classList.toggle('hm', !q.text && !!r?.w); read.hidden = !r?.t; if (r) { read.textContent = ''; if (r.f !== undefined) { const m = el('i', 'steps ' + r.tone); for (let j = 0; j < 5; j++) m.append(el('i', j < Math.round(r.f * 5) ? 'on' : '')); read.append(m); } read.append(r.t); }
       if (was.i === i && was.n !== null && q.n < was.n) this.play(top, q.n ? [{ transform: 'scale(1)' }, { transform: 'scale(1.16)' }, { transform: 'scale(1)' }] : [0, -4, 4, -3, 2, 0].map(x => ({ transform: `translateX(${x}px)` })), q.n ? 150 : 200); was.n = q.n ?? null; was.i = i;
     }
     T.hidden = false; const k = this.size, w = T.offsetWidth, h = T.offsetHeight, x = G.mx / k, y = G.my / k; T.style.transform = `translate(${x + 20 + w > innerWidth / k ? x - w - 14 : x + 20}px,${y + 20 + h > innerHeight / k ? y - h - 12 : y + 20}px)`;
@@ -24,7 +24,12 @@ export const Air = Base => class extends Base {
   reading() {
     const G = this.G, k = G.sel; if (!k || lay.drawing()) return null; const it = G.item(k), c = it.class, dig = c === 6 || c === 7, [x, y] = lay.centre(k, G.dir), at = k + ':' + G.dir + ':' + x + ':' + y, t = performance.now(); if (at === this.readAt && t - this.readT < 500) return this.read; this.readAt = at; this.readT = t; if (!dig && ![19, 20, 24].includes(c) && !it.kw) return this.read = null;
     const s = G.e.json(12, k | G.dir << 8, x | y << 9), n = s?.reaches, some = (a, b) => `${n} ${n === 1 ? a : b}`, dark = s?.lit === 0 && !it.burner; if (!s || (s.code && s.code !== 4)) return this.read = null;
-    return this.read = c === 6 && s.ore ? { f: Math.min(1, s.rich), t: `${G.item(s.ore).name}, ${fmt(s.rpm)} a minute`, tone: s.rich < .4 ? 'bad' : s.rich < .7 ? 'warn' : 'ok', w: dark && 'No pole reaches this spot' } : c === 7 && s.rpm ? { t: `${fmt(s.rpm)} crude a minute`, w: dark && 'No pole reaches this spot' } : c === 19 ? { t: n ? 'Powers ' + some('machine', 'machines') : 'No machine in reach' } : c === 20 ? { t: n ? 'Speeds up ' + some('machine', 'machines') : 'No machine in reach' } : c === 24 ? { t: n ? 'Serves ' + some('chest', 'chests') : 'No courier chest in reach' } : dark ? { t: '', w: 'No pole reaches this spot' } : null;
+    return this.read = c === 6 && s.ore ? { f: Math.min(1, s.rich), t: `${G.item(s.ore).name}, ${fmt(s.rpm)} a minute`, tone: s.rich < .4 ? 'bad' : s.rich < .7 ? 'warn' : 'ok', w: dark && 'No pole reaches this spot', m: this.feeds(s) } : c === 7 && s.rpm ? { t: `${fmt(s.rpm)} crude a minute`, w: dark && 'No pole reaches this spot' } : c === 19 ? { t: n ? 'Powers ' + some('machine', 'machines') : 'No machine in reach' } : c === 20 ? { t: n ? 'Speeds up ' + some('machine', 'machines') : 'No machine in reach' } : c === 24 ? { t: n ? 'Serves ' + some('chest', 'chests') : 'No courier chest in reach' } : dark ? { t: '', w: 'No pole reaches this spot' } : null;
+  }
+
+  // The first few drills are told what they are worth: how much of a stone furnace one keeps busy.
+  feeds(s) {
+    const G = this.G; if (s.ore !== 4 && s.ore !== 5 || G.hud.built > 40) return ''; const r = G.d.recipes.find(q => q.cat & 2 && q.in.length === 1 && q.in[0][0] === s.ore && !q.alt); if (!r) return ''; const p = Math.round(s.rpm / (60 / r.secs * (G.item(123).speed || 1) * r.in[0][1]) * 100); return p > 96 ? 'Keeps a stone furnace busy' : `Keeps a stone furnace ${p}% busy`;
   }
 
   // ---- A small +12 that rises from a spot in the world.
@@ -49,7 +54,7 @@ export const Air = Base => class extends Base {
     o.n += n; o.first ||= first; o.e.classList.toggle('first', !!o.first); o.e.children[1].textContent = o.first ? 'First' : '+' + fmt(o.n); const has = G.has(i); o.e.lastChild.textContent = !o.first && has > o.n ? fmt(has) : ''; clearTimeout(o.x); o.x = setTimeout(() => { this.feed.delete(i); const e = o.e; this.play(e, [{ opacity: 1 }, { opacity: 0 }], 170); setTimeout(() => e.remove(), 160); }, o.first ? 3200 : 1700);
   }
   // The first ever of an item is marked once. Dials and parts of the Ark get the pill at the top, the rest a wider line.
-  first(i, e) { const G = this.G, g = G.item(i)?.group; if (!g || G.visit) return; const q = this.tal.get(i); if (q) { q.e.remove(); this.tal.delete(i); } if (g === 6 || g === 7) this.fetes.push({ item: i }); else this.gain(i, 0, true); if (e && Math.hypot(e.x - G.hud.px, e.y - G.hud.py) > 3 && this.onScreen(e.x, e.y)) this.floater(e.x, e.y, i, 'First ' + G.item(i).name, 'first'); }
+  first(i, e) { const G = this.G, g = G.item(i)?.group; if (!g || G.visit) return; const q = this.tal.get(i); if (q) { q.e.remove(); this.tal.delete(i); } if (g === 6 || g === 7) this.fetes.push({ item: i }); else this.gain(i, 0, true); if (e?.b && this.onScreen(e.x, e.y)) this.floater(e.x, e.y, i, 'First ' + G.item(i).name, 'first'); }
   onScreen(x, y) { const p = this.G.r.project(x, .5, y); return p[0] > 40 && p[0] < innerWidth - 40 && p[1] > 60 && p[1] < innerHeight - 90; }
 
   // ---- Goods on the move between the pack and the world

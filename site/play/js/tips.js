@@ -13,7 +13,7 @@ export const Tips = Base => class extends Base {
   // "Title|words", or only words.
   tipWords(T, s) { const [a, b] = s.split('|'); if (b !== undefined) T.append(el('h3', '', a), el('p', '', b)); else T.append(el('p', 'solo', a)); }
   tipItem(T, i) {
-    const G = this.G, o = G.item(i), x = []; T.append(el('h3', '', o.name)); if (o.desc) T.append(el('p', '', o.desc)); if (o.fuel) x.push(['Burns for', `${o.fuel} MJ`]); if (o.class && o.kw) x.push([o.burner ? 'Burns' : 'Draws', watts(o.kw)]); if (o.class === 1) x.push(['Carries', `${fmt(o.speed * 112.5)} a minute`]); if (G.inv) x.push(['In your pack', fmt(G.has(i))]); this.rows(T, x);
+    const G = this.G, o = G.item(i), x = []; T.append(el('h3', '', o.name)); if (o.desc) T.append(el('p', '', o.desc)); if (o.fuel) x.push(['Burns for', `${o.fuel} MJ`]); if (o.class && o.kw) x.push([o.burner ? 'Burns' : 'Draws', watts(o.kw)]); if (o.class === 1) x.push(['Carries', `${fmt(o.speed * 112.5)} a minute`]); if (G.inv) { x.push(['In your pack', fmt(G.has(i))]); const q = G.playing && G.e.json(5).rate.find(z => z[0] === i); if (q?.[1]) x.push(['Made', `${fmt(q[1])} a minute`]); if (q?.[2]) x.push(['Used', `${fmt(q[2])} a minute`]); } this.rows(T, x);
   }
   rows(T, x) { if (!x.length) return; const d = el('div', 'rows'); for (const [a, b] of x) d.append(el('span', '', a), el('b', 'num', b)); T.append(d); return d; }
   tipRecipe(T, r, t) {

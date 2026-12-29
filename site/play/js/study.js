@@ -6,9 +6,11 @@ export const left = s => s >= 5400 ? `${(s / 3600).toFixed(1)} hours` : s >= 120
 
 export const Study = Base => class extends Base {
   studyMake() {
-    const b = $('study'), t = el('div', 't'), r = el('span', 'ring'), s = el('span'); s.append(this.ic(0)); r.append(s); t.append(el('b'), el('small', 'num')); b.textContent = ''; b.append(r, t, el('span', 'nx')); b.hidden = true; const c = this.pick3 = el('div', 'plate'); c.id = 'choose'; c.hidden = true; $('hud').insertBefore(c, b.nextSibling); this.studyReset();
+    const b = $('study'), t = el('div', 't'), r = el('span', 'ring'), s = el('span'); s.append(this.ic(0)); r.append(s); t.append(el('b'), el('small', 'num')); b.textContent = ''; b.append(r, t, el('span', 'nx')); b.hidden = true; const c = this.pick3 = el('div', 'plate'); c.id = 'choose'; c.hidden = true; $('hud').insertBefore(c, b.nextSibling); this.studyReset(); this.G.on('ui', e => { if (e.name === 'pack') document.querySelector('#tools .news')?.classList.remove('news'); });
   }
-  studyReset() { this.fetes = []; this.fete = 0; this.studyKey = null; this.past = []; $('study').className = ''; }
+  // What research has made possible and nobody has looked at yet: recipe numbers, for the red dots.
+  news(i) { const G = this.G, f = G.fresh ??= new Set(), u = G.d.techs[i].unlocks; for (const r of u) f.add(r); if (u.some(r => G.d.recipes[r].cat & 1)) document.querySelector('#tools [data-tool=pack]').classList.add('news'); }
+  studyReset() { this.G.fresh = new Set(); document.querySelector('#tools .news')?.classList.remove('news'); this.fetes = []; this.fete = 0; this.studyKey = null; this.past = []; $('study').className = ''; }
   // What an item of research looks like: its own icon, else the Ark's.
   techIcon(t) { const G = this.G, i = G.d.items.findIndex(x => x.key && x.key === t.icon); if (i > 0) return i; const f = G.d.fluids.findIndex(x => x[0] === t.icon); return f > 0 ? 200 + f : 199; }
   effects(t) { return t.stat.map((s, i) => { const a = t.amount[i]; return s >= 1000 ? `+${a}% ${this.G.item(s - 1000)?.name || ''} for free` : FLAG[s] || (s === 17 ? `Regulators up to ${a}% faster` : `+${a}${FLAT[s] ? '' : '%'} ${STAT[s] || ''}`); }); }
@@ -31,7 +33,7 @@ export const Study = Base => class extends Base {
   }
 
   // ---- Done. The ring closes, turns to brass and rings; the pill opens to show what it gave.
-  researched(i) { this.tree.dirty = true; this.era2 = undefined; this.G.refresh(); this.fetes.push(i); if (this.fetes.length > 3) { for (const j of this.fetes) { if (j.item) continue; const t = this.G.d.techs[j]; this.toast(t.name, this.effects(t).join(', '), this.techIcon(t), 0, 'learned'); } this.fetes = []; } }
+  researched(i) { this.tree.dirty = true; this.era2 = undefined; this.news(i); this.G.refresh(); this.fetes.push(i); if (this.fetes.length > 3) { for (const j of this.fetes) { if (j.item) continue; const t = this.G.d.techs[j]; this.toast(t.name, this.effects(t).join(', '), this.techIcon(t), 0, 'learned'); } this.fetes = []; } }
   async feteShow(i) {
     const G = this.G, it = i.item && G.item(i.item), t = it ? { name: `First ${it.name}`, key: '', desc: it.desc, unlocks: [], stat: [] } : G.d.techs[i], pic = it ? i.item : this.techIcon(t), b = $('study'), run = this.run, era = /_dial$/.test(t.key), wait = ms => new Promise(k => setTimeout(k, ms)), on = () => run === this.run; this.fete = 1; if (this.pick3) this.pick3.hidden = true; const fresh = b.hidden; b.hidden = false; b.className = 'done' + (era || it ? ' era' : ''); const [r, tx, nx] = b.children; nx.textContent = ''; nx.i = -2; nx.className = 'nx gone';
     if (fresh || this.studyKey !== 'run:' + i) this.face(pic, t.name, ''); r.style.setProperty('--p', 100); tx.lastChild.textContent = it ? 'Made here' : 'Studied'; await wait(260); if (!on()) return;

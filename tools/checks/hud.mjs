@@ -1,0 +1,25 @@
+// What floats over the world: it comes together as it is earned, pays out, waits its turn, and stays on the screen.
+import { run } from './lib.mjs'; import assert from 'assert';
+await run(async a => {
+  const { p, ev } = a; p.setDefaultTimeout(20000); await ev(() => ESC.begin(7)); await p.waitForFunction(() => ESC.playing && ESC.hud.tick > 5 && ESC.ui.shown);
+  const seen = () => ev(() => ['bar', 'study', 'power', 'moon'].filter(i => !document.getElementById(i).classList.contains('yet')).concat([...document.querySelectorAll('#tools button:not(.yet)')].map(b => b.dataset.tool)));
+  // At the start there is a goal, a chart and nothing else; the first item brings the hotbar and the pack.
+  assert.deepEqual(await seen(), [], await ev(() => JSON.stringify([[...ESC.ui.got], ESC.hud.goal, ESC.hud.inv, ESC.hud.built, ESC.hud.labs, ESC.hud.ndone, ESC.visit]))); assert.equal(await ev(() => document.querySelector('#goal h2').textContent), await ev(() => ESC.d.goals[0].name));
+  await ev(() => ESC.do(90, 1, 1, 3)); await p.waitForFunction(() => ESC.ui.got.has('pack')); assert.deepEqual((await seen()).sort(), ['bar', 'pack']);
+  // A goal pays what it says: the reward is held back from the count until it lands, then nothing is owed and the next goal is up.
+  const paid = ev(() => new Promise(k => ESC.on('payday', e => k(e.goal)))); await ev(() => { const G = ESC, g = G.d.goals[0]; G.ui.goalDone(0); window.owed = G.ui.owed[g.reward]; const r = G.refresh; G.refresh = () => { r(); G.hud.goal = 1; }; }); assert.equal(await ev(() => window.owed), await ev(() => ESC.d.goals[0].rn)); assert.equal(await paid, 0);
+  await p.waitForFunction(() => document.querySelector('#goal h2').textContent === ESC.d.goals[1].name); assert.deepEqual(await ev(() => ESC.ui.owed), {}, 'all of it landed');
+  // Notices wait while a wide window is open, come one at a time when it closes, and several of a kind are one card.
+  await ev(() => { ESC.ui.show('tree'); for (const t of ['One', 'Two', 'Three']) ESC.ui.toast(t, 'x', 0, 0, 'feat'); }); await p.waitForTimeout(700); assert.deepEqual(await ev(() => ESC.ui.cards.map(c => c.e.textContent)), []);
+  await ev(() => ESC.ui.closeAll()); await p.waitForFunction(() => ESC.ui.cards.length === 1); assert.equal(await p.textContent('.toast b'), '3 complications earned');
+  await ev(() => { ESC.ui.show('ledger'); ESC.ui.toast('Four', 'x'); }); await p.waitForTimeout(700); assert.deepEqual(await ev(() => { const P = [...document.querySelectorAll('#panels .panel')].map(e => e.getBoundingClientRect()); return ESC.ui.cards.filter(c => { const b = c.e.getBoundingClientRect(); return P.some(q => q.right > b.left && q.bottom > b.top && q.left < b.right && q.top < b.bottom); }).length; }), 0, 'a card on the ledger'); await ev(() => ESC.ui.closeAll());
+  // An alarm waits five seconds, speaks, turns green when it is mended and goes.
+  const chips = await ev(() => { const u = ESC.ui, h = ESC.hud, t = performance.now() + 1e5, out = []; h.alarm = [[4, 2, 100, 100, 139]]; u.alarmTick(t); out.push(u.alarmEl.children.length); u.alarmTick(t + 5100); out.push(u.alarmEl.textContent); h.alarm = []; u.alarmTick(t + 5900); out.push(!!u.alarmEl.querySelector('.well')); u.alarmTick(t + 8300); out.push(u.alarms.size); return out; }); assert.deepEqual(chips, [0, '2 boilers are out of fuel', true, 0]);
+  // Tips keep to the screen and off what they explain, at every size.
+  await ev(() => { ESC.do(90, 0); ESC.do(90, 1, 126, 5); ESC.do(90, 1, 134, 5); }); await p.waitForFunction(() => ESC.ui.got.has('prints')); await ev(() => { ESC.bar[0] = 126; ESC.bar[9] = 134; ESC.ui.bar(); });
+  for (const [w, h, z] of [[1280, 720, 1.3], [1280, 720, .85], [1920, 1080, 1]]) {
+    await p.setViewportSize({ width: w, height: h }); await ev(z => ESC.set('size', z), z); await p.waitForTimeout(60);
+    const bad = await ev(() => { const out = [], T = document.getElementById('tip'), all = [...document.querySelectorAll('#bar .slot[data-i],#tools button,#mini,#power,#moon')]; for (const e of all) { ESC.ui.hover(null); ESC.ui.hover(e); if (T.hidden) continue; const t = T.getBoundingClientRect(), b = e.getBoundingClientRect(); if (t.left < 0 || t.top < 0 || t.right > innerWidth + .5 || t.bottom > innerHeight + .5) out.push('off ' + (e.id || e.dataset.tool || e.dataset.i)); if (t.left < b.right && t.right > b.left && t.top < b.bottom && t.bottom > b.top) out.push('over ' + (e.id || e.dataset.tool || e.dataset.i)); } ESC.ui.hover(null); const R = ['goal', 'choose', 'chrono', 'tools', 'bar'].map(i => [i, document.getElementById(i)]).filter(q => q[1].offsetWidth).map(([i, e]) => [i, e.getBoundingClientRect()]); for (let i = 0; i < R.length; i++) for (let j = 0; j < i; j++) { const a = R[i][1], b = R[j][1]; if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) out.push(R[i][0] + ' on ' + R[j][0]); } return out; }); if (bad.length) await a.shot("hud-bad"); assert.equal(bad.join("; "), "", `${w} by ${h} at ${z}: ${bad.join("; ")}`);
+  }
+  console.log('hud ok');
+});

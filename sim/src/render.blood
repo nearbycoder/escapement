@@ -53,6 +53,7 @@ pub struct Ask {
     kind: u64, d: u64, x: i64, y: i64, x1: i64, y1: i64
     info: bool                                // show recipes on machines
     items: bool                               // draw items on belts
+    night: f64                                // how dark a film wants it, 0 to 1; below 0 the works' own hour
     pick: u64, open: bool                     // the building pointed at, or the one whose window is open: index + 1, or 0
 }
 
@@ -416,7 +417,7 @@ fn pole_top(kind: u64) -> f64 { if kind == POLE_SMALL { 1.9 } else if kind == PO
 pub fn paint(mut v: View, mut g: Game, q: Ask) {
     settle(mut g)
     for l in mut v.lists { l.clear() }
-    let night = 1.0 - daylight(g)
+    let night = if q.night >= 0.0 { q.night } else { 1.0 - daylight(g) }
     g.past.view = [q.cx, q.cy, q.hw, q.hh]
     g.me.hold = q.mode == 1 || q.mode == 2
     if q.mode == 1 { let f = foot(g.db.kinds[q.kind], q.d); g.me.ax = q.x.to_f64() + f.0.to_f64() / 2.0; g.me.ay = q.y.to_f64() + f.1.to_f64() / 2.0 }

@@ -48,7 +48,7 @@ function step(t) {
     shellFrame(t);
   }
   cameraFrame(dt, t); r.resize(); const q = r.aim(); aimMouse(); const b = brush(), h = G.hud, a = performance.now(), own = (G.ui.b ?? -1) + 1; // the building whose window is open
-  const f = G.e.frame([(q[0] + q[2]) / 2, (q[1] + q[3]) / 2, (q[2] - q[0]) / 2 + 1, (q[3] - q[1]) / 2 + 1.5, G.acc % 1, b.mode, b.kind, G.dir, b.x, b.y, b.x1, b.y1, G.playing && G.info && !G.cine ? 1 : 0, cam.dist < 92 ? 1 : 0, own || (G.playing && !G.cine && !b.mode && G.inView !== false && G.hover?.ent) || 0, own ? 1 : 0]);
+  const f = G.e.frame([(q[0] + q[2]) / 2, (q[1] + q[3]) / 2, (q[2] - q[0]) / 2 + 1, (q[3] - q[1]) / 2 + 1.5, G.acc % 1, b.mode, b.kind, G.dir, b.x, b.y, b.x1, b.y1, G.playing && G.info && !G.cine ? 1 : 0, G.light ? 3 - G.light.sun : cam.dist < 92 ? 1 : 0, own || (G.playing && !G.cine && !b.mode && G.inView !== false && G.hover?.ent) || 0, own ? 1 : 0]);
   if (G.bare) f.table[LISTS.mark * 2 + 1] = f.table[LISTS.bar * 2 + 1] = 0; // a view for looking at carries no badges
   const me = f.table[ME * 2]; if (f.table[ME * 2 + 1]) { const d = f.data; G.me = { x: d[me], z: d[me + 2], yaw: d[me + 3], walk: d[me + 4], work: d[me + 5], pose: d[me + 6], phase: d[me + 8], aux: d[me + 9] }; }
   if (G.playing || !G.simTime) G.simTime = (G.simTime ?? 0) + (G.ui.paused() ? 0 : dt * G.speed); G.simTime %= 64;

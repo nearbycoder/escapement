@@ -35,6 +35,9 @@ function engraving(g, map, x, y, s, pad) {
 }
 
 // d: { photo, map, ship, number, secs, log: [[seconds, words]...], stats: [[number, words]...], cradle: [x, y], place }
+export const MEDAL = [976, 607, 104, 26]; // where the medal goes: middle, radius, and room for its shadow
+export function medalAlone(secs) { const k = document.createElement('canvas'), r = MEDAL[2] + MEDAL[3]; k.width = k.height = r * 4; const g = k.getContext('2d'); g.scale(2, 2); medal(g, r, r, MEDAL[2], secs, medalOf(secs)); return k; }
+// The answer carries `parts`, the places that are filled in one after another, and `blank`, the card before they are.
 export async function certificate(d) {
   await Promise.all(['40px Federo', '400 20px Jost', '500 20px Jost', '600 20px Jost'].map(f => document.fonts.load(f))).catch(() => { });
   const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.textBaseline = 'alphabetic'; const rr = (x, y, w, h, r) => { g.beginPath(); g.roundRect(x, y, w, h, r); };
@@ -45,18 +48,18 @@ export async function certificate(d) {
   // The works.
   const px = 88, py = 92, pw = 930, ph = 581; g.save(); g.shadowColor = '#22303f55'; g.shadowBlur = 16; g.shadowOffsetY = 5; g.fillStyle = brass(g, px, py, px + pw, py + ph); rr(px - 7, py - 7, pw + 14, ph + 14, 8); g.fill(); g.restore(); g.save(); rr(px, py, pw, ph, 3); g.clip(); g.fillStyle = '#10161c'; g.fillRect(px, py, pw, ph); if (d.photo) { const s = Math.max(pw / d.photo.width, ph / d.photo.height), w = d.photo.width * s, h = d.photo.height * s; g.imageSmoothingQuality = 'high'; g.drawImage(d.photo, px + (pw - w) / 2, py + (ph - h) / 2, w, h); } g.strokeStyle = '#0a0e1399'; g.lineWidth = 3; rr(px, py, pw, ph, 3); g.stroke(); g.restore();
   text(g, d.place, px, py + ph + 36, 'italic 400 19px Jost', INK2);
+  const later = [];
   // What was made.
-  const n = d.stats.length, sy = 776; d.stats.forEach(([v, w], i) => { const x = px + i * pw / n, m = pw / n; if (i) { g.fillStyle = LINE; g.fillRect(x - .5, sy - 38, 1, 86); } text(g, typeof v === 'number' ? v >= 1e4 ? fmt(v) : v.toLocaleString('en') : v, x + (i ? 20 : 0), sy + 4, fit(g, typeof v === 'number' ? fmt(v) : v, 46, m - 30), INK); const p = w.split('|'); text(g, p[0], x + (i ? 20 : 0), sy + 30, '400 17px Jost', INK2); if (p[1]) text(g, p[1], x + (i ? 20 : 0), sy + 50, '400 17px Jost', INK2); });
+  const n = d.stats.length, sy = 776; d.stats.forEach(([v, w], i) => { const x = px + i * pw / n, m = pw / n; later.push([[x - 1, sy - 48, m + 1, 112], () => { if (i) { g.fillStyle = LINE; g.fillRect(x - .5, sy - 38, 1, 86); } text(g, typeof v === 'number' ? v >= 1e4 ? fmt(v) : v.toLocaleString('en') : v, x + (i ? 20 : 0), sy + 4, fit(g, typeof v === 'number' ? fmt(v) : v, 46, m - 30), INK); const p = w.split('|'); text(g, p[0], x + (i ? 20 : 0), sy + 30, '400 17px Jost', INK2); if (p[1]) text(g, p[1], x + (i ? 20 : 0), sy + 50, '400 17px Jost', INK2); }]); });
   // Who left, and when.
   const rx = 1078, rw = W - 88 - rx, mid = rx + rw / 2; g.globalAlpha = .09; g.save(); g.beginPath(); g.rect(rx - 20, 60, rw + 40, 340); g.clip(); rosette(g, mid, 330, 268, 24, 22, STEEL, .5); g.restore(); g.globalAlpha = 1;
   text(g, 'ESCAPEMENT', mid, 112, '600 17px Jost', BRASS, 'center', 7); text(g, 'Certificate', mid, 170, '60px Federo', INK, 'center'); text(g, 'of departure', mid, 222, '42px Federo', INK, 'center'); text(g, d.ship, mid, 274, '400 20px Jost', INK2, 'center'); const t = clock(d.secs); text(g, t, mid, 366, fit(g, t, 96, rw), RED, 'center'); 
   g.strokeStyle = BRASS; g.lineWidth = 1; g.beginPath(); g.moveTo(rx, 400); g.lineTo(rx + rw, 400); g.stroke(); g.save(); g.translate(mid, 400); g.rotate(Math.PI / 4); g.fillStyle = '#f9f3e5'; g.fillRect(-7, -7, 14, 14); g.fillStyle = BRASS; g.fillRect(-4, -4, 8, 8); g.restore();
   // The log, on a thread from the first machine to the last fire.
   const L = d.log.slice(0, 10), step = Math.min(36, 330 / Math.max(1, L.length)), ly = 440, tx = rx + 104; g.strokeStyle = LINE; g.lineWidth = 2; if (L.length > 1) { g.beginPath(); g.moveTo(tx, ly - 6); g.lineTo(tx, ly - 6 + step * (L.length - 1)); g.stroke(); }
-  L.forEach(([s, w], i) => { const y = ly + i * step, last = i === L.length - 1; g.fillStyle = '#f9f3e5'; g.beginPath(); g.arc(tx, y - 6, 8, 0, TAU); g.fill(); g.fillStyle = last ? RED : BRASS; g.beginPath(); g.arc(tx, y - 6, last ? 6 : 4.5, 0, TAU); g.fill(); text(g, typeof s === 'number' ? `${s / 3600 | 0}h ${String((s / 60 | 0) % 60).padStart(2, '0')}m` : s, tx - 20, y, '500 17px Jost', INK2, 'right'); text(g, w, tx + 20, y, `${last ? 500 : 400} 19px Jost`, last ? RED : INK); });
+  L.forEach(([s, w], i) => { const y = ly + i * step, last = i === L.length - 1; later.splice(i, 0, [[rx - 6, y - 24, rw + 12, 34], () => { g.fillStyle = '#f9f3e5'; g.beginPath(); g.arc(tx, y - 6, 8, 0, TAU); g.fill(); g.fillStyle = last ? RED : BRASS; g.beginPath(); g.arc(tx, y - 6, last ? 6 : 4.5, 0, TAU); g.fill(); text(g, typeof s === 'number' ? `${s / 3600 | 0}h ${String((s / 60 | 0) % 60).padStart(2, '0')}m` : s, tx - 20, y, '500 17px Jost', INK2, 'right'); text(g, w, tx + 20, y, `${last ? 500 : 400} 19px Jost`, last ? RED : INK); }]); });
   // Seal and chart.
   if (d.map) { const s = 150, x = rx + rw - s + 4, y = 778; const at = engraving(g, d.map, x, y, s, 5); g.strokeStyle = brass(g, x, y, x + s, y + s); g.lineWidth = 7; g.beginPath(); g.arc(x + s / 2, y + s / 2, s / 2, 0, TAU); g.stroke(); g.strokeStyle = '#6b4c17'; g.lineWidth = 1; g.beginPath(); g.arc(x + s / 2, y + s / 2, s / 2 + 3.6, 0, TAU); g.stroke(); if (d.cradle) { const [u, v] = at(...d.cradle); g.save(); g.beginPath(); g.arc(x + s / 2, y + s / 2, s / 2 - 3, 0, TAU); g.clip(); g.strokeStyle = RED; g.setLineDash([3, 4]); g.lineWidth = 2; g.beginPath(); g.moveTo(u, v); g.quadraticCurveTo(u + 4, v - 50, u + 26, v - 150); g.stroke(); g.setLineDash([]); g.fillStyle = RED; g.beginPath(); g.arc(u, v, 4, 0, TAU); g.fill(); g.restore(); } text(g, 'The seabed', x - 20, y + 74, '400 17px Jost', INK2, 'right'); text(g, 'as it was left', x - 20, y + 96, '400 17px Jost', INK2, 'right'); }
-  medal(g, px + pw - 42, py + ph - 66, 104, d.secs, medalOf(d.secs));
-  g.fillStyle = LINE; g.fillRect(px, 862, pw, 1); text(g, d.words, px, 902, fit(g, d.words, 27, pw), INK); 
-  return c;
+  g.fillStyle = LINE; g.fillRect(px, 862, pw, 1); text(g, d.words, px, 902, fit(g, d.words, 27, pw), INK);
+  const blank = document.createElement('canvas'); blank.width = W; blank.height = H; blank.getContext('2d').drawImage(c, 0, 0); for (const q of later) q[1](); medal(g, MEDAL[0], MEDAL[1], MEDAL[2], d.secs, medalOf(d.secs)); c.blank = blank; c.parts = later.map(q => q[0]); return c;
 }

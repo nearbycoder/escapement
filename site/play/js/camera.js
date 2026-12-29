@@ -1,6 +1,8 @@
 import { pref } from './store.js';
 import { G, TPS } from './state.js';
-import { wireCine, cineFrame, skip, roll } from './cine.js';
+import { wireArk } from './launch.js';
+import { wireEnding } from './ending.js';
+import { wireCine, cineFrame, skip, roll, cineProps } from './cine.js';
 // Where the picture is taken from. The walk, the wheel, a trip across the map, a glance at the Moon, a knock and a film
 // are each worked out on their own and added up once a frame, so none of them ever leaves a trace in another.
 export const ss = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -48,7 +50,7 @@ export const blend = (a, b, e) => ({ eye: a.eye.map((v, i) => mix(v, b.eye[i], e
 export const towards = (eye, at, fov = .7) => { const x = at[0] - eye[0], y = at[1] - eye[1], z = at[2] - eye[2]; return { eye, yaw: Math.atan2(x, -z), pitch: Math.atan2(y, Math.hypot(x, z)), fov }; };
 export function playing() { const c = G.r.cam, h = Math.cos(c.tilt) * c.dist; return { eye: [c.x, c.lift + Math.sin(c.tilt) * c.dist, c.y + h], yaw: 0, pitch: -c.tilt, fov: .5 }; }
 let last = null, plain = true;
-export function setView(p) { const c = Math.cos(p.pitch) * 10, e = p.eye; last = p; plain = false; G.r.cam.free = { eye: e, at: [e[0] + Math.sin(p.yaw) * c, e[1] + Math.sin(p.pitch) * 10, e[2] - Math.cos(p.yaw) * c], fov: p.fov }; }
+export function setView(p) { const c = Math.cos(p.pitch) * 10, e = p.eye; last = p; plain = false; G.r.cam.free = { eye: e, at: [e[0] + Math.sin(p.yaw) * c, e[1] + Math.sin(p.pitch) * 10, e[2] - Math.cos(p.yaw) * c], fov: p.fov, up: p.up }; }
 // The Moon as it is now: nearer with every stage of the Ark and every hour. It always hangs just clear of the haze and looms out of the frame as it grows.
 export const moonSize = () => .165 + .02 * (G.hud.era || 0) + .005 * Math.min(8, G.hud.tick / 216000);
 export const moonAt = (yaw, up, radius, glow = 1) => ({ dir: [Math.sin(yaw) * Math.cos(up), Math.sin(up), -Math.cos(yaw) * Math.cos(up)], radius, glow });
@@ -56,7 +58,7 @@ const HIGH = [-.1193, .8192, -.5611]; export const moonMix = (m, e) => ({ dir: H
 export const sunAt = day => clamp((Math.cos(day * Math.PI * 2) * .5 + .5) * 2.2 - .25, 0, 1);
 // When a film lets go, the view eases from its last picture to wherever the player is.
 const R = { from: null, k: 1, ms: 400, light: null, moon: null };
-export function release(ms = 420) { if (!last || calm.matches) { G.light = null; return; } R.from = last; R.k = 0; R.ms = ms; R.light = G.light; R.moon = G.r.moonNow && { ...G.r.moonNow }; G.light = null; }
+export function release(ms = 420) { if (!last || !ms || calm.matches) { G.light = null; R.k = 1; return; } R.from = last; R.k = 0; R.ms = ms; R.light = G.light; R.moon = G.r.moonNow && { ...G.r.moonNow }; G.light = null; }
 function home(dt) { if (R.k >= 1) return; R.k = Math.min(1, R.k + dt * 1000 / R.ms); const e = ease(R.k), day = G.hud.tick / 25200; setView(blend(R.from, playing(), e)); if (R.moon) G.r.moon = moonMix(R.moon, 1 - e); G.light = R.light && R.k < 1 ? { sun: mix(R.light.sun, G.hud.sun, e), day: R.light.day + ((day - R.light.day + 100.5) % 1 - .5) * e } : null; }
 
 // ---- Looking up at the Moon over the works, for as long as the key is held.
@@ -67,7 +69,7 @@ function outlook() { const m = G.map, x0 = F.x, y0 = F.y; if (!m) return 0; let 
 function glance(dt) {
   if (L.on && (G.cine || !G.playing || G.ui.open)) look(false); L.p = calm.matches ? +L.on : clamp(L.p + dt / (L.on ? .35 : -.30), 0, 1); if (L.p <= 0) return; const e = L.on ? out(L.p) : 1 - out(1 - L.p);
   L.px += (clamp((G.mx - L.mx) / innerWidth, -.5, .5) - L.px) * (1 - Math.exp(-5 * dt)); L.py += (clamp((G.my - L.my) / innerHeight, -.5, .5) - L.py) * (1 - Math.exp(-5 * dt)); // the pointer turns the head
-  const c = G.r.cam, w = L.yaw, size = moonSize(); setView(blend(playing(), { eye: [c.x - Math.sin(w) * 22, 7, c.y + Math.cos(w) * 22], yaw: w + L.px * .5, pitch: .035 - L.py * .25, fov: .75 }, e)); G.r.moon = moonMix(moonAt(w + .13, size + .055, size), e);
+  const c = G.r.cam, w = L.yaw, size = moonSize(); setView(blend(playing(), { eye: [c.x - Math.sin(w) * 22, 7, c.y + Math.cos(w) * 22], yaw: w + L.px * .5, pitch: .035 - L.py * .25, fov: .75 }, e)); G.r.moon = moonMix(moonAt(w + .11, size * .94 + .035, size), e);
 }
 
 // ---- Knocks. A kick is one push that springs back; a rumble is a shudder that dies away. Neither is ever added to where the camera is.
@@ -89,10 +91,10 @@ export function cameraFrame(dt, t) {
   G.pose?.(cam, dt, t); knocks(dt);
 }
 // Close up, looking up and in films the picture is only the picture: badges, bars and marks fade away.
-export function bareView(f, N) { const a = G.cine || L.p > .15 ? 0 : clamp((Math.exp(Z.d) - 8.6) / 2.4, 0, 1); if (a >= 1 || !G.playing) return; const t = f.table, d = f.data; if (a <= 0) { t[N.mark * 2 + 1] = t[N.bar * 2 + 1] = 0; return; } for (let o = t[N.mark * 2], e = o + t[N.mark * 2 + 1]; o < e; o += 8) d[o + 6] *= a; }
+export function bareView(f, N) { cineProps(f); const a = G.cine || L.p > .15 ? 0 : clamp((Math.exp(Z.d) - 8.6) / 2.4, 0, 1) * (R.k < 1 ? ss(.6, 1, R.k) : 1); if (a >= 1 || !G.playing) return; const t = f.table, d = f.data; if (a <= 0) { t[N.mark * 2 + 1] = t[N.bar * 2 + 1] = 0; return; } for (let o = t[N.mark * 2], e = o + t[N.mark * 2 + 1]; o < e; o += 8) d[o + 6] *= a; }
 G.cam = { kick, rumble, glide, look, zoom, skip, settle, roll, busy: () => !!(G.cine || L.p > 0 || T.on && !T.out && T.k < 1), looking: () => L.on };
 export function wireCamera() {
   swaying(); G.on('setting', e => { if (e.key === 'shake') swaying(); }); calm.addEventListener?.('change', swaying); G.on('begin', settle);
-  G.on('staged', () => rumble(.55, 1.6)); G.on('impact', e => { const m = G.me; if (e.near > .3) { kick((m?.x ?? 0) - e.x, (m?.z ?? 0) - e.y, .25 * e.near); rumble(.4 * e.near, .5); } }); G.on('felled', e => kick(G.me.x - e.x, G.me.z - e.y, .05));
-  G.on('seated', e => { const w = Math.max(e.w || 1, e.h || 1); if (w > 1) kick(0, 0, .015 * w); }); wireCine();
+  G.on('impact', e => { const m = G.me; if (e.near > .3) { kick((m?.x ?? 0) - e.x, (m?.z ?? 0) - e.y, .25 * e.near); rumble(.4 * e.near, .5); } }); G.on('felled', e => kick(G.me.x - e.x, G.me.z - e.y, .05));
+  G.on('seated', e => { const w = Math.max(e.w || 1, e.h || 1); if (w > 1) kick(0, 0, .015 * w); }); wireCine(); wireArk(); wireEnding();
 }

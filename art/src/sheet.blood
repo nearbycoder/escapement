@@ -18,7 +18,7 @@ pub struct Sheet { pub props: Vec<Prop> = [], pub pages: Vec<Vec<Slot>> = [], pu
 
 /// The exported file as the game sees it: trimmed faces, occlusion in the paint.
 priv fn as_baked(name: str) -> Model {
-    let m = make(name, 1)
+    let m = make(name, 2)
     trim(mut m)
     let b = bake(m)
     for i in 0..m.parts.len() {
@@ -35,19 +35,20 @@ priv fn as_baked(name: str) -> Model {
     m
 }
 
-pub fn build_sheets(mut g: bloodshot.Geometry3D, only: u64, baked: bool) -> Sheet fails { bloodshot.Error } {
+pub fn build_sheets(mut g: bloodshot.Geometry3D, only: u64, baked: bool, names: str) -> Sheet fails { bloodshot.Error } {
     let s = Sheet {}
     for k in 0..PAGES.len {
         let slots: Vec<Slot> = []
         let wide = 0.0f32
         let z = 0.0f32
-        for row in PAGES[k].split(" / ") {
-            if k != only { continue }
+        if k != only { s.half.push(1.0); s.mid.push(v(0.0, 0.0, 0.0)); s.pages.push(move slots); continue }
+        let list = if names.is_empty() { PAGES[k] } else { names }
+        for row in list.split(" / ") {
             let x = 0.0f32
             let deep = 0.0f32
             let start = slots.len()
             for name in row.split(" ") {
-                let m = if baked { as_baked(name) } else { make(name, 1) }
+                let m = if name.ends_with("~far") { far_model(name.replace("~far", "")) } else if baked { as_baked(name) } else { make(name, 2) }
                 let lo = v(1.0e9, 1.0e9, 1.0e9)
                 let hi = v(-1.0e9, -1.0e9, -1.0e9)
                 for p in m.parts { for q in p.mesh.positions { lo = lo.min(q); hi = hi.max(q) } }
@@ -59,7 +60,7 @@ pub fn build_sheets(mut g: bloodshot.Geometry3D, only: u64, baked: bool) -> Shee
                 if name == "cradle" {
                     for i in 1..7 {
                         slots.push(Slot { prop: s.props.len(), at: v(-lo.x, 0.0, 0.0) })
-                        s.props.push(install(mut g, if baked { as_baked("ark_$i") } else { make("ark_$i", 1) })?)
+                        s.props.push(install(mut g, if baked { as_baked("ark_$i") } else { make("ark_$i", 2) })?)
                     }
                 }
             }
@@ -78,8 +79,8 @@ pub fn build_sheets(mut g: bloodshot.Geometry3D, only: u64, baked: bool) -> Shee
 /// The game camera: 55 degrees down, long lens, looking north.
 pub fn draw_sheet(r: Sheet, mut s: bloodshot.Scene3D, floor: bloodshot.MeshId, panel: bloodshot.MeshId, page: u64, aspect: f32, low: bool, phase: f32, baked: bool) {
     let tall = page == 6
-    let half = if tall { 9.5f32 } else { r.half[page] * 1.04 }
-    let mid = if tall { v(0.0, 7.4, 0.0).add(r.mid[page]) } else { r.mid[page].sub(v(0.0, 0.0, 0.15)) }
+    let half = if tall { 9.5f32 } else { r.half[page] * 1.12 }
+    let mid = if tall { v(0.0, 7.4, 0.0).add(r.mid[page]) } else { r.mid[page].sub(v(0.0, 0.0, 0.08 * r.half[page])) }
     let down: f32 = if tall { 0.30 } else if low { 0.45 } else { 0.96 }
     let dist = half / aspect / 0.16 * (if tall { aspect } else { 1.0 })
     let eye = mid.add(v(if low { dist * 0.35 } else { 0.0 }, dist * sinf(down), dist * cosf(down)))

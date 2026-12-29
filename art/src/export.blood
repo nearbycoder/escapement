@@ -1,7 +1,7 @@
 /// Writes site/assets/models.bin and models.json from the catalogue.
 namespace bloodshot.escapement
 
-priv struct Tank { verts: std.bytes.Bytes, index: std.bytes.Bytes, vcount: u64 = 0, icount: u64 = 0, counts: Vec<u64> = [], anims: Vec<str> = [], name: str = "", height: f32 = 0.0, note: str = "" }
+priv struct Tank { verts: std.bytes.Bytes, index: std.bytes.Bytes, vcounts: Vec<u64> = [], counts: Vec<u64> = [], anims: Vec<str> = [], name: str = "", height: f32 = 0.0, note: str = "" }
 
 priv fn byte_of(x: f32) -> u8 { std.f32.clamp(x + 0.5, 0.0, 255.0).to_u8() }
 priv fn i8_of(x: f32) -> u8 {
@@ -68,15 +68,7 @@ pub fn trim(mut m: Model) {
 
 /// Bake a trimmed model part by part, in the order the file stores them.
 pub fn bake(m: Model) -> Vec<Baked> {
-    let budget: u64 = if m.name.starts_with("ark") || m.name == "cradle" { 1000000 } else { 7500 }
-    let out: Vec<Baked> = []
-    // Shading cuts are the first thing to go when a machine is over 2,500 triangles.
-    for less in 0..3 {
-        out = bake_with(m, 2 - less)
-        let used = 0u64
-        for k in out { used += k.mesh.indices.len() }
-        if used <= budget { break }
-    }
+    let out = bake_with(m, if m.near() { 2 } else { 0 })
     // Lacy growth shades itself nearly black; keep it bleached.
     if m.name.starts_with("coral") || m.name.starts_with("tree") {
         for i in 0..out.len() { for j in 0..out[i].ao.len() { out[i].ao[j] = 0.42 + 0.58 * out[i].ao[j] } }
@@ -96,25 +88,51 @@ priv fn bake_with(m: Model, rounds: u64) -> Vec<Baked> {
         let arm = Occluder { ground: false }
         if own { arm.take(p.mesh, bloodshot.Transform3D {}); arm.seal() }
         let tile = m.name.starts_with("belt")
-        out.push(if own { bake_part(p, arm, far * 0.6, if rounds > 0 { 1 } else { 0 }, shortest) } else { bake_part(p, still, far, if tile { 0 } else { rounds }, shortest) })
+        out.push(if own { bake_part(p, arm, far * 0.6, 0, shortest, m.near()) } else { bake_part(p, still, far, if tile { 0 } else { rounds }, shortest, m.near()) })
     }
     out
 }
 
-priv fn Tank.model(mut t: Tank, mut m: Model) {
+/// Triangles allowed in the far mesh.
+priv fn far_budget(name: str) -> u64 {
+    if name.starts_with("ark") || name == "cradle" { 8000 }
+    else if name.starts_with("item_") || name.starts_with("belt") || name.starts_with("pipe") { 120 }
+    else if name.starts_with("inserter") || name.starts_with("chest") || name.starts_with("pole") || name.starts_with("tunnel") || name == "splitter" || name == "pump" || name == "lamp" || name == "drone" { 450 }
+    else { 1500 }
+}
+priv fn mine(name: str) -> bool {
+    !(name.starts_with("item_") || name.starts_with("ark") || name.starts_with("tree") || name.starts_with("coral") || name.starts_with("rock") || name.starts_with("ore") || name.starts_with("wreck") || name == "cradle" || name == "player" || name == "seep" || name == "meteor" || name == "ghost_arrow")
+}
+/// The mesh for a crowd on screen: buildings shed small parts until they fit.
+pub fn far_model(name: str) -> Model {
+    let grain = 0.10f32
+    let m = make_grain(name, 1, if mine(name) { grain } else { 0.0 })
     trim(mut m)
+    if !mine(name) { return m }
+    for _ in 0..14 {
+        if m.triangles() <= far_budget(name) { break }
+        grain *= 1.13
+        m = make_grain(name, 1, grain)
+        trim(mut m)
+    }
+    m
+}
+
+/// Append one level of detail. Every part keeps its place, even when it is empty.
+priv fn Tank.level(mut t: Tank, m: Model, keep: [bool]) {
     let local = 0u64
     let baked = bake(m)
     for pi in 0..m.parts.len() {
+        if !keep[pi] { continue }
         let p = m.parts[pi]
         let k = baked[pi]
-        if k.mesh.indices.is_empty() { continue }
         let ids: Vec<u32> = []
         for i in 0..k.mesh.positions.len() {
             let q = k.mesh.positions[i]
             let n = k.mesh.normals[i]
             let c = k.inks[i]
             let ln = k.lanes[i]
+            let lane = c.tint == 255u8 && c.glow == 1u8
             ids.push(local.to_u32())
             local += 1
             t.verts.push_u32_le(std.f32.to_bits(q.x))
@@ -132,29 +150,40 @@ priv fn Tank.model(mut t: Tank, mut m: Model) {
             t.verts.push_byte(c.rough)
             t.verts.push_byte(c.glow)
             t.verts.push_byte(c.tint)
-            t.verts.push_u32_le(std.f32.to_bits(ln.u))
-            t.verts.push_u32_le(std.f32.to_bits(ln.s))
+            // Belt surfaces: across and along. Everything else: material class and edge wear.
+            t.verts.push_u32_le(std.f32.to_bits(if lane { ln.u } else { c.class().to_f32() }))
+            t.verts.push_u32_le(std.f32.to_bits(if lane { ln.s } else { k.edges[i] }))
         }
         for i in k.mesh.indices { t.index.push_u32_le(ids[i.to_u64()]) }
-        t.icount += k.mesh.indices.len()
         t.counts.push(k.mesh.indices.len())
         t.anims.push(anim_json(p.anim))
     }
-    t.vcount = local
-    t.name = m.name.clone()
-    t.height = m.height()
+    t.vcounts.push(local)
 }
 
 /// One finished model, ready to append.
 priv fn crate_up(name: str) -> Tank {
     let t = Tank { verts: std.bytes.Bytes.new(), index: std.bytes.Bytes.new() }
-    let m = make(name, 1)
-    let raw = m.triangles()
-    t.model(mut m)
+    let m = make(name, 2)
+    trim(mut m)
+    let far = far_model(name)
+    let keep: Vec<bool> = []
+    for i in 0..m.parts.len() { keep.push(!m.parts[i].mesh.indices.is_empty()) }
+    t.level(m, keep)
+    let near_count = t.counts.len()
+    let near_tris = 0u64
+    for c in t.counts { near_tris += c / 3 }
+    t.level(far, keep)
+    let far_tris = 0u64
+    for i in near_count..t.counts.len() { far_tris += t.counts[i] / 3 }
+    t.name = name.clone()
+    t.height = m.height()
     let lo = v(1.0e9, 1.0e9, 1.0e9)
     let hi = v(-1.0e9, -1.0e9, -1.0e9)
     for p in m.parts { for q in p.mesh.positions { lo = lo.min(q); hi = hi.max(q) } }
-    t.note = "$name tris=${t.icount / 3} raw=$raw parts=${m.parts.len()} x=${num(lo.x)}..${num(hi.x)} y=${num(lo.y)}..${num(hi.y)} z=${num(lo.z)}..${num(hi.z)}"
+    let over = if far_tris > far_budget(name) { " FAR-OVER" } else { "" }
+    let odd = if far.parts.len() != m.parts.len() { " PARTS-DIFFER" } else { "" }
+    t.note = "$name near=$near_tris far=$far_tris parts=${near_count} x=${num(lo.x)}..${num(hi.x)} y=${num(lo.y)}..${num(hi.y)} z=${num(lo.z)}..${num(hi.z)}$over$odd"
     t
 }
 
@@ -168,19 +197,23 @@ pub fn export_models(dir: str, only: str) needs { std.sys.Fs, std.sys.Stdio, std
     let icount = 0u64
     let body = ""
     for t in crates {
-        let parts = ""
+        let half = t.counts.len() / 2
+        let levels = ["", ""]
         let start = icount
-        for i in 0..t.counts.len() {
-            let sep = if i == 0 { "" } else { "," }
-            parts.push("$sep{\"ioff\":$start,\"icount\":${t.counts[i]},${t.anims[i]}}")
-            start += t.counts[i]
+        for l in 0..2 {
+            for i in 0..half {
+                let sep = if i == 0 { "" } else { "," }
+                let k = l * half + i
+                levels[l].push("$sep{\"ioff\":$start,\"icount\":${t.counts[k]},${t.anims[k]}}")
+                start += t.counts[k]
+            }
         }
         let sep = if body.is_empty() { "" } else { ",\n" }
-        body.push("$sep  \"${t.name}\":{\"vbase\":$vcount,\"vcount\":${t.vcount},\"height\":${num(t.height)},\"parts\":[$parts]}")
+        body.push("$sep  \"${t.name}\":{\"vbase\":$vcount,\"vcount\":${t.vcounts[0]},\"height\":${num(t.height)},\"parts\":[${levels[0]}],\"far\":{\"vbase\":${vcount + t.vcounts[0]},\"vcount\":${t.vcounts[1]},\"parts\":[${levels[1]}]}}")
         verts.push_bytes(t.verts.view_of())
         index.push_bytes(t.index.view_of())
-        vcount += t.vcount
-        icount += t.icount
+        vcount += t.vcounts[0] + t.vcounts[1]
+        icount = start
         std.sys.Stdio.eprintln(t.note)
     }
     let vb = verts.len()

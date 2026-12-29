@@ -1,0 +1,227 @@
+/// Drills and the pumpjack.
+namespace bloodshot.escapement
+
+pub fn burner_drill(mut m: Model) {
+    m.plinth(1.86, 1.86, 0.14, SLAB)
+    m.ink(STONE)
+    m.lathe(at(0.0, 0.12, 0.08), [pt(0.78, 0.0), pt(0.76, 0.30), pt(0.70, 0.36), pt(0.56, 0.36), pt(0.50, 0.0)], 14)
+    m.ink(BLACK)
+    m.drum(0.0, 0.13, 0.08, 0.52, 0.05, 14)
+    // Tripod head holds the auger over the pit.
+    m.ink(RED)
+    for i in 0..3 {
+        let a = PI * 0.5 + TAU * i.to_f32() / 3.0
+        m.beam(v(0.66 * cosf(a), 0.42, 0.08 + 0.66 * sinf(a)), v(0.16 * cosf(a), 1.10, 0.08 + 0.16 * sinf(a)), 0.13, 0.13, 0.03)
+    }
+    m.ink(ENAMEL)
+    m.lathe(at(0.0, 1.02, 0.08), [pt(0.30, 0.0), pt(0.34, 0.05), pt(0.34, 0.24), pt(0.26, 0.32), pt(0.0, 0.32)], 14)
+    m.ink(BRASS)
+    m.band(at(0.0, 1.10, 0.08), 0.32, 0.37, 0.07, 14)
+    // Firebox on the south-east corner, stack on the north-east.
+    m.ink(IRON)
+    m.box(0.62, 0.13, 0.62, 0.50, 0.44, 0.50, 0.06)
+    m.ink(FIRE)
+    m.box_at(at(0.62, 0.32, 0.875), 0.26, 0.17, 0.02, 0.0)
+    m.ink(BLACK)
+    for i in 0..3 { m.box_at(at(0.53 + 0.09 * i.to_f32(), 0.32, 0.888), 0.025, 0.19, 0.02, 0.0) }
+    m.stack(0.62, 0.55, 0.60, 0.13, 0.72, IRON)
+    m.chute(-0.76, 0.52, 0.26)
+    m.spin(0.0, 0.0, 0.08, v(0.0, 1.0, 0.0), 1.6)
+    m.auger(0.0, 0.08, 0.16, 1.04, 0.32, 3.2)
+    m.ink(BRASS)
+    m.gear(at(0.0, 1.38, 0.08), 0.30, 11, 0.07, 4)
+    m.ink(IRON_HI)
+    m.boss(at(0.0, 1.43, 0.08), 0.07, 0.09)
+    m.fixed()
+}
+
+/// Tapered shaft with a helical flight.
+priv fn Model.auger(mut m: Model, x: f32, z: f32, y0: f32, y1: f32, r: f32, turns: f32) {
+    m.ink(BLUED)
+    m.tube(v(x, y0, z), v(x, y1, z), 0.05, 0.09, 8, false)
+    m.ink(STEEL)
+    let q = bloodshot.Mesh3D {}
+    let n = (turns * (if m.detail > 1 { 48.0 } else { 13.0 })).to_u64()
+    for side in 0..2 {
+        let base = q.positions.len()
+        for i in 0..(n + 1) {
+            let t = i.to_f32() / n.to_f32()
+            let a = t * turns * TAU
+            let w = r * (0.45 + 0.55 * t)
+            let y = y0 + (y1 - y0) * 0.86 * t
+            let up: f32 = if side == 0 { 1.0 } else { -1.0 }
+            q.vertex(v(x + 0.05 * cosf(a), y + 0.012 * up, z + 0.05 * sinf(a)), v(0.0, up, 0.0), 0.0, 0.0)
+            q.vertex(v(x + w * cosf(a), y + 0.012 * up, z + w * sinf(a)), v(0.35 * cosf(a), up, 0.35 * sinf(a)).unit(), 0.0, 0.0)
+            if i > 0 {
+                let o = base + (i - 1) * 2
+                oriented(mut q, o, o + 1, o + 2)
+                oriented(mut q, o + 1, o + 3, o + 2)
+            }
+        }
+    }
+    m.add(q, bloodshot.Transform3D {})
+}
+
+pub fn drill(mut m: Model) {
+    m.plinth(2.86, 2.86, 0.16, IRON)
+    // Enamel horseshoe around an open bore.
+    m.ink(ENAMEL)
+    m.lathe(at(0.0, 0.14, 0.0), [pt(1.24, 0.0), pt(1.24, 0.42), pt(1.16, 0.52), pt(0.92, 0.52), pt(0.84, 0.44), pt(0.84, 0.0)], 24)
+    m.ink(BRASS)
+    m.band(at(0.0, 0.30, 0.0), 1.2, 1.28, 0.09, 24)
+    m.ink(BLACK)
+    m.drum(0.0, 0.15, 0.0, 0.86, 0.04, 20)
+    // Four blued pillars carry the head frame.
+    for i in 0..4 {
+        let a = PI * 0.25 + PI * 0.5 * i.to_f32()
+        m.ink(BLUED)
+        m.beam(v(1.04 * cosf(a), 0.6, 1.04 * sinf(a)), v(0.62 * cosf(a), 1.42, 0.62 * sinf(a)), 0.17, 0.17, 0.035)
+        m.ink(BRASS)
+        m.puck(at(1.04 * cosf(a), 0.68, 1.04 * sinf(a)), 0.15, 0.10, 8)
+    }
+    m.ink(ENAMEL)
+    m.lathe(at(0.0, 1.36, 0.0), [pt(0.60, 0.0), pt(0.74, 0.05), pt(0.74, 0.17), pt(0.66, 0.24), pt(0.0, 0.24)], 20)
+    m.ink(RED)
+    m.box(0.0, 1.18, 0.88, 0.44, 0.44, 0.50, 0.07)
+    m.ink(BRASS)
+    m.puck(lay_z(0.0, 1.40, 1.15), 0.15, 0.07, 10)
+    m.dial(at(-0.98, 0.65, 0.98).pitch(0.0), 0.15, ENAMEL, 12, 4)
+    m.ink(AMBER)
+    m.dome(at(0.98, 0.16, 0.98), 0.10, 0.18, 8, 0.0)
+    m.chute(-1.26, 0.72, 0.34)
+    m.ink(COPPER)
+    m.pipe([v(-1.2, 0.16, -0.2), v(-1.2, 0.95, -0.2), v(-0.5, 1.45, -0.1)], 0.07, 0.25, 8)
+    m.spin(0.0, 0.0, 0.0, v(0.0, 1.0, 0.0), 1.2)
+    m.auger(0.0, 0.0, 0.18, 1.40, 0.66, 2.6)
+    m.ink(BRASS)
+    m.gear(at(0.0, 1.68, 0.0), 0.62, 18, 0.10, 5)
+    m.ink(RED)
+    m.boss(at(0.0, 1.74, 0.0), 0.13, 0.12)
+    m.spin(0.0, 0.0, 0.80, v(0.0, 1.0, 0.0), -3.72)
+    m.ink(STEEL)
+    m.gear(at(0.0, 1.68, 0.80), 0.215, 6, 0.12, 0)
+    m.fixed()
+}
+
+pub fn deep_drill(mut m: Model) {
+    m.plinth(4.84, 4.84, 0.20, IRON)
+    m.ink(ENAMEL)
+    m.prism(at(0.0, 0.18, 0.0).yaw(PI / 8.0), [pt(2.06, 0.0), pt(2.06, 0.46), pt(1.92, 0.60), pt(1.36, 0.60), pt(1.24, 0.48), pt(1.24, 0.0)], 8)
+    m.ink(BRASS)
+    m.prism(at(0.0, 0.42, 0.0).yaw(PI / 8.0), [pt(2.11, 0.0), pt(2.11, 0.12), pt(2.0, 0.12)], 8)
+    m.ink(BLACK)
+    m.drum(0.0, 0.19, 0.0, 1.30, 0.04, 20)
+    // Derrick.
+    for i in 0..4 {
+        let sx: f32 = if i < 2 { -1.0 } else { 1.0 }
+        let sz: f32 = if i % 2 == 0 { -1.0 } else { 1.0 }
+        m.ink(RED)
+        m.beam(v(1.36 * sx, 0.7, 1.36 * sz), v(0.42 * sx, 3.30, 0.42 * sz), 0.17, 0.17, 0.03)
+        m.ink(BRASS)
+        m.box(1.36 * sx, 0.68, 1.36 * sz, 0.36, 0.14, 0.36, 0.04)
+    }
+    m.ink(IRON_HI)
+    for lvl in 0..2 {
+        let y = 1.50 + 0.86 * lvl.to_f32()
+        let r = 1.36 - 0.94 * (y - 0.7) / 2.6
+        for k in 0..4 {
+            let a = PI * 0.25 + PI * 0.5 * k.to_f32()
+            let b = a + PI * 0.5
+            let q = r * 1.4142
+            m.beam(v(q * cosf(a), y, q * sinf(a)), v(q * cosf(b), y, q * sinf(b)), 0.08, 0.08, 0.0)
+        }
+    }
+    m.ink(ENAMEL)
+    m.box(0.0, 3.24, 0.0, 1.12, 0.26, 1.12, 0.06)
+    m.ink(BRASS)
+    m.box(0.0, 3.48, 0.0, 0.80, 0.08, 0.80, 0.02)
+    // Four corner engines feed the ring gear.
+    for i in 0..4 {
+        let sx: f32 = if i < 2 { -1.0 } else { 1.0 }
+        let sz: f32 = if i % 2 == 0 { -1.0 } else { 1.0 }
+        m.ink(BLUED)
+        m.drum(1.98 * sx, 0.18, 1.98 * sz, 0.32, 0.66, 14)
+        m.ink(BRASS)
+        m.band(at(1.98 * sx, 0.56, 1.98 * sz), 0.30, 0.36, 0.08, 14)
+        m.ink(if i % 2 == 1 { AMBER } else { TEAL })
+        m.dome(at(1.98 * sx, 0.84, 1.98 * sz), 0.13, 0.12, 8, 0.0)
+    }
+    m.chute(-2.22, 1.0, 0.44)
+    m.dial(lay_z(0.0, 0.52, 1.97), 0.20, ENAMEL, 14, 8)
+    m.spin(0.0, 0.0, 0.0, v(0.0, 1.0, 0.0), 0.8)
+    m.auger(0.0, 0.0, 0.22, 2.1, 1.06, 3.0)
+    m.ink(BLUED)
+    m.tube(v(0.0, 2.0, 0.0), v(0.0, 3.3, 0.0), 0.11, 0.11, 10, false)
+    m.ink(BRASS)
+    m.gear(at(0.0, 3.62, 0.0), 0.60, 16, 0.12, 5)
+    m.ink(RED)
+    m.boss(at(0.0, 3.70, 0.0), 0.14, 0.14)
+    let _ = m.moving(.Bob { axis: v(0.0, 1.0, 0.0), rate: 1.6, amp: 0.16 })
+    m.ink(BRASS)
+    m.puck(at(0.0, 2.36, 0.0), 0.36, 0.20, 14)
+    m.ink(STEEL)
+    m.rod(v(0.24, 2.4, 0.0), v(0.24, 3.05, 0.0), 0.05)
+    m.rod(v(-0.24, 2.4, 0.0), v(-0.24, 3.05, 0.0), 0.05)
+    m.fixed()
+}
+
+pub fn pumpjack(mut m: Model) {
+    m.plinth(2.80, 2.86, 0.14, SLAB)
+    m.ink(CONCRETE)
+    m.box(0.0, 0.12, 0.30, 1.3, 0.12, 1.9, 0.03)
+    // Samson post.
+    m.ink(RED)
+    for i in 0..2 {
+        let sx: f32 = if i == 0 { -1.0 } else { 1.0 }
+        m.beam(v(0.46 * sx, 0.2, 0.42), v(0.15 * sx, 1.56, 0.0), 0.12, 0.12, 0.025)
+        m.beam(v(0.46 * sx, 0.2, -0.42), v(0.15 * sx, 1.56, 0.0), 0.12, 0.12, 0.025)
+        m.beam(v(0.33 * sx, 0.75, 0.25), v(0.33 * sx, 0.75, -0.25), 0.07, 0.07, 0.0)
+    }
+    m.ink(BRASS)
+    m.puck(lay_x(0.0, 1.58, 0.0), 0.14, 0.50, 12)
+    // Motor house at the tail.
+    m.ink(ENAMEL)
+    m.box(0.0, 0.22, 0.98, 0.62, 0.56, 0.62, 0.08)
+    m.ink(BRASS)
+    m.box(0.0, 0.50, 0.98, 0.66, 0.06, 0.66, 0.015)
+    // Wellhead under the horse.
+    m.ink(BLUED)
+    m.drum(0.0, 0.12, -1.12, 0.24, 0.24, 12)
+    m.ink(BRASS)
+    m.drum(0.0, 0.34, -1.12, 0.13, 0.14, 10)
+    m.ink(COPPER)
+    m.pipe([v(0.0, 0.26, -1.12), v(0.75, 0.26, -1.12), v(1.12, 0.26, -0.7), v(1.12, 0.26, 0.6)], 0.075, 0.2, 8)
+    m.wheel(at(0.62, 0.42, -1.12), 0.13, 0.4, RED)
+    let _ = m.moving(.Swing { pivot: v(0.0, 1.58, 0.0), axis: v(1.0, 0.0, 0.0), rate: 1.0, amp: 0.20 })
+    m.ink(ENAMEL)
+    m.box_at(at(0.0, 1.66, 0.02), 0.22, 0.22, 2.10, 0.04)
+    m.ink(BRASS)
+    m.box_at(at(0.0, 1.66, 0.55), 0.26, 0.26, 0.10, 0.02)
+    m.box_at(at(0.0, 1.66, -0.45), 0.26, 0.26, 0.10, 0.02)
+    // Horse head: an arc whose face stays above the well.
+    m.ink(RED)
+    let head: Vec<bloodshot.Point2> = [bloodshot.pt2(0.78, 0.24), bloodshot.pt2(1.02, 0.34)]
+    for i in 0..6 {
+        let a = 0.26 - 0.62 * i.to_f32() / 5.0
+        head.push(bloodshot.pt2(1.16 * cosf(a), 1.16 * sinf(a) + 0.02))
+    }
+    head.push(bloodshot.pt2(0.82, -0.12))
+    let none: Vec<Vec<bloodshot.Point2>> = []
+    let hq = bloodshot.Mesh3D.extrude_polygon(head, none, bloodshot.ExtrudeOptions { depth: 0.24, bevel: 0.03 })
+    m.add(hq, bloodshot.Transform3D { x: v(0.0, 0.0, -1.0), y: v(0.0, 1.0, 0.0), z: v(1.0, 0.0, 0.0), origin: v(0.0, 1.62, 0.0) })
+    let _ = m.moving(.Bob { axis: v(0.0, 1.0, 0.0), rate: 1.0, amp: 0.22 })
+    m.ink(STEEL)
+    m.rod(v(0.0, 0.62, -1.12), v(0.0, 1.34, -1.12), 0.028)
+    m.ink(BRASS)
+    m.box(0.0, 0.70, -1.12, 0.16, 0.05, 0.10, 0.01)
+    m.spin(0.0, 0.62, 0.98, v(1.0, 0.0, 0.0), 1.0)
+    m.ink(IRON)
+    for i in 0..2 {
+        let sx: f32 = if i == 0 { -0.40 } else { 0.40 }
+        m.box_at(at(sx, 0.62, 0.98), 0.09, 0.80, 0.18, 0.02)
+        m.ink(BRASS)
+        m.puck(lay_x(sx * 1.05, 0.92, 0.98), 0.20, 0.13, 10)
+        m.ink(IRON)
+    }
+    m.fixed()
+}

@@ -1,0 +1,200 @@
+/// Assemblers, observatory and centrifuge.
+namespace bloodshot.escapement
+
+/// The assembler is an open watch movement. Each tier adds wheels and finery.
+priv fn Model.movement(mut m: Model, tier: u64) {
+    let shell = if tier == 1 { IRON_HI } else if tier == 2 { ENAMEL } else { ENAMEL }
+    let trim = if tier == 1 { IRON } else if tier == 2 { BRASS } else { GOLD }
+    let h = 0.86 + 0.10 * (tier - 1).to_f32()
+    m.plinth(2.86, 2.86, 0.16, if tier == 3 { BLUED } else { SLAB })
+    let rim = bloodshot.rounded_rect_pts(2.50, 2.50, 0.52, if m.detail > 1 { 10 } else { 4 })
+    let well = ring_pts(1.03, m.segs(20), 0.0)
+    m.ink(shell)
+    m.plate(at(0.0, 0.14, 0.0), rim, [well.clone()], h, 0.07)
+    m.ink(trim)
+    let belt = bloodshot.rounded_rect_pts(2.60, 2.60, 0.56, if m.detail > 1 { 10 } else { 4 })
+    let none: Vec<Vec<bloodshot.Point2>> = []
+    m.plate(at(0.0, 0.34, 0.0), belt, none, 0.12, 0.02)
+    let top = 0.14 + h
+    m.ink(if tier == 1 { BRASS_LO } else { BRASS })
+    m.band(at(0.0, top - 0.03, 0.0), 1.0, 1.12, 0.09, 24)
+    // Movement plate down in the well.
+    m.ink(if tier == 1 { DARK } else if tier == 2 { BLUED } else { ink(0x24406E, 190u8, 60u8) })
+    m.lathe(at(0.0, top - 0.30, 0.0), [pt(1.03, 0.0), pt(0.0, 0.0)], 20)
+    // Product hatch north, tool face south.
+    m.ink(DARK)
+    m.box(0.0, 0.16, -1.27, 0.86, 0.46, 0.14, 0.03)
+    m.ink(BLACK)
+    m.box_at(at(0.0, 0.40, -1.345), 0.62, 0.28, 0.02, 0.0)
+    m.ink(trim)
+    m.box(0.0, 0.62, -1.27, 0.96, 0.07, 0.20, 0.02)
+    if tier == 1 {
+        m.ink(RED)
+        m.box(0.0, 0.50, 1.24, 0.98, 0.30, 0.10, 0.03)
+        m.ink(BRASS)
+        m.puck(lay_z(-0.30, 0.65, 1.30), 0.09, 0.05, 8)
+        m.puck(lay_z(0.30, 0.65, 1.30), 0.09, 0.05, 8)
+    } else {
+        m.dial(lay_z(0.0, 0.66, 1.25), 0.25, WHITE, 16, 12)
+        m.ink(if tier == 2 { AMBER } else { TEAL })
+        m.puck(lay_z(-0.66, 0.66, 1.26), 0.10, 0.06, 10)
+        m.puck(lay_z(0.66, 0.66, 1.26), 0.10, 0.06, 10)
+    }
+    let y = top - 0.12
+    // Centre pillar of each wheel.
+    m.ink(IRON_HI)
+    m.tube(v(-0.30, top - 0.3, 0.16), v(-0.30, y + 0.08, 0.16), 0.07, 0.07, 8, true)
+    m.spin(-0.30, 0.0, 0.16, v(0.0, 1.0, 0.0), 0.8)
+    m.ink(if tier == 3 { GOLD } else { BRASS })
+    m.gear(at(-0.30, y, 0.16), 0.62, 20, 0.09, 5)
+    m.ink(RED)
+    m.boss(at(-0.30, y + 0.07, 0.16), 0.12, 0.10)
+    m.spin(0.50, 0.0, -0.04, v(0.0, 1.0, 0.0), -2.0)
+    m.ink(if tier == 1 { IRON_HI } else { STEEL })
+    m.gear(at(0.50, y, -0.04).yaw(0.25), 0.26, 8, 0.11, if tier == 1 { 0 } else { 3 })
+    m.ink(if tier == 3 { ink(0xC2273B, 0u8, 40u8) } else { BRASS })
+    m.boss(at(0.50, y + 0.08, -0.04), 0.075, 0.08)
+    if tier >= 2 {
+        m.spin(0.34, 0.0, 0.58, v(0.0, 1.0, 0.0), -2.0)
+        m.ink(COPPER)
+        m.gear(at(0.40, y - 0.02, 0.58), 0.25, 8, 0.08, 3)
+        m.parts[m.cur].anim = .Spin { pivot: v(0.40, 0.0, 0.58), axis: v(0.0, 1.0, 0.0), rate: -2.0 }
+        // Second hand on the south dial.
+        m.spin(0.0, 0.66, 1.25, v(0.0, 0.0, 1.0), -1.0)
+        m.ink(RED)
+        m.hand(lay_z(0.0, 0.66, 1.29), 0.20, 0.05, 0.02, 0.4)
+        m.fixed()
+        m.ink(DARK)
+        m.hand(lay_z(0.0, 0.66, 1.28), 0.13, 0.06, 0.015, 2.4)
+    }
+    if tier == 3 {
+        // Balance wheel over the train, on a bridge.
+        m.fixed()
+        m.ink(GOLD)
+        m.beam(v(-0.98, top + 0.10, -0.52), v(0.98, top + 0.10, -0.52), 0.20, 0.08, 0.02)
+        m.puck(at(-0.98, top + 0.09, -0.52), 0.14, 0.14, 10)
+        m.puck(at(0.98, top + 0.09, -0.52), 0.14, 0.14, 10)
+        for i in 0..4 {
+            let sx: f32 = if i < 2 { -1.0 } else { 1.0 }
+            let sz: f32 = if i % 2 == 0 { -1.0 } else { 1.0 }
+            m.ink(BLUED)
+            m.tube(v(1.02 * sx, top - 0.02, 1.02 * sz), v(1.02 * sx, top + 0.34, 1.02 * sz), 0.10, 0.08, 8, false)
+            m.ink(TEAL)
+            m.ball(at(1.02 * sx, top + 0.42, 1.02 * sz), 0.12, 8)
+            m.ink(GOLD)
+            m.puck(at(1.02 * sx, top + 0.32, 1.02 * sz), 0.13, 0.06, 10)
+        }
+        let _ = m.moving(.Swing { pivot: v(0.0, 0.0, -0.52), axis: v(0.0, 1.0, 0.0), rate: 2.0, amp: 1.7 })
+        m.ink(GOLD)
+        m.hoop(at(0.0, top + 0.22, -0.52), 0.40, 0.045, 20, 4)
+        m.beam(v(-0.40, top + 0.22, -0.52), v(0.40, top + 0.22, -0.52), 0.08, 0.05, 0.0)
+        m.ink(ink(0xC2273B, 0u8, 40u8))
+        m.boss(at(0.0, top + 0.26, -0.52), 0.10, 0.10)
+        m.ink(BLUED)
+        m.puck(at(-0.40, top + 0.22, -0.52), 0.07, 0.10, 6)
+        m.puck(at(0.40, top + 0.22, -0.52), 0.07, 0.10, 6)
+    } else {
+        // Press arm dips over the work.
+        m.fixed()
+        m.ink(if tier == 1 { RED } else { BLUED })
+        m.box(0.0, top - 0.02, -0.92, 0.42, 0.46, 0.34, 0.05)
+        m.beam(v(0.0, top + 0.38, -0.92), v(0.12, top + 0.38, -0.36), 0.20, 0.14, 0.03)
+        let _ = m.moving(.Bob { axis: v(0.0, 1.0, 0.0), rate: 2.0, amp: 0.07 })
+        m.ink(STEEL)
+        m.tube(v(0.12, top + 0.06, -0.38), v(0.12, top + 0.50, -0.38), 0.055, 0.055, 8, true)
+        m.ink(BRASS)
+        m.puck(at(0.12, top + 0.08, -0.38), 0.13, 0.08, 10)
+        m.puck(at(0.12, top + 0.50, -0.38), 0.09, 0.06, 8)
+    }
+    m.fixed()
+}
+
+pub fn assembler(mut m: Model, tier: u64) { m.movement(tier) }
+
+pub fn centrifuge(mut m: Model) {
+    m.plinth(2.86, 2.86, 0.16, BLUED)
+    m.ink(ENAMEL)
+    m.lathe(at(0.0, 0.14, 0.0), [pt(1.30, 0.0), pt(1.30, 0.50), pt(1.20, 0.62), pt(1.06, 0.62), pt(1.00, 0.52), pt(1.00, 0.2)], 24)
+    m.ink(BRASS)
+    m.band(at(0.0, 0.34, 0.0), 1.27, 1.35, 0.10, 24)
+    m.ink(DARK)
+    m.lathe(at(0.0, 0.34, 0.0), [pt(1.02, 0.0), pt(0.0, 0.0)], 20)
+    m.ink(ink(0x9BE36F, 0u8, 110u8))
+    m.band(at(0.0, 0.33, 0.0), 0.84, 0.96, 0.03, 20)
+    for i in 0..4 {
+        let sx: f32 = if i < 2 { -1.18 } else { 1.18 }
+        let sz: f32 = if i % 2 == 0 { -1.18 } else { 1.18 }
+        m.ink(RED)
+        m.box(sx, 0.14, sz, 0.26, 0.62, 0.26, 0.05)
+        m.ink(Ink { rgb: 0xB8F07A, rough: 120u8, glow: 190u8 })
+        m.dome(at(sx, 0.76, sz), 0.09, 0.09, 8, 0.0)
+    }
+    m.spin(0.0, 0.0, 0.0, v(0.0, 1.0, 0.0), 2.4)
+    m.ink(STEEL)
+    m.lathe(at(0.0, 0.36, 0.0), [pt(0.34, 0.0), pt(0.30, 0.5), pt(0.36, 0.72), pt(0.20, 0.92), pt(0.0, 0.96)], 14)
+    m.ink(BRASS)
+    m.gear(at(0.0, 0.94, 0.0), 0.50, 16, 0.09, 0)
+    for i in 0..3 {
+        let a = TAU * i.to_f32() / 3.0
+        let c = v(0.64 * cosf(a), 0.0, 0.64 * sinf(a))
+        m.ink(IRON_HI)
+        m.beam(v(0.2 * cosf(a), 1.02, 0.2 * sinf(a)), v(c.x, 1.02, c.z), 0.14, 0.08, 0.015)
+        m.ink(ENAMEL)
+        m.lathe(at(c.x, 0.42, c.z), [pt(0.0, 0.0), pt(0.17, 0.10), pt(0.22, 0.22), pt(0.22, 0.62), pt(0.14, 0.74), pt(0.0, 0.76)], 12)
+        m.ink(RED)
+        m.band(at(c.x, 0.76, c.z), 0.20, 0.25, 0.08, 12)
+    }
+    m.fixed()
+}
+
+pub fn lab(mut m: Model) {
+    m.plinth(2.86, 2.86, 0.14, CONCRETE)
+    m.ink(ENAMEL)
+    m.prism(at(0.0, 0.12, 0.0).yaw(PI / 12.0), [pt(1.24, 0.0), pt(1.24, 0.14), pt(1.16, 0.18), pt(1.16, 0.74), pt(1.26, 0.82), pt(1.26, 0.90), pt(1.14, 0.94), pt(1.02, 0.94)], 12)
+    m.ink(BLUED)
+    m.lathe(at(0.0, 0.12, 0.0), [pt(1.09, 0.945), pt(0.86, 1.04), pt(0.0, 1.06)], 24)
+    m.ink(GOLD)
+    m.band(at(0.0, 1.06, 0.0), 0.96, 1.04, 0.05, 24)
+    for i in 0..12 {
+        let a = TAU * i.to_f32() / 12.0
+        m.box_at(at(0.0, 1.135, 0.0).yaw(a).compose(at(0.0, 0.0, -0.84)), 0.05, 0.02, if i % 3 == 0 { 0.18 } else { 0.10 }, 0.0)
+    }
+    // Lit windows and the door.
+    m.ink(AMBER)
+    for i in 0..7 {
+        let a = TAU * (i + 1).to_f32() / 8.0
+        m.box_at(at(0.0, 0.56, 0.0).yaw(a).compose(at(0.0, 0.0, 1.135)), 0.20, 0.30, 0.03, 0.0)
+    }
+    m.ink(KELP)
+    m.box(0.0, 0.12, 1.20, 0.42, 0.56, 0.10, 0.02)
+    m.ink(BRASS)
+    m.box(0.0, 0.67, 1.20, 0.54, 0.07, 0.20, 0.02)
+    // Telescope poking out to the south-east.
+    let tube = bloodshot.Transform3D.align_y(v(1.0, 0.94, 0.96), v(0.35, 0.80, 0.30).unit())
+    m.ink(IRON)
+    m.drum(1.08, 0.12, 1.08, 0.16, 0.80, 8)
+    m.ink(BRASS)
+    m.lathe(tube, [pt(0.0, -0.12), pt(0.08, -0.12), pt(0.08, 0.16), pt(0.12, 0.18), pt(0.12, 0.58), pt(0.15, 0.62), pt(0.15, 0.68), pt(0.10, 0.66)], 10)
+    // Orrery.
+    m.ink(BRASS)
+    m.lathe(at(0.0, 1.14, 0.0), [pt(0.22, 0.0), pt(0.10, 0.08), pt(0.06, 0.38), pt(0.0, 0.42)], 12)
+    m.ink(AMBER)
+    m.ball(at(0.0, 1.70, 0.0), 0.20, 14)
+    let radii = [0.40f32, 0.66f32, 0.92f32]
+    let sizes = [0.085f32, 0.12f32, 0.10f32]
+    let rates = [1.6f32, 0.9f32, 0.5f32]
+    for i in 0..3 {
+        m.spin(0.0, 0.0, 0.0, v(0.0, 1.0, 0.0), rates[i])
+        let y = 1.36 + 0.10 * i.to_f32()
+        let a = 0.6 + 2.1 * i.to_f32()
+        let q = v(radii[i] * cosf(a), 1.70, radii[i] * sinf(a))
+        m.ink(BRASS)
+        m.puck(at(0.0, y, 0.0), 0.10, 0.05, 8)
+        m.hose([v(0.0, y, 0.0), v(q.x * 0.8, y, q.z * 0.8), v(q.x, y + 0.06, q.z), v(q.x, 1.70, q.z)], 0.022, 5)
+        m.ink(if i == 0 { RED } else if i == 1 { SEAGLASS } else { SALT })
+        m.ball(bloodshot.Transform3D.at(q), sizes[i], 10)
+        if i == 1 { m.ink(GOLD); m.hoop(bloodshot.Transform3D.at(q).pitch(0.4), 0.18, 0.014, 14, 3) }
+        if i == 2 { m.ink(GOLD); m.hoop(at(0.0, 1.70, 0.0), radii[i], 0.02, 32, 4) }
+    }
+    m.fixed()
+}

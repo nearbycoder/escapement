@@ -136,7 +136,7 @@ pub fn tunnel(mut m: Model, entry: bool) {
         m.rail(run, [d, d])
         for k in 0..2 { m.roller(v(d.x * 0.443, 0.128, s * (0.375 - 0.25 * k.to_f32())), d) }
     }
-    let n = m.steps(14)
+    let n: u64 = if m.near() { m.steps(14) } else { 5 }
     // Vaulted enamel hood on an iron skid.
     m.ink(DARK)
     m.slab(at(0.0, 0.0, -0.20 * s), 0.98, 0.56, 0.05, 0.05, 0.012)
@@ -455,7 +455,7 @@ pub fn chest_wood(mut m: Model) {
         m.hold(true)
         for i in 0..2 {
             let x = side_of(i) * 0.255
-            let path = [v(x, 0.02, 0.328), v(x, 0.36, 0.328), v(x, 0.485, 0.205), v(x, 0.540, 0.0), v(x, 0.485, -0.205), v(x, 0.36, -0.328)]
+            let path = [v(x, 0.02, 0.328), v(x, 0.34, 0.345), v(x, 0.505, 0.215), v(x, 0.555, 0.0), v(x, 0.505, -0.215), v(x, 0.34, -0.345)]
             for k in 0..5 { m.beam(path[k], path[k + 1], 0.062, 0.022, 0.0) }
         }
         m.box(0.0, 0.28, 0.345, 0.095, 0.12, 0.03, 0.0)
@@ -1111,8 +1111,9 @@ pub fn substation(mut m: Model) {
         m.bar(v(x, 0.25, z), v(x, 1.75, z), 0.044)
         if !m.near() {
             m.hold(true)
-            m.ink(ENAMEL)
-            m.add_worn(turned([pt(0.06, 0.36), pt(0.125, 0.47), pt(0.09, 0.62), pt(0.125, 0.77), pt(0.09, 0.92), pt(0.125, 1.07), pt(0.09, 1.22), pt(0.125, 1.33), pt(0.05, 1.45)], 5, 0.0), at(x, 0.0, z))
+            m.ink(COPPER)
+            m.add_worn(turned([pt(0.085, 0.20), pt(0.075, 1.44)], 5, 0.0), at(x, 0.0, z))
+            for k in 0..4 { m.ink(ENAMEL); m.add_worn(turned([pt(0.13, 0.0), pt(0.115, 0.07), pt(0.0, 0.08)], 6, 0.0), at(x, 0.46 + 0.27 * k.to_f32(), z)) }
             m.hold(false)
         }
         for k in 0..(if m.near() { 5u64 } else { 0u64 }) {

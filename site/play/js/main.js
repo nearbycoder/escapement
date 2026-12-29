@@ -89,7 +89,7 @@ G.toTitle = async () => { await G.save(undefined, true); G.playing = false; G.ui
 function tiles(force) {
   if (!force && G.hud.rev === G.tileRev) return; const m = G.map = G.e.bytes(10); if (!m.length) return; G.tileRev = G.hud.rev;
   if (!G.ground || force) { const b = G.ground = new Uint8Array(320 * 320); for (let i = 0; i < b.length; i++) { const v = m[i] & 127; b[i] = v < 6 ? v : 255; } for (let pass = 0; pass < 12; pass++) for (let i = 0; i < b.length; i++) if (b[i] === 255) { for (const o of [-1, 1, -320, 320]) if (b[i + o] < 4) { b[i] = b[i + o]; break; } } for (let i = 0; i < b.length; i++) if (b[i] === 255) b[i] = 1; }
-  const px = new Uint8Array(320 * 320 * 4); for (let i = 0; i < px.length / 4; i++) { const v = m[i] & 127; px[i * 4] = G.ground[i]; px[i * 4 + 3] = v >= 20 && v < 40 ? 190 : v >= 8 && v < 20 ? 120 : 0; } G.r.setTiles(px);
+  const lode = G.lode ||= new Uint8Array(320 * 320); if (force) lode.fill(0); const px = new Uint8Array(320 * 320 * 4); for (let i = 0; i < px.length / 4; i++) { const v = m[i] & 127; px[i * 4] = G.ground[i]; if (v >= 9 && v < 19) lode[i] = v - 8; else if (v < 8) lode[i] = 0; px[i * 4 + 1] = lode[i]; px[i * 4 + 3] = v >= 20 && v < 40 ? 190 : v >= 8 && v < 20 ? 60 : 0; } G.r.setTiles(px);
 }
 
 // ---- Pointer

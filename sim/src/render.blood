@@ -259,8 +259,12 @@ pub fn paint(mut v: View, mut g: Game, q: Ask) {
                 let c = ore_tint(o)
                 let j = jitter(x, y, 9)
                 let sh = 0.86 + 0.26 * jitter(x, y, 21)
-                inst(mut v, 69 + (j * 2.999).to_u64(), fx + (j - 0.5) * 0.3, 0.0, fz + (jitter(x, y, 5) - 0.5) * 0.3, j * 37.0
-                    c.0 * sh, c.1 * sh, c.2 * sh, 0.0, 0.0, 0.0, 0.62 + g.rich[t].to_f64() / 420.0, 0.0)
+                // Big outcrops in the middle of a field, scattered rubble at its rim.
+                let near = 0.0f64
+                for d in 0u64..4u64 { let nx = x + dx(d); let ny = y + dy(d); if inside(nx, ny) && g.ore[at(nx, ny)].to_u64() == o { near += 0.25 } }
+                let big = (0.46 + 0.34 * near + 0.42 * (jitter(x, y, 27) - 0.4) * near) * (0.86 + g.rich[t].to_f64() / 900.0)
+                inst(mut v, 69 + (j * 2.999).to_u64(), fx + (j - 0.5) * 0.62, 0.0, fz + (jitter(x, y, 5) - 0.5) * 0.62, j * 37.0
+                    c.0 * sh, c.1 * sh, c.2 * sh, 0.0, 0.0, 0.0, big, 0.0)
             }
             let d = g.deco[t].to_u64()
             if d > 0 {

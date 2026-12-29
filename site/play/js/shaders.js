@@ -171,6 +171,8 @@ void main(){ vec2 q=vec2(gl_VertexID&1,gl_VertexID>>1); vec2 w=mix(uRect.xy,uRec
 const FS_GROUND = `
 in vec2 vW; in vec3 vS; out vec4 o; uniform sampler2D uTiles,uDetail,uMirror; uniform sampler2DArray uTex; uniform vec4 uCursor; uniform float uGrid; uniform vec2 uView;` + LIGHT + `
 float n1(vec2 p){ return texture(uMatA,p).r; }
+// The colour a lode gives the ground around it: stone, coal, iron, copper, quartz, bauxite, rutile, uranium.
+const vec3 LODE[10]=vec3[10](vec3(0.),vec3(.2),vec3(.50,.45,.37),vec3(.045,.045,.052),vec3(.105,.135,.185),vec3(.42,.155,.07),vec3(.50,.43,.57),vec3(.44,.13,.075),vec3(.17,.07,.11),vec3(.20,.42,.09));
 vec4 rnd4(vec2 p){ vec4 q=fract(p.xyxy*vec4(.1031,.1030,.0973,.1099)); q+=dot(q,q.wzxy+33.33); return fract((q.xxyz+q.yzzw)*q.zywx); }
 vec3 soil(vec2 p,float w[6]){ vec2 uv=p*.17, uv2=mat2(.8,.6,-.6,.8)*p*.061; vec3 c=vec3(0.); float s=(w[0]+w[1]+w[2]+w[3]+.0001)*1.42; for(int k=0;k<4;k++) if(w[k]>.002){ vec3 a=texture(uTex,vec3(uv,float(k))).rgb,b=texture(uTex,vec3(uv2,float(k))).rgb; c+=w[k]/s*lin(mix(a,b,.42)); } return c; }
 // ---- 07 planar reflection: the mirrored factory where there is one, the sky and Moon where there is not.
@@ -184,8 +186,11 @@ vec2 waves(vec2 p,float t){ vec2 s=vec2(0.); float a=.0062, f=1.5, d=.6; p+=(vec
 vec3 mirror(vec3 N,vec3 V,float r){ return mirror4(N,V,r).rgb; }
 void main(){
   vec2 wob=vec2(n1(vW*.031),n1(vW*.031+.37))-.5; vec2 fw=vec2(n1(vW*.13+.2),n1(vW*.13+.7))-.5; vec2 p=vW+wob*3.4+fw*.75-.5; vec2 i=floor(p), f=smoothstep(.06,.94,fract(p));
-  float w[6]; for(int k=0;k<6;k++) w[k]=0.; float stain=0.;
-  for(int y=0;y<2;y++) for(int x=0;x<2;x++){ ivec2 t=clamp(ivec2(i)+ivec2(x,y),ivec2(0),ivec2(319)); vec4 s=texelFetch(uTiles,t,0); float g=(x==0?1.-f.x:f.x)*(y==0?1.-f.y:f.y); w[int(s.r*255.+.5)]+=g; stain+=g*s.a; }
+  float w[6]; for(int k=0;k<6;k++) w[k]=0.; float stain=0., ore=0.; vec3 lode=vec3(0.);
+  for(int y=0;y<2;y++) for(int x=0;x<2;x++){ ivec2 t=clamp(ivec2(i)+ivec2(x,y),ivec2(0),ivec2(319)); vec4 s=texelFetch(uTiles,t,0); float g=(x==0?1.-f.x:f.x)*(y==0?1.-f.y:f.y); w[int(s.r*255.+.5)]+=g; stain+=g*s.a; int q=int(s.g*255.+.5); if(q>0){ ore+=g; lode+=g*LODE[min(q,9)]; } } lode/=max(ore,.001);
+  // Kinds of seabed run into each other in long tongues; only water and the trench keep to their tiles.
+  { vec2 far=vec2(n1(vW*.0137+.11),n1(vW*.0137+.61))-.5, g4=vec2(n1(vW*.37+.4),n1(vW*.37+.9))-.5; vec2 q=vW+far*17.+wob*7.+fw*3.2+g4*1.1-.5, j=floor(q), e=smoothstep(0.,1.,fract(q)); float v[4]; for(int k=0;k<4;k++) v[k]=0.; float all=0.; for(int y=0;y<2;y++) for(int x=0;x<2;x++){ int k=int(texelFetch(uTiles,clamp(ivec2(j)+ivec2(x,y),ivec2(0),ivec2(319)),0).r*255.+.5); if(k<4){ float g=(x==0?1.-e.x:e.x)*(y==0?1.-e.y:e.y); v[k]+=g; all+=g; } }
+    float land=w[0]+w[1]+w[2]+w[3]; if(all>.02) for(int k=0;k<4;k++) w[k]=v[k]/all*land; }
   vec3 V=normalize(uEye-vec3(vW.x,0.,vW.y)), L=uSunDir; float cs=cloud(vW), sh=sunlit(vS,vec3(0.,1.,0.))*cs; float wide=texture(uWater,vW/320.).r;
   vec3 col=soil(vW,w); float salt=w[0]/(w[0]+w[1]+w[2]+w[3]+.0001), water0=smoothstep(.46,.58,w[4]);
   // Layered procedural breakup, one recipe per kind of seabed: salt plates, tide-rippled sand, cracked silt, pitted reef.
@@ -197,15 +202,17 @@ void main(){
   float bend=n1(vW*.02)*22.+n1(vW*.057+.5)*5., rip=sin(vW.x*2.4+vW.y*6.2+bend), ra=sandy*smoothstep(.40,.60,n1(vW*.031+.7))*smoothstep(60.,24.,length(uEye-vec3(vW.x,0.,vW.y))); slope+=vec2(.30,.78)*cos(vW.x*2.4+vW.y*6.2+bend)*.34*ra; col*=1.+rip*.11*ra;
   vec2 dune=vec2(n1(vW*.024+vec2(.012,0.))-n1(vW*.024-vec2(.012,0.)),n1(vW*.024+vec2(0.,.012))-n1(vW*.024-vec2(0.,.012))); slope+=dune*1.1;
   float rough=clamp(.80+(A.r-.5)*.3-salt*.16,.3,1.); col=mix(col,col*vec3(.60,.58,.58),stain*.55);
+  // A lode shows as stained, broken ground with seams of the bare mineral in it.
+  float vein=0.; if(ore>.01){ float k=smoothstep(.12,.95,ore*.9+(A.r-.5)*1.3+(B.r-.5)*.9); vein=k*smoothstep(.55,.70,texture(uMatA,tw*vW*.31+.31).r+A.b*.16); col=mix(col,lode*(.7+.9*A.r),k*.46); col=mix(col,lode*(.8+.7*B.r),vein*.62); rough=mix(rough,.42,vein*.7); slope+=(na.ba*.30+nf.ba*.25)*k; }
   // Pebbles, shell and grit: domes in a jittered grid, thicker where the noise gathers them.
-  float grit=smoothstep(.46,.64,n1(vW*.043+.21)+reef*.08+stain*.05), under=1.; for(int k=0;k<3;k++){ float sc=k==0?1.45:k==1?3.3:7.7; vec2 g=mat2(.86,.51,-.51,.86)*vW*sc+float(k)*7.3, c=floor(g); vec4 h=rnd4(c+float(k)*31.); if(h.x<mix(.06,k==0?.22:.55,grit)){ float tn=h.y*6.28, R=(.10+.24*h.z*h.z)*(.6+.4*grit); mat2 T=mat2(cos(tn),sin(tn),-sin(tn),cos(tn)); vec2 o=T*(fract(g)-.5-(h.zw-.5)*(1.-2.6*R)); vec2 k2=vec2(1.25+h.w*.35,1.); o*=k2; o+=(A.rg-.5)*R*.6; float l=length(o)/R; vec2 sd=T*(mat2(.86,.51,-.51,.86)*uSunDir.xz)*k2*R*.55; under*=1.-.50*smoothstep(1.35,.75,length(o+sd)/R)*(1.-water0)*smoothstep(.0,.2,l-.8); if(l<1.){ float dm=sqrt(1.-l*l); vec2 on=((o/R)*k2*T)*mat2(.86,.51,-.51,.86); vec3 pc=mix(vec3(.17,.155,.145),vec3(.50,.45,.39),h.w); pc=mix(pc,vec3(.44,.20,.15),step(.86,h.y)); float e=smoothstep(1.,.88,l); col=mix(col,pc*(.65+.6*A.r),e); slope=mix(slope,-on*.85/(dm+.45),e); rough=mix(rough,.58,e); under=mix(under,1.,e); } } }
+  float grit=smoothstep(.46,.64,n1(vW*.043+.21)+reef*.08+stain*.05+ore*.26), under=1.; for(int k=0;k<3;k++){ float sc=k==0?1.45:k==1?3.3:7.7; vec2 g=mat2(.86,.51,-.51,.86)*vW*sc+float(k)*7.3, c=floor(g); vec4 h=rnd4(c+float(k)*31.); if(h.x<mix(.06,k==0?.22:.55,grit)){ float tn=h.y*6.28, R=(.10+.24*h.z*h.z)*(.6+.4*grit); mat2 T=mat2(cos(tn),sin(tn),-sin(tn),cos(tn)); vec2 o=T*(fract(g)-.5-(h.zw-.5)*(1.-2.6*R)); vec2 k2=vec2(1.25+h.w*.35,1.); o*=k2; o+=(A.rg-.5)*R*.6; float l=length(o)/R; vec2 sd=T*(mat2(.86,.51,-.51,.86)*uSunDir.xz)*k2*R*.55; under*=1.-.50*smoothstep(1.35,.75,length(o+sd)/R)*(1.-water0)*smoothstep(.0,.2,l-.8); if(l<1.){ float dm=sqrt(1.-l*l); vec2 on=((o/R)*k2*T)*mat2(.86,.51,-.51,.86); vec3 pc=mix(vec3(.17,.155,.145),vec3(.50,.45,.39),h.w); pc=mix(pc,vec3(.44,.20,.15),step(.86,h.y)); pc=mix(pc,lode*(.8+.7*h.w),step(h.z,ore*.95)); float e=smoothstep(1.,.88,l); col=mix(col,pc*(.65+.6*A.r),e); slope=mix(slope,-on*.85/(dm+.45),e); rough=mix(rough,.58,e); under=mix(under,1.,e); } } }
   // Wet banks: darker, smoother, sloping into the pool.
   float water=water0; float damp=smoothstep(.02,.46,max(w[4],wide*.8))*(1.-water); damp*=smoothstep(.15,.6,damp+(B.r-.5)*.9); vec2 e=vec2(1.5,0.); vec2 bank=vec2(texture(uWater,(vW+e.xy)/320.).r-texture(uWater,(vW-e.xy)/320.).r,texture(uWater,(vW+e.yx)/320.).r-texture(uWater,(vW-e.yx)/320.).r); slope-=bank*1.2*(1.-water);
   col=mix(col,col*col*.95+col*.14,damp*.85); rough=mix(rough,.34,damp*.9); vec3 N=normalize(vec3(-slope.x*(1.-damp*.3),1.,-slope.y*(1.-damp*.3))); col*=mix(1.,under,.9);
   float nl=max(dot(N,L),0.), nv=max(dot(N,V),.05); vec3 amb=mix(uGndCol,uSkyCol,.86)*(1.-.22*(1.-cs)); vec3 lsp, lc=lamp(vec3(vW.x,0.,vW.y),N,V,rough,lsp);
   // Fine salt lets light bleed past the shadow edge.
   vec3 bleed=vec3(1.,.72,.50)*smoothstep(.0,.5,sh)*smoothstep(1.,.5,sh)*.09*(1.-water); vec3 direct=col*(uSunCol*(nl*sh+bleed)+lc)+min(ggx(N,V,L,rough)*3.1416*.04,5.)*uSunCol*nl*sh+lsp*.12; vec3 ambient=col*amb+env(reflect(-V,N),rough)*envF(vec3(.04),rough,nv)*mix(.5,1.,damp);
-  float gl=texture(uMatA,vW*1.9).a*texture(uMatA,vW*2.7+V.xz*1.6).a; direct+=uSunCol*sh*smoothstep(.60,.72,gl)*salt*(1.-damp)*1.5*smoothstep(75.,20.,length(uEye-vec3(vW.x,0.,vW.y)));
+  float gl=texture(uMatA,vW*1.9).a*texture(uMatA,vW*2.7+V.xz*1.6).a; direct+=uSunCol*sh*smoothstep(.60,.72,gl)*max(salt,vein*1.6)*(1.-damp)*1.5*smoothstep(75.,20.,length(uEye-vec3(vW.x,0.,vW.y)));
   if(damp>.01){ float fr=.02+.5*pow(1.-nv,4.); ambient=mix(ambient,mirror(normalize(vec3(N.x*.5,1.,N.z*.5)),V,2.),fr*damp*smoothstep(.55,.35,A.r)); }
   if(wide>.01&&water<1.) direct+=col*uSunCol*dance(vW*.55,uDrift*.7)*smoothstep(.02,.45,wide)*.16*cs*(1.-water);
   vec3 c=direct+ambient; float af=clamp(lum(ambient)/max(lum(c),.001),0.,1.);

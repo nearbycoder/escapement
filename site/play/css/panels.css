@@ -1,0 +1,12 @@
+/* Pack, crafting, one building, alternates, the Ark, blueprints */
+.alts{display:grid;grid-template-columns:repeat(3,230px);gap:12px}
+.alt{padding:14px;border:1px solid var(--line);border-radius:10px;background:#fffaf0;display:flex;flex-direction:column;gap:9px}
+.alt:hover{border-color:var(--steel);box-shadow:0 0 0 2px var(--steel)}
+.alt h3{font-size:20px}
+.ark{display:flex;gap:6px;margin-bottom:12px}
+.ark i{flex:1;height:9px;border-radius:5px;background:#d8caa8}
+.ark i.on{background:var(--brass)}.ark i.now{background:linear-gradient(90deg,var(--steel) var(--f),#d8caa8 0)}
+.bp{display:flex;gap:10px;align-items:center;padding:8px;border-bottom:1px dotted var(--line)}
+.bp canvas{width:74px;height:54px;background:#e8dcc2;border-radius:5px;flex:none}
+.bp b{flex:1;font-weight:500}
+@media (max-width:1100px){.alts{grid-template-columns:1fr}}

@@ -1,0 +1,25 @@
+/* The chart and the research orrery */
+#orrery{position:relative;width:min(1600px,100vw - 40px);height:calc(100vh - 40px)}
+#orrery canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
+#orrery canvas.hand{cursor:pointer}
+#orrery .side{position:absolute;right:14px;top:14px;bottom:14px;width:330px;display:flex;flex-direction:column;gap:10px;pointer-events:none}
+#orrery .side>*{pointer-events:auto}
+#orrery .det{padding:16px;overflow:auto;scrollbar-width:thin}
+#orrery .det h2{font-size:25px;margin-bottom:4px}
+#orrery .top{position:absolute;left:18px;top:14px;width:270px;display:flex;flex-direction:column;gap:8px}
+#orrery .top h2{font-size:30px}
+#orrery .close{position:absolute;right:360px;top:14px}
+.q{display:flex;gap:5px;flex-wrap:wrap}
+.q button{width:42px;height:42px;border-radius:50%;background:#fffaf0;border:2px solid var(--brass);display:grid;place-items:center}
+.q button:hover{border-color:var(--red)}
+.q .ic{width:32px;height:32px}
+.unl{display:flex;gap:8px;align-items:center;padding:5px 0;border-bottom:1px dotted var(--line)}
+.unl .ic{width:36px;height:36px}
+.unl small{display:flex;align-items:center;flex-wrap:wrap;color:var(--ink2);font-size:13px}
+.unl small .ic{width:20px;height:20px;margin-left:5px}
+.cost{display:flex;flex-wrap:wrap;gap:2px 8px;margin:8px 0}
+.cost span{display:flex;align-items:center}
+.cost .ic{width:30px;height:30px}
+
+@media (max-width:1100px){#orrery .side{width:280px}#orrery .close{right:306px}}
+@media (max-width:760px){#orrery .side{width:auto;left:10px;right:10px;top:auto;height:42%}#orrery .close{right:12px}}

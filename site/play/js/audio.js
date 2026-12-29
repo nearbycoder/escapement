@@ -24,3 +24,12 @@ export class Sound {
     if (this.now) { const o = this.now; o.g.gain.cancelScheduledValues(t); o.g.gain.setValueAtTime(o.g.gain.value, t); o.g.gain.linearRampToValueAtTime(0, t + 3); o.s.stop(t + 3.1); } this.now = { k, s, g };
   }
 }
+// ---- What the factory announces, in sound
+export function wireSound(G) {
+  const p = (...a) => G.snd.play(...a);
+  G.on('placed', () => p('place', .9)); G.on('removed', () => p('remove')); G.on('mined', e => p(e.a === 1 ? 'chop' : e.a === 2 ? 'mine_stone' : 'mine_ore', 1, 60)); G.on('crafted', () => p('craft', .8, 120));
+  G.on('researched', () => p('research_done')); G.on('staged', () => p('stage_done')); G.on('goal', () => p('unlock')); G.on('feat', () => p('unlock', .8)); G.on('moonfall', () => p('meteor'));
+  G.on('impact', e => { if (e.near > .3) p('mine_stone', e.near); }); G.on('shard', () => p('pickup')); G.on('core', () => p('unlock')); G.on('alternate', () => p('research_done'));
+}
+// Every frame, with the lists the renderer is about to draw.
+export function soundFrame(G, dt, f) { }

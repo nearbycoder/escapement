@@ -1,0 +1,20 @@
+/* The ledger */
+.ledger{width:min(860px,100%)}
+table{border-collapse:collapse;width:100%}
+th{font-weight:400;color:var(--ink2);text-align:right;padding:4px 8px;font-size:14px;position:sticky;top:-14px;background:var(--enamel)}
+th:first-child,td:first-child{text-align:left}
+td{padding:2px 8px;text-align:right;border-top:1px dotted var(--line);font-variant-numeric:tabular-nums}
+td .ic{width:30px;height:30px;vertical-align:middle;margin-right:7px}
+tr.sel{background:#fffaf0}
+tbody tr{cursor:pointer}
+tbody tr:hover{background:#fbf4e4}
+.neg{color:var(--red)}.pos{color:var(--green)}
+.feats{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:8px}
+.feat{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:8px;background:#ece1c8}
+.feat.on{background:#fffaf0;box-shadow:0 0 0 1px var(--brass)}
+.feat canvas{width:44px;height:44px;flex:none}
+.feat small{color:var(--ink2);display:block;font-size:13px;line-height:1.25}
+.chart{position:relative}
+.chart canvas{display:block;border-radius:8px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:14px;margin-top:10px;max-width:760px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px}

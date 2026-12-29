@@ -1,4 +1,4 @@
-import { el, fmt } from './ui.js';
+import { el, fmt } from './util.js';
 // The research orrery: ten branches around the dial, seven eras outward.
 const TAU = Math.PI * 2, ROM = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII'], COL = ['', '#b5402a', '#3f7d58', '#2c5c9e', '#d08a22', '#6d4392', '#8d8b84', '#22262c'], NR = 27;
 export class Tree {

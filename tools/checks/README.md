@@ -9,6 +9,8 @@
     node tools/checks/cinema.mjs   # the camera keeps to the diver; looking up; the opening shot
     node tools/checks/hands.mjs    # gathering, sloppy belt drags, sweeping, moving, keys, fingers; a name runs one part
     node tools/checks/planner.mjs  # the planner's arithmetic, no browser needed
+    node tools/checks/rows.mjs     # rows taken from the planner make what it says, stamped into the real rules
+    node tools/checks/ledger.mjs   # graphs end on the live rate, "Why?" reaches a machine, the plan sets recipes and counts
     node tools/checks/hud.mjs      # the cockpit appears as it is earned, goals pay, notices and tips keep off what is used
     node tools/checks/saves.mjs    # closed tabs, damage, a full disk, two tabs, files
     python3 tools/checks/imports.py  # every name a file uses is imported

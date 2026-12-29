@@ -74,7 +74,7 @@ function start(bytes, slot, meta) {
   G.r.cam.x = G.hud.px; G.r.cam.y = G.hud.py; tiles(true); G.ui.reset(); $('title').classList.add('gone'); $('hud').hidden = false; G.ui.closeAll(); $('view').focus(); G.savedAt = performance.now(); return true;
 }
 // A finished works anyone can walk around. It is not saved until the visitor saves it.
-G.demo = bytes => { start(bytes, 'works', null); G.visit = true; };
+G.demo = bytes => { start(bytes, 'works', null); G.visit = true; G.zoom = G.r.cam.dist = 38; };
 G.save = async (slot = G.slot, quiet) => {
   if (!G.playing || (G.visit && quiet)) return false; const raw = G.e.bytes(8); const h = G.hud; const ok = await saves.put(slot, await pack(raw), { tick: h.tick, techs: h.ndone, stage: h.stage, bar: G.bar });
   G.savedAt = performance.now(); if (!quiet) G.ui.toast(ok ? 'Saved' : 'This browser will not keep saves', ok ? '' : 'Export the save to a file instead.', 0, !ok); return ok;

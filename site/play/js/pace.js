@@ -5,11 +5,10 @@
 export const LADDER = ['low', 'medium', 'high'];
 const SLOW = 42, BETTER = 1.15, MIN = 60000, DAY = 86400000;
 export class Pace {
-  constructor(grade = 'high', at = 0, now = Date.now()) { this.g = Math.max(0, LADDER.indexOf(grade)); this.mode = 'watch'; this.settle = 5000; this.slow = this.good = 0; this.sure = this.tried = -Infinity; if (this.g < 2 && now - at > 3 * DAY) { this.g++; this.mode = 'climb'; this.settle = 9000; } }
-  get grade() { return LADDER[this.g]; }
+  constructor(grade = 'high', at = 0, now = Date.now()) { this.g = Math.max(0, LADDER.indexOf(grade)); this.mode = 'watch'; this.settle = 5000; this.slow = this.good = 0; this.sure = this.tried = -Infinity; if (this.g < 2 && now - at > 3 * DAY) { this.g++; this.mode = 'climb'; this.settle = 9000; } this.grade = LADDER[this.g]; }
   // The new grade is on screen from this moment.
   worn(t) { this.settle = t + 4000; }
-  go(mode, say) { this.mode = mode; this.slow = this.good = 0; if (say.grade !== undefined) { this.g = say.grade; say.grade = this.grade; this.settle = Infinity; } if (say.keep !== undefined) say.keep = this.grade; return say; }
+  go(mode, say) { this.mode = mode; this.slow = this.good = 0; if (say.grade !== undefined) { this.g = say.grade; say.grade = this.grade = LADDER[this.g]; this.settle = Infinity; } if (say.keep !== undefined) say.keep = this.grade; return say; }
   tick(t, fps, on = true) {
     if (!on) { this.slow = this.good = 0; return this.mode === 'probe' ? this.go('watch', { trim: 1 }) : null; } if (t < this.settle) return null;
     if (this.mode === 'probe') { if (fps < this.was * BETTER) { this.sure = t; return this.go('watch', { trim: 1 }); } return this.go('trial', { trim: 1, grade: this.g - 1 }); }

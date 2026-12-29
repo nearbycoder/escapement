@@ -294,7 +294,7 @@ test "the Ark rises stage by stage and leaves" {
 test "drawing a full world is bounded and every list is well formed" {
     let g = new_game(3)
     let v = new_view()
-    paint(mut v, mut g, Ask { cx: 160.0, cy: 160.0, hw: 60.0, hh: 40.0, alpha: 0.5, mode: 1, kind: BELT1, d: 1, x: 160, y: 160, x1: 0, y1: 0, info: true, items: true })
+    paint(mut v, mut g, Ask { cx: 160.0, cy: 160.0, hw: 60.0, hh: 40.0, alpha: 0.5, mode: 1, kind: BELT1, d: 1, x: 160, y: 160, x1: 0, y1: 0, info: true, items: true, pick: 0, open: false })
     for l in 0u64..L_WIRE { assert v.lists[l].len() % 12 == 0 }
     assert v.lists[59].len() == 12
     assert v.lists[69].len() + v.lists[70].len() + v.lists[71].len() > 1200
@@ -333,7 +333,7 @@ test "every item can ride a belt and hang from an arm on screen" {
     let a = add(mut g, b(INS_BURNER, 62, 60, 1))
     let s = g.ents[who(g, 60, 60) - 1].sub
     let v = new_view()
-    let ask = Ask { cx: 60.0, cy: 60.0, hw: 10.0, hh: 10.0, alpha: 0.5, mode: 0, kind: 0, d: 0, x: 0, y: 0, x1: 0, y1: 0, info: true, items: true }
+    let ask = Ask { cx: 60.0, cy: 60.0, hw: 10.0, hh: 10.0, alpha: 0.5, mode: 0, kind: 0, d: 0, x: 0, y: 0, x1: 0, y1: 0, info: true, items: true, pick: 0, open: false }
     for it in 1u64..NITEM {
         g.belts[s].n[0] = 1
         g.belts[s].it[0] = it

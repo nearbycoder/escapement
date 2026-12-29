@@ -28,3 +28,7 @@
 #cine .end h2{font-size:clamp(40px,6vw,76px);margin-bottom:14px}
 #cine .end p{font-size:19px;color:#cfd3d0;margin-bottom:8px}
 #cine .end .btn{margin:22px 6px 0;color:var(--ink)}
+
+/* what lies over what: world, notices, title, panels, then words */
+#panels{z-index:55}#toasts{z-index:60}#tip{z-index:70}
+body:has(#title:not(.gone)) #panels{padding:40px;justify-content:center}

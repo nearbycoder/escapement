@@ -1,5 +1,6 @@
 import { el, clock } from './util.js';
 import { pref, saves } from './store.js';
+import './keys.js';
 // The pause menu, the help page and the list of saves.
 export const Menus = Base => class extends Base {
   help() {

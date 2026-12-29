@@ -32,7 +32,7 @@ function up(e, gone) {
   if (![...F.values()].some(q => q.mode !== 'walk')) G.inView = false;
 }
 // Holding still: the ring closes, then the work begins or the machine comes up.
-export function frame(t) {
+export function fingerFrame(t) {
   for (const f of F.values()) {
     if (f.mode === 'walk' && G.cine) { G.stick = null; ring.hidden = true; } if (f.mode || f.far >= SLOP || !f.p) continue; const age = t - f.t;
     if (digs(f.p)) { if (age < GRASP) hoopAt(age / GRASP, 'brass', f.x, f.y, 2.1); else { hoopAt(0); buzz(8); f.mode = 'dig'; see(f); hands.press(ev(f)); } }

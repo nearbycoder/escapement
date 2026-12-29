@@ -214,7 +214,7 @@ export function inputFrame(t) {
   const dt = Math.min(.1, (t - (last || t)) / 1000); last = t; springFrame(dt, (G.keys.has(G.codeOf('wind')) || !!G.winding) && !G.ui.typing(), !!G.cine || G.ui.paused()); if (G.cine) { stop(); tag(t); return; } if (!G.r.eye) return;
   if (wipe) prying(t); if (lay.drawing()) lay.move(t);
   if (G.keys.has(G.codeOf('sweep')) && t - (G.sweep || 0) > 120) { G.sweep = t; if (G.do(40)) { G.emit('swept', {}); G.refreshSoon = true; } }
-  look(t); tag(t); pointer(); fingers?.frame?.(t);
+  look(t); tag(t); pointer(); fingers?.fingerFrame?.(t);
 }
 // What the pointer is on, for the tooltip and the brackets on the ground.
 function look(t) {
@@ -256,7 +256,7 @@ export function wireInput() {
     slide(e);
   });
   addEventListener('pointerdown', e => { if (e.pointerType === 'touch' && !fingers) reachFor(e); }, true); if (matchMedia('(hover:none) and (pointer:coarse)').matches) setTimeout(() => fingers || reachFor(), 1500);
-  for (const k of ['gesturestart', 'gesturechange', 'gestureend']) addEventListener(k, e => { e.preventDefault(); if (fingers?.frame && document.body.classList.contains('fingers')) return; if (k === 'gesturestart') pinch = 1; else if (G.playing && G.inView !== false && !G.ui.open) { zoom(Math.log(pinch / e.scale) / Math.log(1.13)); pinch = e.scale; } }, { passive: false }); // a trackpad pinch in Safari
+  for (const k of ['gesturestart', 'gesturechange', 'gestureend']) addEventListener(k, e => { e.preventDefault(); if (fingers?.fingerFrame && document.body.classList.contains('fingers')) return; if (k === 'gesturestart') pinch = 1; else if (G.playing && G.inView !== false && !G.ui.open) { zoom(Math.log(pinch / e.scale) / Math.log(1.13)); pinch = e.scale; } }, { passive: false }); // a trackpad pinch in Safari
   v.addEventListener('wheel', e => { e.preventDefault(); if (G.playing) zoom(Math.max(-3, Math.min(3, e.deltaY / (e.ctrlKey ? 12 : 90)))); }, { passive: false });
   addEventListener('wheel', e => { if (e.ctrlKey) e.preventDefault(); }, { passive: false }); // a pinch over a panel must not blow up the page
   addEventListener('contextmenu', e => { if (!e.target.closest?.('input,textarea')) e.preventDefault(); }); addEventListener('keydown', key); addEventListener('keyup', keyUp); addEventListener('blur', () => { G.keys.clear(); altOnly = false; keepTill = 0; DO.look(null, false); stop(); });

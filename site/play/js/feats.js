@@ -19,7 +19,7 @@ export const Feats = Base => class extends Base {
   dialOf(size) { const c = el('canvas', 'face'); c.width = c.height = size * 2; c.style.width = c.style.height = size + 'px'; c.quiet = true; return c; }
   // Where the count stands, finer than whole megawatts, and how long the rest takes at the present pace.
   liveFeats(s) { const h = this.G.hud, F = this.G.d.feats; return (s.feats || []).map(([on, v], i) => [on, F[i].what !== 5 ? v : F[i].arg ? h.made / 1000 : Math.max(v, Math.min(v + .99, (h.cap || 0) / 1000))]); }
-  countOf(f, v) { return f.what === 8 && f.n >= 1000 ? `${(v / 1000).toFixed(1)} of ${f.n / 1000} km` : `${f.what === 5 && v < 10 ? v.toFixed(1) : long(v)} of ${long(f.n)}${UNIT[f.what] || ''}`; }
+  countOf(f, v) { v = Math.min(v, f.n); return f.what === 8 && f.n >= 1000 ? `${(v / 1000).toFixed(1)} of ${f.n / 1000} km` : `${f.what === 5 && v < 10 ? v.toFixed(1) : long(v)} of ${long(f.n)}${UNIT[f.what] || ''}`; }
   paceOf(f, v, s) { const r = f.what === 0 ? s.by.get(f.arg)?.[1] || 0 : 0; return r > 0 && v < f.n ? `${span((f.n - v) / r)} at this pace` : ''; }
 
   featPage(b) {
@@ -43,9 +43,9 @@ export const Feats = Base => class extends Base {
 
   // ---- Beside the game: a line when something is nearly earned, and a plate for a new best
   beside(s, t) {
-    super.beside?.(s, t); const G = this.G, F = G.d.feats; if (!G.playing) return; if (G.hud.made > (this.peak.get(0) || 0)) this.peak.set(0, G.hud.made); const live = this.liveFeats(s), q = nearestFeats(F, live), fresh = !this.told; this.told ??= new Map(); for (const x of q) { if (x.n < 5) continue; const step = x.f >= TOLD[1] ? 2 : x.f >= TOLD[0] ? 1 : 0, had = this.told.get(x.i) || 0; if (step > had) { this.told.set(x.i, step); if (!fresh && !G.visit && !(this.near && this.near.end > t)) this.near = { i: x.i, end: t + SHOW }; } }
+    super.beside?.(s, t); const G = this.G, F = G.d.feats; if (!G.playing) return; if (G.hud.made > (this.peak.get(0) || 0)) this.peak.set(0, G.hud.made); const live = this.liveFeats(s), q = nearestFeats(F, live), fresh = !this.told; this.told ??= new Map(); for (const x of q) { if (x.n < 5 || x.v >= x.n) continue; const step = x.f >= TOLD[1] ? 2 : x.f >= TOLD[0] ? 1 : 0, had = this.told.get(x.i) || 0; if (step > had) { this.told.set(x.i, step); if (!fresh && !G.visit && !(this.near && this.near.end > t)) this.near = { i: x.i, end: t + SHOW }; } }
     // With every goal met the nearest one stays up, so there is always something next.
-    const free = !G.visit && G.hud.goal >= G.d.goals.length && G.hud.escaped, next = q.find(x => x.f > 0 && F[x.i].what !== 3); if ((!this.near || this.near.end <= t) && free && next) this.near = { i: next.i, end: t + 5000, stay: true }; const n = this.near, on = n && n.end > t && !G.cine && !live[n.i]?.[0];
+    const free = !G.visit && G.hud.goal >= G.d.goals.length && G.hud.escaped, next = q.find(x => x.f > 0 && F[x.i].what !== 3); if ((!this.near || this.near.end <= t) && free && next) this.near = { i: next.i, end: t + 5000, stay: true }; const n = this.near, on = n && n.end > t && !G.cine && !live[n.i]?.[0] && live[n.i][1] < F[n.i].n;
     if (!on) { if (this.nearBox) { this.nearBox.remove(); this.nearBox = null; } } else { let e = this.nearBox; if (!e || e.i !== n.i) { e?.remove(); e = this.nearBox = el('button', 'nearline'); e.type = 'button'; e.i = n.i; e.c = this.dialOf(38); const w = el('div'); e.n = el('small', 'num'); w.append(el('b', '', F[n.i].name), e.n); e.append(e.c, w); e.dataset.tip = F[n.i].hint; e.onclick = () => this.ledPage(3); this.beneath().prepend(e); this.move(e, 'seat'); } const v = live[n.i][1], w = this.countOf(F[n.i], v), p = this.paceOf(F[n.i], v, s); if (e.w !== w + p) { e.w = w + p; e.n.textContent = p ? `${w}, ${p}` : w; this.dial(e.c, v / F[n.i].n, 0, n.i); } }
     this.watchBests(s, t);
   }

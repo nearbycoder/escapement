@@ -105,19 +105,19 @@ export function shares(m) { const o = { work: Math.min(1, m.use), wait: 0, full:
 export function traceCause(d, ask, id, want = 0, deep = 12) {
   const chain = [], seen = new Set();
   while (id && !seen.has(id) && chain.length < deep) {
-    seen.add(id); const { makers: M, users: U } = ask(id), cap = M.reduce((s, m) => s + (m.full || 0), 0), made = M.reduce((s, m) => s + (m.made || 0), 0);
-    const asks = U.reduce((s, m) => s + (m.need?.find(x => x[0] === id)?.[1] || 0), 0), goal = want || asks, hungry = U.filter(m => m.miss === id && (m.status === 2 || m.status === 8)), c = { id, want: goal, cap, made, n: M.length, busy: 0, share: {}, miss: 0, also: [], more: 0, at: [] }; chain.push(c);
-    if (!M.length) { c.say = 'none'; break; }
-    const w = m => m.full || 1, all = M.reduce((s, m) => s + w(m), 0); for (const m of M) { const q = shares(m); for (const k in q) c.share[k] = (c.share[k] || 0) + q[k] * w(m) / all; } c.busy = c.share.work;
-    const by = k => M.map(m => [shares(m)[k], m]).filter(x => x[0] > .02).sort((a, b) => b[0] - a[0]).map(x => x[1]), top = ['wait', 'full', 'power', 'fuel', 'setup', 'ore', 'wrong'].map(k => [c.share[k] || 0, k]).sort((a, b) => b[0] - a[0])[0];
-    const per = cap / M.length || 1, short = goal > cap * 1.02; if (short) c.more = Math.max(1, Math.ceil((goal - cap) / per - 1e-6));
-    if (c.busy >= .85 || top[0] < .08) { c.say = short || hungry.length ? 'flat' : 'enough'; c.at = M.slice(); if (c.say === 'flat' && !c.more) c.more = 1; break; }
+    seen.add(id); const { makers: mk, users: U } = ask(id), cap = mk.reduce((s, m) => s + (m.full || 0), 0), made = mk.reduce((s, m) => s + (m.made || 0), 0);
+    const asks = U.reduce((s, m) => s + (m.need?.find(x => x[0] === id)?.[1] || 0), 0), goal = want || asks, hungry = U.filter(m => m.miss === id && (m.status === 2 || m.status === 8)), c = { id, want: goal, cap, made, n: mk.length, busy: 0, share: {}, miss: 0, also: [], more: 0, at: [] }; chain.push(c);
+    if (!mk.length) { c.say = 'none'; break; }
+    const w = m => m.full || 1, all = mk.reduce((s, m) => s + w(m), 0); for (const m of mk) { const q = shares(m); for (const k in q) c.share[k] = (c.share[k] || 0) + q[k] * w(m) / all; } c.busy = c.share.work;
+    const by = k => mk.map(m => [shares(m)[k], m]).filter(x => x[0] > .02).sort((a, b) => b[0] - a[0]).map(x => x[1]), top = ['wait', 'full', 'power', 'fuel', 'setup', 'ore', 'wrong'].map(k => [c.share[k] || 0, k]).sort((a, b) => b[0] - a[0])[0];
+    const per = cap / mk.length || 1, short = goal > cap * 1.02; if (short) c.more = Math.max(1, Math.ceil((goal - cap) / per - 1e-6));
+    if (c.busy >= .85 || top[0] < .08) { c.say = short || hungry.length ? 'flat' : 'enough'; c.at = mk.slice(); if (c.say === 'flat' && !c.more) c.more = 1; break; }
     if (top[1] === 'full') { if (hungry.length > U.length * .1 && hungry.length) { c.say = 'stuck'; c.at = by('full'); c.to = hungry; } else { c.say = short ? 'flat' : 'enough'; c.at = by('full'); } break; }
     c.at = by(top[1]); if (top[1] !== 'wait') { c.say = top[1]; break; }
     const lack = new Map(); for (const m of c.at) if (m.miss) lack.set(m.miss, (lack.get(m.miss) || 0) + shares(m).wait * w(m)); const list = [...lack].sort((a, b) => b[1] - a[1]); if (!list.length) { c.say = 'waits'; break; }
     c.say = 'waits'; c.miss = list[0][0]; c.also = list.slice(1).map(x => x[0]);
     // The next link needs what this one would eat at the pace wanted of it, and what everything else eats at full speed.
-    const mine = M.reduce((s, m) => s + (m.need?.find(x => x[0] === c.miss)?.[1] || 0), 0), every = ask(c.miss).users.reduce((s, m) => s + (m.need?.find(x => x[0] === c.miss)?.[1] || 0), 0); want = every - mine + mine * (goal && cap ? Math.min(1, goal / cap) : 1); id = c.miss;
+    const mine = mk.reduce((s, m) => s + (m.need?.find(x => x[0] === c.miss)?.[1] || 0), 0), every = ask(c.miss).users.reduce((s, m) => s + (m.need?.find(x => x[0] === c.miss)?.[1] || 0), 0); want = every - mine + mine * (goal && cap ? Math.min(1, goal / cap) : 1); id = c.miss;
   }
   return chain;
 }

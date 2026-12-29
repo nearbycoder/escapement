@@ -13,8 +13,8 @@
 /* an icon set in a ring; --p fills the ring */
 .medal{position:relative;display:grid;place-items:center;width:54px;height:54px;flex:none;border-radius:50%;background:radial-gradient(circle at 35% 28%,#fffefa,#efe3c8);box-shadow:0 0 0 2px #b98a35,0 0 0 3px #6d4f1c,0 2px 5px #1a232c33}
 .medal .ic{width:78%;height:78%}
-.medal.ring{--p:0;background:radial-gradient(circle,#fffdf6 0 58%,#0000 59%),conic-gradient(var(--k,var(--steel)) calc(var(--p)*1%),#d8caa6 0);box-shadow:0 0 0 1px #8d6825,0 1px 3px #1a232c2e}
-.medal.ring .ic{width:62%;height:62%}
+.medal.count{--p:0;background:radial-gradient(circle,#fffdf6 0 58%,#0000 59%),conic-gradient(var(--k,var(--steel)) calc(var(--p)*1%),#d8caa6 0);box-shadow:0 0 0 1px #8d6825,0 1px 3px #1a232c2e}
+.medal.count .ic{width:62%;height:62%}
 
 /* figures: a small name over a large number */
 .figs{display:flex;gap:6px 26px;flex-wrap:wrap}
@@ -154,7 +154,7 @@ canvas.spark{display:block;width:84px;height:22px}
 .rates button:hover{color:var(--ink)}
 .rates button[aria-pressed=true]{color:var(--ink);font-weight:500}
 .rates button[aria-pressed=true]::after{width:3px;height:9px;margin-left:-1px;background:var(--steel)}
-.btn.on{background:var(--steel);color:#fff8ea;border-color:#1b3252}
+.ledger .btn.on,.ledger .btn.on:hover:not(:disabled){background:linear-gradient(#3d6398,#28456c);color:#fff8ea;border-color:#1b3252}
 .led .planmid{flex:1;min-height:0;display:grid;grid-template-columns:1fr 262px;border-radius:10px;box-shadow:0 0 0 1px #cbb98f;overflow:hidden}
 .planmid.picking{grid-template-columns:1fr}
 .planmid.picking .planside{display:none}
@@ -271,7 +271,7 @@ button.best:hover:not(:disabled){box-shadow:0 0 0 1px var(--brass),0 2px 8px #1a
 .ship span{color:var(--ink2)}
 
 /* beside the game, under the goal: the pinned plan, what is nearly earned, a new best */
-#beneath{position:absolute;left:18px;width:270px;display:grid;gap:8px;pointer-events:none;transition:top .16s}
+#beneath{position:absolute;left:18px;width:292px;display:grid;gap:8px;pointer-events:none;transition:top .16s}
 #beneath>*{pointer-events:auto;background:var(--enamel);border:1px solid var(--brass);border-radius:9px;box-shadow:var(--shade)}
 #hud.quiet #beneath>:not(.bestplate){display:none}
 .pinned{padding:5px 6px 6px}
@@ -281,12 +281,13 @@ button.best:hover:not(:disabled){box-shadow:0 0 0 1px var(--brass),0 2px 8px #1a
 .pinhead span{font-size:14px;color:var(--ink2)}
 .pinned .track{height:4px;margin:4px 4px 5px;border-radius:2px;background:#dccfae;overflow:hidden}
 .pinned .track b{display:block;height:100%;background:var(--steel);transition:width .3s ease-out}
-.pinrow{display:grid;grid-template-columns:24px 1fr 24px;gap:6px;align-items:center;width:100%;padding:2px 4px;border-radius:6px;font-size:14px;line-height:1.2}
+.pinrow{display:grid;grid-template-columns:24px auto 1fr 24px;gap:6px;align-items:center;width:100%;padding:2px 4px;border-radius:6px;font-size:14px;line-height:1.2}
 .pinrow .ic{width:24px;height:24px}
 button.pinrow:hover{background:#fffaf0;box-shadow:0 0 0 1px #cbb98f}
 .pinrow.held{background:#fffdf6;box-shadow:0 0 0 2px var(--steel)}
 .pinrow.lack .ic:first-child{opacity:.4;filter:grayscale(.7)}
 div.pinrow{grid-template-columns:1fr auto}
+.pinrow b{font-weight:600;min-width:15px}
 .pinned small.note{display:block;padding:2px 6px 0;font-size:13px}
 .nearline{display:flex;align-items:center;gap:9px;padding:5px 10px 5px 6px;text-align:left}
 .nearline b{display:block;font-weight:500;line-height:1.2}

@@ -2,7 +2,7 @@
 
 The Moon is falling. It took the sea first. Build a clockwork factory on the drained seabed, by hand and then by belt, and leave Earth.
 
-**[Play it in your browser](https://nearbycoder.github.io/escapement/play/)** · [Website](https://nearbycoder.github.io/escapement/) · [Walk around a finished works](https://nearbycoder.github.io/escapement/play/?works)
+**[Play it in your browser](https://nearbycoder.github.io/escapement/play/)** · [Website and trailer](https://nearbycoder.github.io/escapement/) · [Walk around a finished works](https://nearbycoder.github.io/escapement/play/?works)
 
 ![Rows of enamel machines on a dry seabed under a cracked Moon](site/assets/og.jpg)
 

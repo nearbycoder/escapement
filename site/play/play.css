@@ -114,6 +114,7 @@ kbd{display:inline-block;min-width:20px;padding:0 5px;border:1px solid var(--lin
 .meter b{display:block;height:100%;background:var(--steel)}
 .meter.warm b{background:#cf7c2e}
 input[type=range]{accent-color:var(--steel);width:100%}
+select{font:inherit;color:var(--ink);background:#fffaf0;border:1px solid var(--line);border-radius:7px;padding:5px 8px;width:100%}
 input[type=text],input[type=search],textarea{background:#fffaf0;border:1px solid var(--line);border-radius:7px;padding:6px 10px;width:100%;user-select:text}
 textarea{height:80px;resize:none;font-size:13px}
 .note{color:var(--ink2);font-size:14px}

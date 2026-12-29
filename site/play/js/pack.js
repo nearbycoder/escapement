@@ -1,0 +1,5 @@
+// models.bin is 32-byte vertices, then 4-byte indices. Neighbouring values are alike, so planes of differences deflate well.
+const planes = (src, dst, from, len, stride, back) => { const n = len / stride; for (let b = 0; b < stride; b++) { let p = 0; for (let i = 0; i < n; i++) { const a = from + i * stride + b, z = from + b * n + i; if (back) dst[a] = p = (src[z] + p) & 255; else { dst[z] = (src[a] - p) & 255; p = src[a]; } } } };
+const steps = (u8, from, back) => { const v = new Uint32Array(u8.buffer, u8.byteOffset + from, (u8.length - from) >> 2); if (back) for (let i = 1; i < v.length; i++) v[i] = v[i] + v[i - 1] >>> 0; else for (let i = v.length - 1; i > 0; i--) v[i] = v[i] - v[i - 1] >>> 0; };
+export function shuffle(raw, vertexBytes) { const a = raw.slice(), o = new Uint8Array(raw.length); steps(a, vertexBytes, false); planes(a, o, 0, vertexBytes, 32, false); planes(a, o, vertexBytes, raw.length - vertexBytes, 4, false); return o; }
+export function unshuffle(z, vertexBytes) { const o = new Uint8Array(z.length); planes(z, o, 0, vertexBytes, 32, true); planes(z, o, vertexBytes, z.length - vertexBytes, 4, true); steps(o, vertexBytes, true); return o; }

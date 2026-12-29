@@ -308,3 +308,7 @@ div.pinrow{grid-template-columns:1fr auto}
 
 @media (max-width:1040px){.bests{grid-template-columns:repeat(3,1fr)}.ledger>header h2{display:none}.ledger>header .tabs button{padding-left:9px;padding-right:9px}.nearly{grid-template-columns:repeat(3,1fr)}.feat.big{flex-direction:column;text-align:center}.ledhead h3{min-width:100px}}
 @media (max-height:760px){.led{gap:7px}}
+.rowcard:empty{display:none}
+.rowcard .rowmap{display:block;margin:2px auto 8px}
+.rowcard .btn{width:100%;margin-bottom:8px}
+.rowcard .note{margin-top:7px}

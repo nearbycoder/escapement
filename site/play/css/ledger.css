@@ -53,6 +53,7 @@
 .pickone button[aria-pressed=true]{background:#fffdf7;color:var(--ink);font-weight:500;box-shadow:0 -2px 0 var(--steel) inset}
 
 /* production */
+.led .find{width:170px;padding:3px 10px;font-size:14px}
 .ledhead{display:flex;align-items:center;gap:14px;padding-left:3px}
 .ledhead h3{min-width:150px;max-width:210px}
 .ledhead .figs{flex:1;justify-content:flex-end}

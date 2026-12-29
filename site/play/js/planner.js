@@ -99,25 +99,27 @@ export const lanesFor = (d, rate, belt = 100) => rate / (d.items[belt].speed * 5
 const SHARE = { 1: 'work', 7: 'power', 4: 'power', 5: 'fuel', 2: 'wait', 8: 'wait', 3: 'full', 6: 'setup', 9: 'ore', 10: 'wrong', 0: 'idle' };
 // Splits a machine's time: `use` is its measured share of time working, the rest goes to whatever it was last seen stopped by.
 export function shares(m) { const o = { work: Math.min(1, m.use), wait: 0, full: 0, power: 0, fuel: 0, setup: 0, ore: 0, wrong: 0, idle: 0 }, rest = 1 - o.work; if (m.seen) { let t = 0; for (const k in m.seen) if (k !== 'work') t += m.seen[k]; if (t > 0) { for (const k in m.seen) if (k !== 'work') o[k] += rest * m.seen[k] / t; return o; } } const k = SHARE[m.status]; if (k && k !== 'work') o[k] += rest; else o.idle += m.status === 1 ? rest : 0; return o; }
+// What a set of machines would eat of `id` a minute if they never had to wait for it. One whose own output is full asks for nothing meanwhile.
+const appetite = (l, id) => l.reduce((s, m) => { const n = m.need?.find(x => x[0] === id)?.[1]; if (!n) return s; const q = shares(m); return s + n * Math.min(1, q.work + q.wait); }, 0);
 /* Walks from a slow thing to what holds it up. ask(id) gives { makers, users }, each [{ i, kind, status, x, y, use, miss, full, made, seen, need: [[id, rate at full speed]…] }].
    Gives a chain of { id, want, cap, made, n, busy, share, say, miss, also, more, at }. `say` is one word:
-   none nothing makes it, flat all of them are busy, waits for `miss`, stuck made but not arriving, power, fuel, setup no recipe, ore bare ground, wrong the wrong fluid, enough nothing is short of it. */
+   none nothing makes it, flat all of them are busy, waits for `miss`, stuck made but not arriving, glut made faster than it is taken away, power, fuel, setup no recipe, ore bare ground, wrong the wrong fluid, enough nothing is short of it. */
 export function traceCause(d, ask, id, want = 0, deep = 12) {
   const chain = [], seen = new Set();
   while (id && !seen.has(id) && chain.length < deep) {
     seen.add(id); const { makers: mk, users: U } = ask(id), cap = mk.reduce((s, m) => s + (m.full || 0), 0), made = mk.reduce((s, m) => s + (m.made || 0), 0);
-    const asks = U.reduce((s, m) => s + (m.need?.find(x => x[0] === id)?.[1] || 0), 0), goal = want || asks, hungry = U.filter(m => m.miss === id && (m.status === 2 || m.status === 8)), c = { id, want: goal, cap, made, n: mk.length, busy: 0, share: {}, miss: 0, also: [], more: 0, at: [] }; chain.push(c);
+    const asks = appetite(U, id), goal = want || asks, hungry = U.filter(m => m.miss === id && (m.status === 2 || m.status === 8)), c = { id, want: goal, cap, made, n: mk.length, busy: 0, share: {}, miss: 0, also: [], more: 0, at: [] }; chain.push(c);
     if (!mk.length) { c.say = 'none'; break; }
     const w = m => m.full || 1, all = mk.reduce((s, m) => s + w(m), 0); for (const m of mk) { const q = shares(m); for (const k in q) c.share[k] = (c.share[k] || 0) + q[k] * w(m) / all; } c.busy = c.share.work;
     const by = k => mk.map(m => [shares(m)[k], m]).filter(x => x[0] > .02).sort((a, b) => b[0] - a[0]).map(x => x[1]), top = ['wait', 'full', 'power', 'fuel', 'setup', 'ore', 'wrong'].map(k => [c.share[k] || 0, k]).sort((a, b) => b[0] - a[0])[0];
     const per = cap / mk.length || 1, short = goal > cap * 1.02; if (short) c.more = Math.max(1, Math.ceil((goal - cap) / per - 1e-6));
     if (c.busy >= .85 || top[0] < .08) { c.say = short || hungry.length ? 'flat' : 'enough'; c.at = mk.slice(); if (c.say === 'flat' && !c.more) c.more = 1; break; }
-    if (top[1] === 'full') { if (hungry.length > U.length * .1 && hungry.length) { c.say = 'stuck'; c.at = by('full'); c.to = hungry; } else { c.say = short ? 'flat' : 'enough'; c.at = by('full'); } break; }
+    if (top[1] === 'full') { if (hungry.length > U.length * .1 && hungry.length) { c.say = 'stuck'; c.at = by('full'); c.to = hungry; } else { c.say = goal > made * 1.05 && want ? 'glut' : 'enough'; c.at = by('full'); } break; }
     c.at = by(top[1]); if (top[1] !== 'wait') { c.say = top[1]; break; }
     const lack = new Map(); for (const m of c.at) if (m.miss) lack.set(m.miss, (lack.get(m.miss) || 0) + shares(m).wait * w(m)); const list = [...lack].sort((a, b) => b[1] - a[1]); if (!list.length) { c.say = 'waits'; break; }
     c.say = 'waits'; c.miss = list[0][0]; c.also = list.slice(1).map(x => x[0]);
     // The next link needs what this one would eat at the pace wanted of it, and what everything else eats at full speed.
-    const mine = mk.reduce((s, m) => s + (m.need?.find(x => x[0] === c.miss)?.[1] || 0), 0), every = ask(c.miss).users.reduce((s, m) => s + (m.need?.find(x => x[0] === c.miss)?.[1] || 0), 0); want = every - mine + mine * (goal && cap ? Math.min(1, goal / cap) : 1); id = c.miss;
+    const mine = appetite(mk, c.miss), every = appetite(ask(c.miss).users, c.miss); want = every - mine + mine * (goal && cap ? Math.min(1, goal / cap) : 1); id = c.miss;
   }
   return chain;
 }

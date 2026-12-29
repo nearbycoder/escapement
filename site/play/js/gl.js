@@ -9,7 +9,7 @@ const GRADES = {
   low: { msaa: 2, shadow: 2048, taps: 5, find: 0, ao: 0, fog: 5, bloom: 4, mirror: 0, detail: false, steady: false, pixels: 1.5e6 },
 };
 // How much light passes through a model.
-const SOFT = [[/^coral|^tree/, .85], [/^(item_moonshard|meteor)/, .8], [/^item_(ruby|sapphire|emerald|glass|quartz|aerogel|lithium|plastic|cryo)/, .7], [/^item_(sulfur|rubber)/, .25]];
+const SOFT = [[/^coral/, .90], [/^tree/, .85], [/^(item_moonshard|meteor)/, .8], [/^item_(ruby|sapphire|emerald|glass|quartz|aerogel|lithium|plastic|cryo)/, .7], [/^item_(sulfur|rubber)/, .25]];
 
 function prog(gl, vs, fs, defs = '') {
   const p = gl.createProgram(), D = s => s.startsWith('#version') ? s : S.HEAD + defs + s;
@@ -104,7 +104,7 @@ export class Renderer {
       gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 32, o + 16); gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.UNSIGNED_BYTE, true, 32, o + 20); gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 2, gl.FLOAT, false, 32, o + 24);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); for (const l of [5, 6, 7]) { gl.enableVertexAttribArray(l); gl.vertexAttribDivisor(l, 1); }
         return { vao, parts: m.parts.map(p => ({ off: p.ioff * 4, n: p.icount, anim: kinds[p.anim] ?? 0, pivot: p.pivot || [0, 0, 0], axis: p.axis || [0, 1, 0], rate: p.rate ?? 1, amp: p.amp ?? 0, limb: limb(p) })) }; };
-      const near = build(m), item = id >= itemBase; this.models[id] = { near, far: m.far ? build(m.far) : near, name, hero: name === 'player' ? 1 : 0, height: m.height, sway: /^tree/.test(name) ? 1 : 0, reveal: /^ark/.test(name) ? m.height : 0, item, mini: item && !name.startsWith('item_') ? .3 / Math.max(...sizes[id - itemBase]) : 1, noShadow: /^(belt_|seep|ghost_arrow)/.test(name), still: !item && !/^(player|drone$)/.test(name), soft: SOFT.find(q => q[0].test(name))?.[1] ?? 0 };
+      const near = build(m), item = id >= itemBase; this.models[id] = { near, far: m.far ? build(m.far) : near, name, hero: name === 'player' ? 1 : 0, height: m.height, sway: /^tree/.test(name) ? 1 : /^coral/.test(name) ? .4 : 0, reveal: /^ark/.test(name) ? m.height : 0, item, mini: item && !name.startsWith('item_') ? .3 / Math.max(...sizes[id - itemBase]) : 1, noShadow: /^(belt_|seep|ghost_arrow)/.test(name), still: !item && !/^(player|drone$)/.test(name), soft: SOFT.find(q => q[0].test(name))?.[1] ?? 0 };
     }
     gl.bindVertexArray(null); return missing;
   }
@@ -163,7 +163,7 @@ export class Renderer {
   common(q) {
     const g = this.gl, u = q.u, v3 = (k, v) => u[k] && g.uniform3fv(u[k], v), f = (k, v) => u[k] && g.uniform1f(u[k], v), m = (k, v) => u[k] && g.uniformMatrix4fv(u[k], false, v), v4 = (k, v) => u[k] && g.uniform4fv(u[k], v);
     m('uVP', this.vp); m('uSunVP', this.svp); v3('uEye', this.eye); v3('uFwd', this.fwd); v3('uRight', this.right); v3('uUp', this.up); v3('uSunDir', this.sunDir); v3('uSunCol', this.sunCol); v3('uSkyCol', this.sky); v3('uGndCol', this.gnd); v3('uSR', this.sr); v3('uSU', this.su); v4('uSh', this.sh); v4('uLampRect', this.lrect); v3('uZen', this.zen); v3('uHor', this.hor); v3('uHorA', this.horA); v3('uSunAt', this.sunAt); f('uFar', this.fwd[1] < -.6 ? Math.max(95, this.cam.dist * 1.25) : 95); v4('uMoonV', this.moonV); v4('uMoonL', this.moonL);
-    f('uTime', this.time); f('uStep', this.g.steady ? this.tick % 64 : 0); f('uNight', this.night); f('uDrift', this.clock); f('uMist', this.mistiness); f('uExp', this.exposure); f('uPatterns', this.patterns ? 1 : 0); const t = Math.tan(this.fov / 2); v4('uCam', [t * this.aspect, t, this.near, 900]); if (u.uView) g.uniform2f(u.uView, this.vw ?? this.canvas.width, this.vh ?? this.canvas.height); if (u.uHalf) g.uniform2f(u.uHalf, 1 / this.mist.w, 1 / this.mist.h);
+    f('uTime', this.time); f('uStep', this.g.steady ? this.tick % 64 : 0); f('uNight', this.night); f('uDrift', this.clock); f('uMist', this.mistiness); f('uExp', this.exposure); f('uPatterns', this.patterns ? 1 : 0); f('uWind', this.wind.calm); v4('uHeroAt', this.heroAt); const t = Math.tan(this.fov / 2); v4('uCam', [t * this.aspect, t, this.near, 900]); if (u.uView) g.uniform2f(u.uView, this.vw ?? this.canvas.width, this.vh ?? this.canvas.height); if (u.uHalf) g.uniform2f(u.uHalf, 1 / this.mist.w, 1 / this.mist.h);
   }
   use(q, extra) {
     const gl = this.gl; gl.useProgram(q.p); q.t.forEach((n, i) => { gl.activeTexture(gl.TEXTURE0 + i); const raw = n === 'uShRaw'; gl.bindSampler(i, raw ? this.raw : null);
@@ -172,10 +172,10 @@ export class Renderer {
   }
   full(q, t, extra, set) { const gl = this.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.fb : null); gl.viewport(0, 0, t ? t.w : this.canvas.width, t ? t.h : this.canvas.height); this.use(q, extra); if (this.eye && this.sh) this.common(q); set?.(q.u); this.blank(); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
   blank() { const gl = this.gl; gl.bindVertexArray(this.empty); gl.disableVertexAttribArray(0); gl.disableVertexAttribArray(1); gl.disableVertexAttribArray(2); }
-  drawModels(p, table, mode) { // mode: 0 scene, 1 sun, 2 mirror
+  drawModels(p, table, mode, only) { // mode: 0 scene, 1 sun, 2 mirror; only: 1 everything but the diver, 2 the diver
     const gl = this.gl, u = p.u; gl.bindBuffer(gl.ARRAY_BUFFER, this.inst); const zoomed = this.cam.dist > 46; if (u.uClass) gl.uniform1f(u.uClass, this.classed ? 1 : 0);
     for (let id = 0; id < this.models.length; id++) {
-      const m = this.models[id]; if (!m) continue; const X = this.more.t, n = table[id * 2 + 1] / 12, e = X[id * 2 + 1] / 12; if (!n && !e) continue; if (mode === 1 && (m.noShadow || (m.item && zoomed))) continue; if (mode === 2 && m.item) continue;
+      const m = this.models[id]; if (!m || (only && (only === 2) !== !!m.hero)) continue; const X = this.more.t, n = table[id * 2 + 1] / 12, e = X[id * 2 + 1] / 12; if (!n && !e) continue; if (mode === 1 && (m.noShadow || (m.item && zoomed))) continue; if (mode === 2 && m.item) continue;
       const far = zoomed || mode === 2 || (mode === 1 && this.cam.dist > 30), S = this.sorted ? this.split : null, runs = S ? [[m.near, table[id * 2], S[id * 2]], [m.far, table[id * 2] + S[id * 2] * 12, (mode ? n : S[id * 2 + 1]) - S[id * 2]], [m.near, X[id * 2], e]] : [[far ? m.far : m.near, table[id * 2], n], [far ? m.far : m.near, X[id * 2], e]]; let bound = null;
       gl.uniform1f(u.uSway, m.sway); gl.uniform1f(u.uMini, m.mini); gl.uniform1f(u.uHero, m.hero); if (mode !== 1) { gl.uniform1f(u.uReveal, m.reveal); gl.uniform1f(u.uSoft, m.soft); gl.uniform1f(u.uStill, m.still ? 1 : 0); }
       for (const [l, at, c] of runs) {
@@ -203,6 +203,14 @@ export class Renderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.inst); if (end * 4 > this.instCap) { this.instCap = Math.max(end * 6, 1 << 20); gl.bufferData(gl.ARRAY_BUFFER, this.instCap, gl.DYNAMIC_DRAW); } gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, count); if (at) gl.bufferSubData(gl.ARRAY_BUFFER, count * 4, q.f, 0, at);
     for (let m = 0; m < 512; m++) T[m * 2] += count; let o = count + at; for (const k in q.q) { const p = q.q[k]; T[L[k] * 2] = o; T[L[k] * 2 + 1] = p.n * 8; if (p.n) gl.bufferSubData(gl.ARRAY_BUFFER, o * 4, p.d, 0, p.n * 8); o += p.n * 8; p.n = 0; } q.n = 0;
   }
+  // Keeps an eye on the diver: a springy point that plants lean away from, how lively he has been, and a ring that shows where he is when he is small.
+  follow(D, table, dt) {
+    const o = table[118], s = this.me ??= { x: 0, z: 0, vx: 0, vz: 0, live: 0, still: 0, ring: 1, on: false }, H = this.heroAt ??= [-99, -99, 0, 0]; if (!table[119]) { s.on = false; H[2] = 0; return; } const x = D[o], z = D[o + 2], d = this.cam.dist, go = D[o + 4] > .05;
+    if (!s.on || Math.hypot(x - s.x, z - s.z) > 4) { s.x = x; s.z = z; s.vx = s.vz = 0; if (s.on || d > 34) s.ring = 0; } s.on = true; const h = Math.min(dt, .033); s.vx += ((x - s.x) * 260 - s.vx * 11) * h; s.vz += ((z - s.z) * 260 - s.vz * 11) * h; s.x += s.vx * h; s.z += s.vz * h;
+    if (go) { if (s.still > 6 && d > 34) s.ring = 0; s.still = 0; } else s.still += dt; s.live += ((go ? 1 : 0) - s.live) * (1 - Math.exp(-dt * (go ? 4 : .6))); H[0] = s.x; H[1] = s.z; H[2] = s.live; H[3] = D[o + 3];
+    if (this.cam.free) return; const big = Math.min(2.2, Math.max(1, d / 42)); D[o + 10] *= big; s.ring = Math.min(1, s.ring + dt / .45); const k = 1 - Math.pow(1 - s.ring, 3), a = Math.max(Math.min(1, Math.max(0, (d - 27) / 26)) * .8, s.ring < 1 ? 1 : 0); if (a > .01) { const w = (2.5 + (.42 * big - 2.5) * k) * 2 / .68; this.area(x, z, w, w, 18, a, H[3]); }
+  }
+  find() { if (this.me) this.me.ring = 0; }
   // A low camera sees from its own feet to the hills: put what is close first, then what is far, then what is out of sight, so each can be drawn as it deserves.
   sort(D, table) {
     const S = this.split ??= new Uint32Array(1024), [ex, , ez] = this.eye, F = this.fwd, R = this.right, U = this.up, th = Math.tan(this.fov / 2), tv = th * this.aspect, near = 30 * 30; S.fill(0);
@@ -228,7 +236,7 @@ export class Renderer {
     const gl = this.gl, P = this.P, g = this.g; this.time = opt.time; this.clock += Math.min(opt.dt, .1); this.tick++; this.tris = 0; this.stage = opt.stage; this.light(opt.sun, opt.day); this.hang(); this.buffers(); const W = this.canvas.width, H = this.canvas.height; this.vw = W; this.vh = H;
     // A simulation from before the diver had orders sends plain white; walk him by his stride alone.
     const me = table[118], legacy = table[119] && data[me + 4] === 1 && data[me + 5] === 1 && data[me + 6] === 1; if (legacy) { const p = data[me + 8]; data[me + 4] = p ? 1 : 0; data[me + 5] = data[me + 6] = 0; data[me + 8] = p ? p + 1.5708 : 0; } for (let o = table[L.bar * 2], n = o + table[L.bar * 2 + 1]; o < n; o += 8) if (data[o + 5] === 9 && data[o + 6] === 0) { data[o + 4] = data[o + 3]; data[o + 6] = 1; }
-    this.sorted = this.classed && this.fwd[1] > -.62; if (this.sorted) this.sort(data, table); this.upload(data, count, L);
+    this.follow(data, table, opt.dt); this.sorted = this.classed && this.fwd[1] > -.62; if (this.sorted) this.sort(data, table); this.upload(data, count, L);
     // Shadow frustum hugs the visible ground and snaps to texels so edges do not crawl.
     const r = this.rect, cx = (r[0] + r[2]) / 2, cy = (r[1] + r[3]) / 2, half = Math.min(Math.max(r[2] - r[0], r[3] - r[1]) / 2 + 4, 75); const sv = look([cx + this.sunDir[0] * 90, this.sunDir[1] * 90, cy + this.sunDir[2] * 90], [cx, 0, cy], [0, 0, -1]); const tx = half * 2 / g.shadow; sv.m[12] = Math.round(sv.m[12] / tx) * tx; sv.m[13] = Math.round(sv.m[13] / tx) * tx; this.svp = mul(ortho(half, half, 1, 220), sv.m); this.sr = sv.x; this.su = sv.y; this.sh = [.5 / half, 1 / 219, 0, this.shadows ? 1 : 0];
     const lw = Math.max(r[2] - r[0], r[3] - r[1]) + 6; this.lrect = [cx - lw / 2, cy - lw / 2, 1 / lw, 1 / lw];
@@ -236,10 +244,12 @@ export class Renderer {
     if (this.tick % 10 === 1 || Math.abs(opt.sun - (this.envSun ?? 9)) > .02) { this.envSun = opt.sun; this.full(P.env, this.env); gl.bindTexture(gl.TEXTURE_2D, this.env.tex[0]); gl.generateMipmap(gl.TEXTURE_2D); }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.lamps.fb); gl.viewport(0, 0, 256, 256); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); if (table[L.glow * 2 + 1] || this.more.t[L.glow * 2 + 1]) { this.use(P.lamp); this.common(P.lamp); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); this.quads(L.glow, table, -1); gl.disable(gl.BLEND); }
     this.tracks(); gl.enable(gl.DEPTH_TEST);
-    if (this.shadows) { gl.bindFramebuffer(gl.FRAMEBUFFER, this.sun.fb); gl.viewport(0, 0, g.shadow, g.shadow); gl.clear(gl.DEPTH_BUFFER_BIT); this.use(P.shadow); gl.uniformMatrix4fv(P.shadow.u.uVP, false, this.svp); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.2, 1.5); this.drawModels(P.shadow, table, 1); if (this.cam.dist < 60) this.wires(table, L, this.svp); gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.DEPTH_TEST); this.full(P.low, this.low, null, x => gl.uniform2f(x.uPx, 1 / 512, 1 / 512)); gl.enable(gl.DEPTH_TEST); }
+    if (this.shadows) { gl.bindFramebuffer(gl.FRAMEBUFFER, this.sun.fb); gl.viewport(0, 0, g.shadow, g.shadow); gl.clear(gl.DEPTH_BUFFER_BIT); this.use(P.shadow); this.common(P.shadow); gl.uniformMatrix4fv(P.shadow.u.uVP, false, this.svp); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.2, 1.5); this.drawModels(P.shadow, table, 1); if (this.cam.dist < 60) this.wires(table, L, this.svp); gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.DEPTH_TEST); this.full(P.low, this.low, null, x => gl.uniform2f(x.uPx, 1 / 512, 1 / 512)); gl.enable(gl.DEPTH_TEST); }
     const pools = this.wet(r); if (g.mirror) { gl.bindFramebuffer(gl.FRAMEBUFFER, this.mir.fb); gl.viewport(0, 0, this.mir.w, this.mir.h); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); if (pools && this.cam.dist < 70) { const flip = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), eye = this.eye; this.use(P.mirror); this.eye = [eye[0], -eye[1], eye[2]]; this.common(P.mirror); this.eye = eye; gl.uniformMatrix4fv(P.mirror.u.uVP, false, mul(this.vp, flip)); this.drawModels(P.mirror, table, 2); gl.bindTexture(gl.TEXTURE_2D, this.mir.tex[0]); gl.generateMipmap(gl.TEXTURE_2D); } }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.ms.fb); gl.viewport(0, 0, W, H); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    this.use(P.mesh); this.common(P.mesh); this.drawModels(P.mesh, table, 0);
+    this.use(P.mesh); this.common(P.mesh); gl.uniform1f(P.mesh.u.uVeil, 0); this.drawModels(P.mesh, table, 0, 1);
+    // Whatever stands in front of the diver, his outline shows through it.
+    gl.uniform1f(P.mesh.u.uVeil, 1); gl.depthFunc(gl.GREATER); gl.depthMask(false); gl.enable(gl.BLEND); gl.blendColor(0, 0, 0, .90); gl.blendFuncSeparate(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA, gl.ONE, gl.ZERO); this.drawModels(P.mesh, table, 0, 2); gl.disable(gl.BLEND); gl.depthFunc(gl.LESS); gl.depthMask(true); gl.uniform1f(P.mesh.u.uVeil, 0); this.drawModels(P.mesh, table, 0, 2);
     this.use(P.ground); this.common(P.ground); const u = P.ground.u; if (this.sorted) gl.uniform4f(u.uRect, this.eye[0] - 850, this.eye[2] - 850, this.eye[0] + 850, this.eye[2] + 850); else gl.uniform4f(u.uRect, r[0] - 2, r[1] - 2, r[2] + 2, r[3] + 2); gl.uniform4f(u.uCursor, opt.cx, opt.cy, 0, 0); gl.uniform1f(u.uGrid, opt.grid ? 1 : 0); gl.uniform4f(u.uTrack, this.track[0] + .5, this.track[1] + .5, 31, 0); this.blank(); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     this.wires(table, L, this.vp);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.ms.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.scene.fb); gl.blitFramebuffer(0, 0, W, H, 0, 0, W, H, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST); gl.bindFramebuffer(gl.FRAMEBUFFER, this.ms.fb); gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);

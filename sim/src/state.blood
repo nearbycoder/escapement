@@ -66,6 +66,12 @@ pub const EV_DENY: u64 = 15
 pub const EV_CRAFT_FAIL: u64 = 16
 pub const EV_ESCAPED: u64 = 17
 pub const EV_ALT: u64 = 18
+pub const EV_BLOW: u64 = 19      // a tool lands: material (1 wood 2 stone 3 ore 4 wreck 5 building), hits left
+pub const EV_FELLED: u64 = 20    // a tree, coral or boulder breaks: its kind, and 1 when a building went over it
+pub const EV_POP: u64 = 21       // something harvested reaches the pack: item, how many
+pub const EV_FIRST: u64 = 22     // the first ever of an item
+pub const EV_BEST: u64 = 23      // a personal best: which, value
+pub const EV_SHIP: u64 = 24      // another ship has left: its number
 pub const EV_LIT: u64 = 25        // a fire catches: a building's kind, and which one
 
 pub struct Game {
@@ -87,9 +93,10 @@ pub struct Game {
     dirty_belt: bool, dirty_power: bool, dirty_fluid: bool, dirty_mods: bool
     world_rev: u64       // bumps when ground decoration changes, so the page rebuilds its static lists
     // Player
-    px: f64, py: f64, vx: f64, vy: f64, face: f64, stride: f64, walked: f64
+    px: f64, py: f64, vx: f64, vy: f64, face: f64, walked: f64
     inv: Vec<u64>, jobs: Vec<Job>
     mine_t: f64, mine_x: i64, mine_y: i64, mining: bool
+    me: Body, was: Body, falls: Vec<Fall>, pops: Vec<Pop>      // for the picture only: see diver.blood
     // Knowledge
     known: Vec<bool>, done: Vec<u64>, tprog: Vec<f64>, queue: Vec<u64>
     bonus: Vec<f64>, prod: Vec<f64>, ndone: u64, spent_core: u64, offer: Vec<u64>
@@ -145,8 +152,9 @@ pub fn new_game(seed: u64) -> Game {
         ghosts: [], clip: [], clip_w: 0, clip_h: 0, undo: [], redo: [], group: 0
         pnets: [], fnets: [], wires: [], flights: [], deliveries: 0
         dirty_belt: false, dirty_power: false, dirty_fluid: false, dirty_mods: false, world_rev: 1
-        px: 160.5, py: 160.5, vx: 0.0, vy: 0.0, face: 3.14159, stride: 0.0, walked: 0.0
+        px: 160.5, py: 160.5, vx: 0.0, vy: 0.0, face: 3.14159, walked: 0.0
         inv: zeros(NITEM), jobs: [], mine_t: 0.0, mine_x: 0, mine_y: 0, mining: false
+        me: new_body(160.5, 160.5), was: new_body(160.5, 160.5), falls: [], pops: []
         known: nots(nr), done: zeros(nt), tprog: zerof(nt), queue: [], bonus: zerof(NSTAT), prod: zerof(NITEM), ndone: 0
         spent_core: 0, offer: [], stage: 0, ark: zeros(8), launch_t: 0.0, escaped: false, escaped_at: 0, cradle: 0
         goal: 0, feats: nots(nf), opened: 0

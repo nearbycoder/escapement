@@ -1,0 +1,346 @@
+/// The diver: how he walks, works and stands, and what his work does to trees, stones and ore.
+/// Rules read `px` and `py`; everything in `Body` is for the picture and is never saved.
+namespace esc
+
+pub const IN_UP: u64 = 1
+pub const IN_DOWN: u64 = 2
+pub const IN_LEFT: u64 = 4
+pub const IN_RIGHT: u64 = 8
+
+const PI: f64 = 3.141592653589793
+const GIRTH: f64 = 0.27                      // half his width
+pub const HAND: f64 = 6.5                    // how far a pick reaches, in tiles
+const GAIT_WRAP: f64 = 201.06192982974676    // 64 pi: every part that turns with the gait comes round by then
+
+pub const POSE_NONE: u64 = 0
+pub const POSE_PICK: u64 = 1
+pub const POSE_WRENCH: u64 = 2
+pub const POSE_TORCH: u64 = 3
+pub const POSE_HOLD: u64 = 4
+pub const POSE_RIDE: u64 = 5
+
+// What a blow lands on.
+pub const M_WOOD: u64 = 1
+pub const M_STONE: u64 = 2
+pub const M_ORE: u64 = 3
+pub const M_WRECK: u64 = 4
+pub const M_BUILDING: u64 = 5
+
+@derive(Copy) pub struct Body {
+    x: f64, y: f64
+    yaw: f64, walk: f64, gait: f64, work: f64
+    tool: u64, grip: f64            // a pose, and how far into it he is
+    idle: f64, ride: f64            // seconds since he was last asked for anything; seconds carried by a belt without walking
+    cx: f64, cy: f64                // what a belt adds, tiles a second
+    rest: f64, hx: i64, hy: i64     // seconds since the last blow, and where it landed
+    hold: bool, ax: f64, ay: f64    // something in hand, and where it is pointed
+    nent: u64
+}
+/// Something felled that is still falling: a deco kind, where it stood, how big, which way it faced and which way it goes.
+@derive(Copy) pub struct Fall { k: u64, x: f64, y: f64, s: f64, yaw: f64, to: f64, t: f64 }
+/// Something harvested on its way to the pack.
+@derive(Copy) pub struct Pop { item: u64, n: u64, x: f64, y: f64, t: f64 }
+
+pub fn new_body(x: f64, y: f64) -> Body {
+    Body { x, y, yaw: PI, walk: 0.0, gait: 0.0, work: 0.0, tool: 0, grip: 0.0, idle: 0.0, ride: 0.0, cx: 0.0, cy: 0.0, rest: 9.0, hx: 0, hy: 0, hold: false, ax: x, ay: y, nent: 0 }
+}
+
+/// An angle between -pi and pi.
+pub fn wrap(a: f64) -> f64 { a - std.f64.floor(a / (2.0 * PI) + 0.5) * 2.0 * PI }
+/// The heading that looks from one place to another. 0 is north, a quarter turn is east.
+fn heading(ax: f64, ay: f64) -> f64 { std.f64.atan2(ax, 0.0 - ay) }
+
+// ---- Walking
+
+/// Where a tree, coral or boulder really stands on its tile, and how big it is. The picture uses the same numbers.
+pub fn deco_at(x: i64, y: i64, d: u64) -> (f64, f64, f64) {
+    let j = hash2(x, y, 13)
+    (x.to_f64() + 0.5 + (j - 0.5) * 0.4, y.to_f64() + 0.5 + (hash2(x, y, 31) - 0.5) * 0.4, if d <= 3 { 0.85 + 0.4 * j } else { 0.75 + 0.45 * j })
+}
+const ROCK_R: [f64; 3] = [0.40, 0.54, 0.27]
+
+fn solid(g: Game, tx: i64, ty: i64) -> bool {
+    if !inside(tx, ty) { return true }
+    let t = at(tx, ty)
+    if g.ground[t] >= T_BRINE { return true }
+    let o = g.occ[t]
+    if o == 0 { return false }
+    if o >= 1000000 { return true }
+    let c = g.db.kinds[g.ents[o - 1].kind].class
+    !(c == C_BELT || c == C_TUNNEL || c == C_SPLIT || c == C_PIPE || c == C_PTUN || c == C_INS || c == C_POLE || c == C_LAMP || c == C_CRADLE)
+}
+/// The deepest thing a round body at (x, y) is into: how to step out of it, and how deep it goes.
+fn contact(g: Game, x: f64, y: f64) -> (f64, f64, f64) {
+    let tx = std.f64.floor(x).to_i64()
+    let ty = std.f64.floor(y).to_i64()
+    let best = (0.0f64, 0.0f64, 0.0f64)
+    for j in (ty - 1)..=(ty + 1) {
+        for i in (tx - 1)..=(tx + 1) {
+            let ax = 0.0f64
+            let ay = 0.0f64
+            let r = GIRTH
+            if solid(g, i, j) {
+                ax = x - std.f64.clamp(x, i.to_f64(), i.to_f64() + 1.0)
+                ay = y - std.f64.clamp(y, j.to_f64(), j.to_f64() + 1.0)
+            } else {
+                let d = g.deco[at(i, j)].to_u64()
+                if d < 7 { continue }
+                let c = deco_at(i, j, d)
+                ax = x - c.0
+                ay = y - c.1
+                r = GIRTH + ROCK_R[d - 7] * c.2
+            }
+            let d = std.f64.sqrt(ax * ax + ay * ay)
+            if d >= r || r - d <= best.2 || d < 0.0001 { continue }
+            best = (ax / d * (r - d), ay / d * (r - d), r - d)
+        }
+    }
+    best
+}
+fn hits(g: Game, x: f64, y: f64) -> bool { solid(g, std.f64.floor(x).to_i64(), std.f64.floor(y).to_i64()) || contact(g, x, y).2 > 0.001 }
+
+/// Moves him, turning aside at corners and stopping at walls. True when something was in the way.
+fn shift(mut g: Game, mx: f64, my: f64) -> bool {
+    let x = std.f64.clamp(g.px + mx, 4.0, W.to_f64() - 4.0)
+    let y = std.f64.clamp(g.py + my, 4.0, H.to_f64() - 4.0)
+    let met = false
+    for _i in 0u64..4u64 {
+        let c = contact(g, x, y)
+        if c.2 <= 0.0001 { break }
+        met = true
+        x = x + c.0
+        y = y + c.1
+    }
+    // Wedged between two things, or through a thin one: stay put.
+    if met && hits(g, x, y) { return true }
+    g.px = x
+    g.py = y
+    met
+}
+/// Walking straight at something a doorway or a corner's width off: which way round it is clear.
+fn way_round(g: Game, ax: f64, ay: f64) -> f64 {
+    for s in [0.15f64, 0.3, 0.45, 0.6] {
+        for side in [1.0f64, -1.0] {
+            let x = g.px + ay * s * side
+            let y = g.py + ax * s * side
+            if !hits(g, x, y) && !hits(g, x + ax * 0.12, y + ay * 0.12) { return side }
+        }
+    }
+    0.0
+}
+/// Something was built on top of him: he slides out to the nearest free tile.
+fn escape_tile(mut g: Game) {
+    let tx = std.f64.floor(g.px).to_i64()
+    let ty = std.f64.floor(g.py).to_i64()
+    let bd = 1.0e9f64
+    let bx = 0.0f64
+    let by = 0.0f64
+    for j in -7i64..=7i64 { for i in -7i64..=7i64 {
+        if solid(g, tx + i, ty + j) { continue }
+        let ax = (tx + i).to_f64() + 0.5 - g.px
+        let ay = (ty + j).to_f64() + 0.5 - g.py
+        let d = ax * ax + ay * ay
+        if d < bd { bd = d; bx = ax; by = ay }
+    } }
+    if bd > 1.0e8 { return }
+    let d = std.f64.max(std.f64.sqrt(bd), 0.001)
+    let s = std.f64.min(d, 9.0 * DT)
+    g.px = g.px + bx / d * s
+    g.py = g.py + by / d * s
+}
+
+/// The belt under his boots, or none.
+fn belt_under(g: Game) -> (f64, f64) {
+    let o = who(g, std.f64.floor(g.px).to_i64(), std.f64.floor(g.py).to_i64())
+    if o == 0 || g.db.kinds[g.ents[o - 1].kind].class != C_BELT { return (0.0, 0.0) }
+    let e = g.ents[o - 1]
+    let s = g.belts[e.sub].spd.to_f64() * 60.0 / 256.0
+    (dx(e.d).to_f64() * s, dy(e.d).to_f64() * s)
+}
+
+fn step_player(mut g: Game, input: u64) {
+    let ax = (if (input & IN_RIGHT) != 0 { 1.0f64 } else { 0.0 }) - (if (input & IN_LEFT) != 0 { 1.0f64 } else { 0.0 })
+    let ay = (if (input & IN_DOWN) != 0 { 1.0f64 } else { 0.0 }) - (if (input & IN_UP) != 0 { 1.0f64 } else { 0.0 })
+    let len = std.f64.sqrt(ax * ax + ay * ay)
+    let top = 7.0 * (1.0 + g.bonus[S_WALK] / 100.0)
+    let spd = top
+    let tx = std.f64.floor(g.px).to_i64()
+    let ty = std.f64.floor(g.py).to_i64()
+    if inside(tx, ty) && g.deco[at(tx, ty)] > 0 && g.deco[at(tx, ty)] < 4 { spd = spd * 0.86 }
+    let wx = if len > 0.0 { ax / len * spd } else { 0.0 }
+    let wy = if len > 0.0 { ay / len * spd } else { 0.0 }
+    g.vx = g.vx + (wx - g.vx) * 0.22
+    g.vy = g.vy + (wy - g.vy) * 0.22
+    let ox = g.px
+    let oy = g.py
+    if solid(g, tx, ty) { escape_tile(mut g); g.vx = 0.0; g.vy = 0.0 }
+    else if shift(mut g, g.vx * DT, g.vy * DT) {
+        // Speed is what he really covered, so his legs stop when he does.
+        g.vx = (g.px - ox) / DT
+        g.vy = (g.py - oy) / DT
+        if (ax == 0.0) != (ay == 0.0) && std.f64.sqrt(g.vx * g.vx + g.vy * g.vy) < spd * 0.4 {
+            let side = way_round(g, ax, ay)
+            if side != 0.0 {
+                let _ = shift(mut g, ay * side * spd * 0.6 * DT, ax * side * spd * 0.6 * DT)
+                g.vx = (g.px - ox) / DT
+                g.vy = (g.py - oy) / DT
+            }
+        }
+    }
+    let far = std.f64.sqrt((g.px - ox) * (g.px - ox) + (g.py - oy) * (g.py - oy))
+    g.walked = g.walked + far
+    // Belts carry him, with a little give getting on and off.
+    let b = belt_under(g)
+    let riding = b.0 != 0.0 || b.1 != 0.0
+    let ease = if riding { 0.25 } else { 0.14 }
+    g.me.cx = g.me.cx + (b.0 - g.me.cx) * ease
+    g.me.cy = g.me.cy + (b.1 - g.me.cy) * ease
+    if std.f64.abs(g.me.cx) + std.f64.abs(g.me.cy) > 0.02 && shift(mut g, g.me.cx * DT, g.me.cy * DT) && !riding { g.me.cx = 0.0; g.me.cy = 0.0 }
+    carry_self(mut g, ax, ay, riding, far / DT, top)
+}
+
+/// How he looks while he does it: heading, gait, pose and patience.
+fn carry_self(mut g: Game, ax: f64, ay: f64, riding: bool, v: f64, top: f64) {
+    let m = g.me
+    m.x = g.px
+    m.y = g.py
+    let moving = ax != 0.0 || ay != 0.0
+    m.ride = if riding && !moving { m.ride + DT } else { 0.0 }
+    m.rest = m.rest + DT
+    let lx = m.ax - g.px
+    let ly = m.ay - g.py
+    let to = if g.mining { heading(g.mine_x.to_f64() + 0.5 - g.px, g.mine_y.to_f64() + 0.5 - g.py) }
+        else if moving { heading(ax, ay) }
+        else if m.ride > 0.25 { heading(m.cx, m.cy) }
+        else if m.hold && lx * lx + ly * ly > 0.4 { heading(lx, ly) }
+        else { m.yaw }
+    m.yaw = wrap(m.yaw + std.f64.clamp(wrap(to - m.yaw) * 0.3, -16.0 * DT, 16.0 * DT))
+    g.face = m.yaw
+    m.walk = m.walk + (std.f64.min(1.0, v / top) - m.walk) * 0.2
+    if v > 0.5 {
+        // Boots come down faster the faster he goes, but the stride lengthens too.
+        m.gait = m.gait + PI * (2.6 + 0.22 * v) * DT * std.f64.min(1.0, v / 1.5)
+        if m.gait > GAIT_WRAP { m.gait = m.gait - GAIT_WRAP }
+    } else { m.gait = m.gait + (std.f64.floor(m.gait / PI + 0.5) * PI - m.gait) * 0.3 }
+    // A pose is let go of before the next is taken up.
+    let kind = if g.mine_y >= 0 && inside(g.mine_x, g.mine_y) { g.occ[at(g.mine_x, g.mine_y)] } else { 0u64 }
+    let want = if g.mining { if kind >= 1000000 { POSE_TORCH } else if kind > 0 { POSE_WRENCH } else { POSE_PICK } }
+        else if m.rest < 0.22 && m.tool > 0 && m.tool <= POSE_TORCH { m.tool }
+        else if m.hold { POSE_HOLD } else if m.ride > 0.25 { POSE_RIDE } else { POSE_NONE }
+    if want != m.tool && m.grip > 0.0 { m.grip = std.f64.max(0.0, m.grip - DT * 11.0) }
+    else { m.tool = want; m.grip = if want == 0 { 0.0 } else { std.f64.min(1.0, m.grip + DT * 11.0) } }
+    if !g.mining {
+        if m.rest < 0.22 && m.tool <= POSE_TORCH { m.work = std.f64.min(0.3, m.work + DT * 1.4) }
+        else if m.tool == POSE_HOLD && m.work > 0.0 { m.work = m.work + DT * 5.0; if m.work >= 1.0 { m.work = 0.0 } }
+        else if m.grip <= 0.0 || m.tool != POSE_PICK { m.work = 0.0 }
+    }
+    // Setting something down is one small push of the hands.
+    if m.hold && g.nent > m.nent { m.work = 0.01 }
+    m.nent = g.nent
+    m.idle = if moving || g.mining || m.hold { 0.0 } else { m.idle + DT }
+    g.me = m
+    if g.falls.len() > 0 { for f in mut g.falls { f.t = f.t + DT }; g.falls.retain { f => f.t < 2.6 } }
+    if g.pops.len() > 0 {
+        for q in 0u64..g.pops.len() {
+            g.pops[q].t = g.pops[q].t + DT / 0.42
+            if g.pops[q].t >= 1.0 { emit(mut g, EV_POP, g.px, g.py, g.pops[q].item, g.pops[q].n) }
+        }
+        g.pops.retain { q => q.t < 1.0 }
+    }
+}
+
+// ---- Harvesting
+
+pub fn reach(g: Game) -> f64 { 12.0 + g.bonus[S_REACH] }
+/// Blows a second by hand.
+pub fn tempo(g: Game) -> f64 { 2.2 * (1.0 + g.bonus[S_HANDMINE] / 100.0) }
+/// Blows a plant or boulder takes.
+pub fn toughness(d: u64) -> u64 { if d == 0 { 0 } else if d <= 3 { 4 } else if d <= 6 { 2 } else { 6 } }
+
+fn pop(mut g: Game, item: u64, n: u64, x: f64, y: f64) {
+    if n == 0 { return }
+    if g.pops.len() < 24 { g.pops.push(Pop { item, n, x, y, t: 0.0 }) } else { emit(mut g, EV_POP, g.px, g.py, item, n) }
+}
+
+/// Clears a plant or boulder. `all` takes the lot at once, for building over it.
+pub fn harvest(mut g: Game, x: i64, y: i64, all: bool) {
+    let t = at(x, y)
+    let k = g.deco[t].to_u64()
+    if k == 0 { return }
+    let hits: u64 = if all { g.dhp[t].to_u64() } else { 1 }
+    let item = if k <= 3 { DRIFTWOOD } else { STONE }
+    let per: u64 = if k <= 6 { 1 } else { 3 }
+    let c = deco_at(x, y, k)
+    let got = inv_add(mut g, item, per * hits)
+    if got > 0 { note_made(mut g, item, got) }
+    if k > 6 && (all || g.dhp[t] % 2 == 0) { let n = inv_add(mut g, COAL, 1); if n > 0 { note_made(mut g, COAL, n); pop(mut g, COAL, n, c.0, c.1) } }
+    let left = g.dhp[t].to_u64() - hits
+    g.dhp[t] = left.to_u8()
+    emit(mut g, EV_BLOW, c.0, c.1, if k <= 3 { M_WOOD } else { M_STONE }, left)
+    emit(mut g, EV_MINE, x.to_f64() + 0.5, y.to_f64() + 0.5, item, got)
+    pop(mut g, item, got, c.0, c.1)
+    if left > 0 { return }
+    g.deco[t] = 0
+    g.world_rev = g.world_rev + 1
+    emit(mut g, EV_FELLED, c.0, c.1, k, if all { 1 } else { 0 })
+    if !all && g.falls.len() < 24 { g.falls.push(Fall { k, x: c.0, y: c.1, s: c.2, yaw: hash2(x, y, 13) * 41.0, to: heading(c.0 - g.px, c.1 - g.py), t: 0.0 }) }
+}
+
+/// Holding the mine button on a tile: ore, plants, wrecks, or dismantling a building.
+fn step_mine(mut g: Game, on: bool, x: i64, y: i64) {
+    let was = g.mining
+    g.mining = false
+    if !on || !inside(x, y) { g.mine_t = 0.0; return }
+    let ddx = x.to_f64() + 0.5 - g.px
+    let ddy = y.to_f64() + 0.5 - g.py
+    let far = std.f64.sqrt(ddx * ddx + ddy * ddy)
+    // The first blow of a hold starts half raised, so something happens at once. Clicking fast is no quicker than holding.
+    if !was || x != g.mine_x || y != g.mine_y { g.mine_t = if g.me.rest >= 0.45 { 0.55 } else { 0.0 }; g.mine_x = x; g.mine_y = y }
+    let t = at(x, y)
+    let o = g.occ[t]
+    if o >= 1000000 {
+        let w = o - 1000000
+        if far > HAND + 1.5 || g.wrecks[w].open { return }
+        if !was { g.mine_t = 0.0 }
+        g.mining = true
+        let old = (g.mine_t * 10.0).to_u64()
+        g.mine_t = g.mine_t + DT / 2.5
+        g.me.work = std.f64.min(g.mine_t, 0.999)
+        if (g.mine_t * 10.0).to_u64() != old { land(mut g, M_WRECK, 10 - std.num.min(10, (g.mine_t * 10.0).to_u64())) }
+        if g.mine_t >= 1.0 { g.mine_t = 0.0; g.mining = false; open_wreck(mut g, w) }
+        return
+    }
+    if o > 0 {
+        if far > reach(g) { return }
+        g.mining = true
+        g.mine_t = g.mine_t + DT / 0.18
+        g.me.work = std.f64.min(g.mine_t, 0.999)
+        if g.mine_t >= 1.0 { g.mine_t = 0.0; land(mut g, M_BUILDING, 0); g.group = g.group + 1; let _ = remove_area(mut g, x, y, x, y, true) }
+        return
+    }
+    let kind = g.ore[t].to_u64()
+    if far > HAND || (g.deco[t] == 0 && (kind == 0 || kind == SEEP.to_u64())) { return }
+    if g.deco[t] == 0 && inv_used(g) >= inv_slots(g) && g.inv[kind] % g.db.items[kind].stack == 0 { if g.tick % 60 == 0 { emit(mut g, EV_FULL, g.px, g.py, 0, 0) }; return }
+    g.mining = true
+    let speed = tempo(g)
+    g.mine_t = g.mine_t + DT * speed
+    // A powered pick strikes faster than an arm can be seen to swing, so past five a second the picture keeps its own time.
+    g.me.work = if speed <= 5.0 { std.f64.min(g.mine_t, 0.999) } else { let w = g.me.work + DT * 5.0; w - std.f64.floor(w) }
+    if g.mine_t < 1.0 { return }
+    g.mine_t = g.mine_t - 1.0
+    if speed <= 5.0 { g.me.work = 0.0 }
+    if g.deco[t] != 0 { g.me.rest = 0.0; g.me.hx = x; g.me.hy = y; harvest(mut g, x, y, false); return }
+    let n = inv_add(mut g, kind, 1)
+    if n == 0 { return }
+    note_made(mut g, kind, 1)
+    land(mut g, M_ORE, 1)
+    emit(mut g, EV_MINE, x.to_f64() + 0.5, y.to_f64() + 0.5, kind, 1)
+    pop(mut g, kind, 1, x.to_f64() + 0.5, y.to_f64() + 0.5)
+}
+/// A tool comes down on the tile being worked.
+fn land(mut g: Game, material: u64, left: u64) {
+    g.me.rest = 0.0
+    g.me.hx = g.mine_x
+    g.me.hy = g.mine_y
+    emit(mut g, EV_BLOW, g.mine_x.to_f64() + 0.5, g.mine_y.to_f64() + 0.5, material, left)
+}

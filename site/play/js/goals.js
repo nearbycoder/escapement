@@ -9,7 +9,7 @@ const SEAL = '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="19" fill="#8d6
 const wait = ms => new Promise(k => setTimeout(k, ms));
 
 export const Goals = Base => class extends Base {
-  goalReset() { this.run = (this.run || 0) + 1; this.due = []; this.owed = {}; this.paying = false; this.shown = null; this.mark = null; this.lag = [0, 0]; this.pin = null; this.falls = []; this.walked = new Set(); this.wk = null; for (const a of $('goal').getAnimations()) a.cancel(); }
+  goalReset() { this.run = (this.run || 0) + 1; this.due = []; this.owed = {}; this.paying = false; this.shown = null; this.mark = null; this.lag = [0, 0]; this.pin = null; this.keep = [350, 200]; this.falls = []; this.walked = new Set(); this.wk = null; for (const a of $('goal').getAnimations()) a.cancel(); }
   goalMake() {
     const p = $('pointer'); p.textContent = ''; const w = el('span', 'disc'); w.append(this.ic(0)); p.append(el('u'), w, el('b', 'num')); this.goalReset();
     addEventListener('keydown', e => { if (this.caps?.isConnected) { const n = this.G.actionOf(e.code) || { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[e.code]; if (n && !this.walked.has(n) && this.G.playing) { const c = this.caps.querySelector(`[data-k=${n}]`); if (c) { this.walked.add(n); c.classList.add('lit'); this.move(c, 'pop'); this.G.emit('ui', { what: 'tick', name: 'key' }); } } } });
@@ -75,12 +75,15 @@ export const Goals = Base => class extends Base {
   // A slow brass glow on the button the goal needs next.
   nudge(k) { const e = !k || this.open ? null : k.startsWith('bar') ? $('bar').children[+k.slice(3)] : document.querySelector(`#tools [data-tool=${k}]`); if (e === this.nudged) return; this.nudged?.classList.remove('nudge'); this.nudged = e; e?.classList.add('nudge'); }
 
+  // Out from under the goal card and the dials.
+  clear(x, y, W, k) { const [cw, ch] = this.keep; if (x < cw * k && y < ch * k) return y / ch > x / cw ? [x, ch * k] : [cw * k, y]; if (x > W - 260 * k && y < 270 * k) return y / 270 > (W - x) / 260 ? [x, 270 * k] : [W - 260 * k, y]; return [x, y]; }
+
   // ---- The marker, every frame. It stands over its place, or waits at the edge of the picture and points.
   pinFrame(t, dt) {
-    const G = this.G; if (t - (this.markT || 0) > 600) { this.markT = t; const m = this.seek(); if (m?.join() !== this.mark?.join()) { this.jump = !!this.mark && !!m; this.mark = m; } } const p = $('pointer'), m = this.mark; if (!m || G.cine || this.open) { if (!p.hidden) { p.hidden = true; this.pin = null; } return; }
-    const k = this.size, [sx, sy] = G.r.project(m[0], .5, m[1]), W = innerWidth, H = innerHeight, me = G.me, d = Math.hypot(m[0] - (me?.x ?? G.hud.px), m[1] - (me?.z ?? G.hud.py)), top = 74 * k, foot = H - 120 * k, side = 60 * k, on = sx > side && sx < W - side && sy > top && sy < foot; let x = sx, y = sy;
-    if (!on) { const cx = W / 2, cy = (top + foot) / 2, a = Math.atan2(sy - cy, sx - cx), q = Math.min((W / 2 - side) / Math.max(.001, Math.abs(Math.cos(a))), ((foot - top) / 2) / Math.max(.001, Math.abs(Math.sin(a)))); x = cx + Math.cos(a) * q; y = cy + Math.sin(a) * q; if (x < 350 * k && y < 200 * k) { if (y / 200 > x / 350) y = 200 * k; else x = 350 * k; } if (x > W - 260 * k && y < 270 * k) { if (y / 270 > (W - x) / 260) y = 270 * k; else x = W - 260 * k; } p.style.setProperty('--a', Math.atan2(sy - y, sx - x) * 57.3 + 90 + 'deg'); }
-    if (this.jump && this.pin) this.lag = [this.pin[0] - x, this.pin[1] - y]; this.jump = false; if (this.pin && on !== this.pin[2]) this.lag = [this.pin[0] - x, this.pin[1] - y]; const f = Math.exp(-11 * dt); this.lag[0] *= f; this.lag[1] *= f; x += this.lag[0]; y += this.lag[1]; this.pin = [x, y, on];
+    const G = this.G; if (t - (this.markT || 0) > 600) { this.markT = t; const e = $('goal'); this.keep = [e.offsetLeft + e.offsetWidth + 34, e.offsetTop + e.offsetHeight + 36]; const m = this.seek(); if (m?.join() !== this.mark?.join()) { this.jump = !!this.mark && !!m; this.mark = m; } } const p = $('pointer'), m = this.mark; if (!m || G.cine || this.open) { if (!p.hidden) { p.hidden = true; this.pin = null; } return; }
+    const k = this.size, [sx, sy] = G.r.project(m[0], .5, m[1]), W = innerWidth, H = innerHeight, me = G.me, d = Math.hypot(m[0] - (me?.x ?? G.hud.px), m[1] - (me?.z ?? G.hud.py)), top = 74 * k, foot = H - 120 * k, side = 60 * k, cw = this.keep[0] * k, ch = this.keep[1] * k, on = sx > side && sx < W - side && sy > top && sy < foot && !(sx < cw && sy < ch) && !(sx > W - 230 * k && sy < 270 * k); let x = sx, y = sy;
+    if (!on) { const cx = W / 2, cy = (top + foot) / 2, a = Math.atan2(sy - cy, sx - cx), q = Math.min((W / 2 - side) / Math.max(.001, Math.abs(Math.cos(a))), ((foot - top) / 2) / Math.max(.001, Math.abs(Math.sin(a)))); x = cx + Math.cos(a) * q; y = cy + Math.sin(a) * q; [x, y] = this.clear(x, y, W, k); p.style.setProperty('--a', Math.atan2(sy - y, sx - x) * 57.3 + 90 + 'deg'); }
+    if (this.jump && this.pin) this.lag = [this.pin[0] - x, this.pin[1] - y]; this.jump = false; if (this.pin && on !== this.pin[2]) this.lag = [this.pin[0] - x, this.pin[1] - y]; const f = Math.exp(-11 * dt); this.lag[0] *= f; this.lag[1] *= f; x += this.lag[0]; y += this.lag[1]; [x, y] = this.clear(x, y, W, k); this.pin = [x, y, on];
     p.hidden = false; p.style.transform = `translate(${x / k}px,${y / k}px)`; const c = (on ? 'near' : 'far') + (d < 3.6 ? ' here' : ''); if (p.className !== c) p.className = c; if (this.pIc !== m[2]) { this.pIc = m[2]; const i = p.children[1].firstChild; i.style.setProperty('--c', m[2] % 16); i.style.setProperty('--r', m[2] / 16 | 0); } const n = Math.round(d) + ' m'; if (this.pN !== n) { this.pN = n; p.lastChild.textContent = n; }
   }
 };

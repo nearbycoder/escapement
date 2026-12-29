@@ -31,7 +31,7 @@ export const Study = Base => class extends Base {
   }
 
   // ---- Done. The ring closes, turns to brass and rings; the pill opens to show what it gave.
-  researched(i) { this.tree.dirty = true; this.G.refresh(); this.fetes.push(i); if (this.fetes.length > 3) { for (const j of this.fetes) { if (j.item) continue; const t = this.G.d.techs[j]; this.toast(t.name, this.effects(t).join(', '), this.techIcon(t), 0, 'learned'); } this.fetes = []; } }
+  researched(i) { this.tree.dirty = true; this.era2 = undefined; this.G.refresh(); this.fetes.push(i); if (this.fetes.length > 3) { for (const j of this.fetes) { if (j.item) continue; const t = this.G.d.techs[j]; this.toast(t.name, this.effects(t).join(', '), this.techIcon(t), 0, 'learned'); } this.fetes = []; } }
   async feteShow(i) {
     const G = this.G, it = i.item && G.item(i.item), t = it ? { name: `First ${it.name}`, key: '', desc: it.desc, unlocks: [], stat: [] } : G.d.techs[i], pic = it ? i.item : this.techIcon(t), b = $('study'), run = this.run, era = /_dial$/.test(t.key), wait = ms => new Promise(k => setTimeout(k, ms)), on = () => run === this.run; this.fete = 1; if (this.pick3) this.pick3.hidden = true; const fresh = b.hidden; b.hidden = false; b.className = 'done' + (era || it ? ' era' : ''); const [r, tx, nx] = b.children; nx.textContent = ''; nx.i = -2; nx.className = 'nx gone';
     if (fresh || this.studyKey !== 'run:' + i) this.face(pic, t.name, ''); r.style.setProperty('--p', 100); tx.lastChild.textContent = it ? 'Made here' : 'Studied'; await wait(260); if (!on()) return;

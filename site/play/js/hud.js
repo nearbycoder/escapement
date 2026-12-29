@@ -61,5 +61,5 @@ export function wireNotices(G) {
   G.on('feat', e => { const f = G.d.feats[e.a]; ui().toast(f.name, 'Complication earned. ' + f.hint, 0, 0, 'feat', () => { ui().ledTab = 3; ui().show('ledger'); }); });
   G.on('moonfall', () => ui().toast('Moonfall', 'Shards are coming down nearby. Walk over them.', 10)); G.on('shard', e => ui().tally(e.a || 10, e.b || 1)); G.on('first', e => ui().first(e.a, e));
   G.on('core', () => ui().toast('A memory core', 'It holds another way to make something. Click to decode it.', 67, 0, '', () => { if (G.has(67)) ui().decode(); })); G.on('full', () => ui().say('Your pack is full')); G.on('stalled', e => ui().say(`Stopped crafting. Not enough ${item(e.b)?.name || 'parts'}.`));
-  G.on('alternate', e => ui().toast('Alternate learned', G.d.recipes[e.a].name, G.d.recipes[e.a].out[0]?.[0])); G.on('removed', e => ui().lift(e)); G.on('taken', e => ui().took(e)); G.on('fed', e => ui().fed(e)); G.on('hold', () => ui().hover(null));
+  G.on('alternate', e => ui().toast('Alternate learned', G.d.recipes[e.a].name, G.d.recipes[e.a].out[0]?.[0])); G.on('removed', e => ui().lift(e)); G.on('taken', e => { ui().took(e); ui().quickSeen = (ui().quickSeen || 0) + 1; }); G.on('fed', e => ui().fed(e)); G.on('hold', () => ui().hover(null));
 }

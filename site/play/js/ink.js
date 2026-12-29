@@ -11,14 +11,14 @@ export const hex = s => { let c = hexes.get(s); if (!c) { const n = parseInt(s.s
 // iP: place in the drawing, then an offset in pixels. iQ: half size in the drawing, then half size in pixels (a line: far end, width px, width in the drawing).
 const VS = HEAD + `
 layout(location=0) in vec4 iP; layout(location=1) in vec4 iQ; layout(location=2) in vec4 iR; layout(location=3) in vec4 iU; layout(location=4) in vec4 iC; layout(location=5) in vec4 iD;
-uniform vec4 uV; uniform vec2 uS;
+uniform vec4 uV; uniform vec2 uS; uniform float uF;
 out vec2 vL; flat out vec2 vH; flat out vec4 vR, vU, vC, vD; flat out float vA;
 void main(){
   vec2 q=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1., c=iP.xy*uV.z+uV.xy+iP.zw, h, x=vec2(cos(iR.y),sin(iR.y)); int k=int(iR.x);
   if(k==4){ vec2 e=iQ.xy*uV.z+uV.xy+iP.zw, d=e-c; float l=length(d); x=l>0.?d/l:vec2(1.,0.); h=vec2(l*.5+iU.y,(iQ.z+iQ.w*uV.z)*.5); c=(c+e)*.5; }
   else h=iQ.xy*uV.z+iQ.zw;
   if(k==5) x=vec2(1.,0.);
-  float pad=k==3||k==8?0.:1.5+(k==4?0.:k==5?h.x*.07:0.); vec2 g=h+pad; vL=q*g; vH=h; vR=iR; vU=iU; vC=iC; vD=iD; vA=iR.y;
+  float pad=k==3||k==8?0.:1.5+(k==4?0.:k==5?h.x*.07:0.); vec2 g=h+pad; vL=q*g; vH=h; vR=iR; vU=iU; vC=iC; vD=iD; vA=iR.y; if(k==4&&iU.z>0.) vR.zw=vec2(iR.z,mod(iR.w*uF,iR.z))*uV.z;
   vec2 p=c+mat2(x,vec2(-x.y,x.x))*vL;
   gl_Position=iC.a+iD.a<=0.?vec4(2.,2.,2.,1.):vec4((p/uS*2.-1.)*vec2(1.,-1.),0.,1.);
 }`;
@@ -42,7 +42,7 @@ void paint(){ int k=int(vR.x); vec2 p=vL; float r=length(p), an=atan(p.y,p.x);
   if(k==2){ vec2 u=mix(vU.xy,vU.zw,p/vH*.5+.5); if(any(greaterThan(abs(p),vH))) discard; vec4 t=texture(uIcons,u); float g=dot(t.rgb,vec3(.3,.6,.1)); t.rgb=mix(vec3(g)*vC.rgb,t.rgb*vC.rgb,vR.z); o=t*vC.a; return; }
   if(k==3){ vec2 t=texture(uWords,mix(vU.xy,vU.zw,p/vH*.5+.5)).rg; o=over(ink(vD.rgb,min(1.,t.g*1.15)*vD.a),ink(vC.rgb,t.r*vC.a)); return; }
   if(k==10){ vec4 t=texture(uArt,mix(vU.xy,vU.zw,p/vH*.5+.5)); if(any(greaterThan(abs(p),vH))) discard; t.rgb*=vC.rgb; o=t*vC.a; return; }
-  if(k==4){ float a=cov(abs(p.y)-vH.y)*cov(abs(p.x)-vH.x-.35); if(vR.z>0.){ float s=p.x+vH.x-vR.w; a*=clamp(.5+(abs(fract(s/vR.z)-.5)*vR.z-vR.z*(.5-vU.x*.5))*-uD,0.,1.); }
+  if(k==4){ float a=cov(abs(p.y)-vH.y)*cov(abs(p.x)-vH.x-.35); if(vR.z>0.){ float s=p.x+vH.x-vR.w; float on=clamp(.5+(abs(fract(s/vR.z)-.5)*vR.z-vR.z*(.5-vU.x*.5))*-uD,0.,1.); a*=vU.z>0.?mix(vU.x,on,smoothstep(2.5,6.,vR.z)):on; }
     vec4 b=ink(vC.rgb,vC.a*a); if(vD.a>0.) b=over(b,ink(vD.rgb,vD.a*a*cov(abs(p.y)-vH.y*.42))); o=b; return; }
   if(k==5){ // a wheel: vR.z teeth, vR.w spokes, vU.x root of the teeth, vU.y inside of the rim, vU.z hub, vU.w shape of the teeth (0 square cut, 1 raked like an escape wheel)
     float R=vH.x, q=r/R, a=an-vA, n=vR.z, t=fract(a*n/6.2831853); float up=vU.w>.5?smoothstep(.0,.62,t)*(1.-smoothstep(.86,.98,t)):smoothstep(.12,.34,t)*(1.-smoothstep(.66,.88,t));
@@ -68,7 +68,7 @@ void paint(){ int k=int(vR.x); vec2 p=vL; float r=length(p), an=atan(p.y,p.x);
     vec2 q=p/vH; float y=q.x, w=.86*sqrt(max(0.,1.-pow(abs(y),2.6)))*(1.-.18*y), d=(abs(q.y)-w)*vH.y, gap=abs(y-.12+.16*sin(q.y*7.))-.075; d=max(d,-gap*vH.x); float A=cov(d), e=cov(d+1.4); float rib=cov((abs(fract(y*7.+.5)-.5)/7.*vH.x)-.55); float keel=cov(abs(p.y)-.7);
     vec3 c=mix(vD.rgb,vC.rgb,max(max(1.-e,rib*.75),keel)); o=ink(c,A*vC.a); return; }
   if(k==13){ // a building in ink: outline, wash, and a hatched shadow side
-    float d=box(p,vH,vR.z), A=cov(d), e=cov(-d-vR.w), h=fract((p.x+p.y)/max(3.2,vU.x)); float s=smoothstep(.05,.45,(p.x/vH.x+p.y/vH.y)*.5+.12); float hat=clamp((abs(h-.5)-.33)*max(3.2,vU.x)*uD+.5,0.,1.)*s*vU.y; vec3 c=mix(vC.rgb,vD.rgb,max(hat*.8,1.-e)); o=ink(c,A*mix(vC.a,vD.a,max(hat*.6,1.-e))); return; }
+    float d=box(p,vH,vR.z), A=cov(d), e=cov(-d-vR.w), h=fract((p.x+p.y)/max(3.2,vU.x)); float s=smoothstep(.05,.45,(p.x/vH.x+p.y/vH.y)*.5+.12); float hat=clamp((abs(h-.5)-.33)*max(3.2,vU.x)*uD+.5,0.,1.)*s*vU.y; vec3 c=mix(vC.rgb*(1.12-.22*(p.y/vH.y*.5+.5)),vD.rgb,max(hat*.7,e)); o=ink(c,A*mix(vC.a,vD.a,max(hat*.6,e))); return; }
   o=vec4(1.,0.,1.,1.);
 }`;
 
@@ -89,6 +89,8 @@ export class Layer {
   ring(x, y, dx, dy, w, pw, thick, c, ca = 1) { this.add(K.disc, x, y, dx, dy, w, w, pw, pw, 0, thick, 0, 0, 0, 0, 0, c, ca, c, 0); }
   glow(x, y, dx, dy, w, pw, c, ca = 1, hole = 0, solid = 0) { this.add(K.glow, x, y, dx, dy, w, w, pw, pw, 0, hole, solid, 0, 0, 0, 0, c, ca, c, 0); }
   line(x0, y0, x1, y1, px, w, c, ca = 1, dash = 0, phase = 0, on = .5, d = c, da = 0, dx = 0, dy = 0) { this.add(K.line, x0, y0, dx, dy, x1, y1, px, w, 0, dash, phase, on, 0, 0, 0, c, ca, d, da); }
+  // Dashes that belong to the drawing and run along it: every `gap` units, `speed` units a second.
+  flow(x0, y0, x1, y1, w, c, gap, speed, on = .5, ca = 1) { this.add(K.line, x0, y0, 0, 0, x1, y1, 0, w, 0, gap, speed, on, 0, 1, 0, c, ca, c, 0); }
   icon(i, x, y, dx, dy, w, pw, a = 1, colour = 1, tint = WHITE) { const c = i % 16, r = i / 16 | 0, e = .004; this.add(K.icon, x, y, dx, dy, w, w, pw, pw, 0, colour, 0, (c + e) / 16, (r + e) / 14, (c + 1 - e) / 16, (r + 1 - e) / 14, tint, a, tint, 0); }
   // A word made by ink.word. Sizes are its own, times k.
   word(w, x, y, dx, dy, c, ca = 1, d = WHITE, da = 0, rot = 0, k = 1) { if (!w) return; const D = this.ink.dpr; if (this.ink.still && !rot && k === 1) { const v = this.ink.view; dx = Math.round((x * v[2] + v[0] + dx - w.w / 2) * D) / D + w.w / 2 - x * v[2] - v[0]; dy = Math.round((y * v[2] + v[1] + dy - w.h / 2) * D) / D + w.h / 2 - y * v[2] - v[1]; } this.add(K.word, x, y, dx, dy, 0, 0, w.w / 2 * k, w.h / 2 * k, rot, 0, 0, w.u0, w.v0, w.u1, w.v1, c, ca, d, da); }
@@ -105,7 +107,7 @@ export class Ink {
   static one() { if (!Ink.it || Ink.it.lost) Ink.it = new Ink(); return Ink.it; }
   constructor() {
     const c = this.canvas = document.createElement('canvas'), gl = this.gl = c.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' }); if (!gl) throw Error('no second canvas');
-    c.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; }); this.view = new Float32Array([0, 0, 1, 1]); this.light = [-.55, -.83]; this.words = new Map(); this.backs = {}; this.still = true; this.dpr = 1;
+    c.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; }); this.view = new Float32Array([0, 0, 1, 1]); this.light = [-.55, -.83]; this.words = new Map(); this.backs = {}; this.still = true; this.dpr = 1; this.flow = 0;
     this.p = this.program(VS, FS); this.empty = gl.createVertexArray(); this.scratch = document.createElement('canvas'); this.sg = this.scratch.getContext('2d', { willReadFrequently: true });
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); this.tIcons = this.texture(null, true); this.tArt = this.texture(null, true); this.sheet();
   }
@@ -113,8 +115,8 @@ export class Ink {
   texture(src, mips, near) { const gl = this.gl, t = gl.createTexture(); this.fill(t, src, mips, near); return t; }
   fill(t, src, mips, near) { const gl = this.gl; gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); if (src) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); if (mips && src) gl.generateMipmap(gl.TEXTURE_2D); this.wrap(mips && src ? gl.LINEAR_MIPMAP_LINEAR : near ? gl.NEAREST : gl.LINEAR, near ? gl.NEAREST : gl.LINEAR); }
   wrap(min, mag) { const gl = this.gl; for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, min], [gl.TEXTURE_MAG_FILTER, mag], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); }
-  // A plain table of numbers for a background shader, n bytes a cell.
-  table(t, w, h, bytes, n = 4, near) { const gl = this.gl; t ??= gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); const f = n === 1 ? [gl.R8, gl.RED] : [gl.RGBA8, gl.RGBA]; gl.texImage2D(gl.TEXTURE_2D, 0, f[0], w, h, 0, f[1], gl.UNSIGNED_BYTE, bytes); this.wrap(near ? gl.NEAREST : gl.LINEAR, near ? gl.NEAREST : gl.LINEAR); return t; }
+  // A plain table of numbers for a background shader: n bytes a cell, or 'f' for one real number.
+  table(t, w, h, bytes, n = 4, near) { const gl = this.gl; t ??= gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); const f = n === 'f' ? [gl.R16F, gl.RED, gl.FLOAT] : n === 1 ? [gl.R8, gl.RED, gl.UNSIGNED_BYTE] : [gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE]; gl.texImage2D(gl.TEXTURE_2D, 0, f[0], w, h, 0, f[1], f[2], bytes); this.wrap(near ? gl.NEAREST : gl.LINEAR, near ? gl.NEAREST : gl.LINEAR); return t; }
   icons(c) { if (this.iconSrc === c) return; this.iconSrc = c; this.fill(this.tIcons, c, true); }
 
   // Words are drawn once and kept: letters in red, the halo round them in green.
@@ -129,14 +131,14 @@ export class Ink {
     w = { u0: this.wx / WORDS, v0: this.wy / WORDS, u1: (this.wx + W) / WORDS, v1: (this.wy + H) / WORDS, w: W / D, h: H / D, tw: tw / D, th: (lh * (L.length - 1) + size * D) / D, n: L.length }; this.wx += W + 1; this.wh = Math.max(this.wh, H); this.words.set(key, w); return w;
   }
 
-  // Fits the canvas to its place on the page. Returns true if it changed size.
-  fit(w, h, most = 2) { const k = Math.min(most, devicePixelRatio || 1), W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k)); this.w = w; this.h = h; if (this.dpr !== k) { this.dpr = k; this.sheet(); } if (this.canvas.width === W && this.canvas.height === H) return false; this.canvas.width = W; this.canvas.height = H; return true; }
+  // Fits the canvas to its place on the page, which may itself be shown larger. Returns true if it changed size.
+  fit(w, h, most = 2, by = 0) { const r = by || (this.canvas.isConnected && this.canvas.getBoundingClientRect().width / w) || 1, k = Math.min(most, (devicePixelRatio || 1) * r), W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k)); this.w = w; this.h = h; if (this.dpr !== k) { this.dpr = k; this.sheet(); } if (this.canvas.width === W && this.canvas.height === H) return false; this.canvas.width = W; this.canvas.height = H; return true; }
   begin() { const gl = this.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, this.canvas.width, this.canvas.height); gl.disable(gl.BLEND); }
   back(name, fs, set) { const gl = this.gl, q = this.backs[name] ??= this.program(QUAD, HEAD + METAL + fs), u = q.u; gl.useProgram(q.p); gl.uniform4fv(u.uV, this.view); gl.uniform2f(u.uS, this.w, this.h); if (u.uD) gl.uniform1f(u.uD, this.dpr); if (u.uL) gl.uniform2fv(u.uL, this.light); set(gl, u); gl.bindVertexArray(this.empty); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
   bind(unit, t) { const gl = this.gl; gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.activeTexture(gl.TEXTURE0); }
   draw(L, alpha = 1, view = this.view) {
     if (!L.n) return; const gl = this.gl, u = this.p.u; gl.bindBuffer(gl.ARRAY_BUFFER, L.buf); if (L.dirty) { L.dirty = false; const f = L.a.subarray(0, L.n * N); if (L.cap < L.n) { L.cap = L.a.length / N; gl.bufferData(gl.ARRAY_BUFFER, L.a.byteLength, gl.DYNAMIC_DRAW); } gl.bufferSubData(gl.ARRAY_BUFFER, 0, f); }
-    gl.useProgram(this.p.p); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.uniform4fv(u.uV, view); gl.uniform2f(u.uS, this.w, this.h); gl.uniform1f(u.uD, this.dpr); gl.uniform1f(u.uA, alpha); gl.uniform2fv(u.uL, this.light); this.bind(0, this.tIcons); this.bind(1, this.tWords); this.bind(2, this.tArt); gl.uniform1i(u.uIcons, 0); gl.uniform1i(u.uWords, 1); gl.uniform1i(u.uArt, 2);
+    gl.useProgram(this.p.p); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.uniform4fv(u.uV, view); gl.uniform2f(u.uS, this.w, this.h); gl.uniform1f(u.uD, this.dpr); gl.uniform1f(u.uA, alpha); gl.uniform1f(u.uF, this.flow); gl.uniform2fv(u.uL, this.light); this.bind(0, this.tIcons); this.bind(1, this.tWords); this.bind(2, this.tArt); gl.uniform1i(u.uIcons, 0); gl.uniform1i(u.uWords, 1); gl.uniform1i(u.uArt, 2);
     gl.bindVertexArray(L.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, L.n); gl.bindVertexArray(null);
   }
 }
@@ -152,7 +154,7 @@ export class Throw {
   grab(sx, sy, t) { this.drag = { sx, sy, x: this.x, y: this.y, t, far: 0, log: [[t, sx, sy]] }; this.vx = this.vy = 0; this.trip = null; }
   pull(sx, sy, t) { const d = this.drag; if (!d) return false; d.far = Math.max(d.far, Math.hypot(sx - d.sx, sy - d.sy)); if (d.far > 4) { this.x = d.x - (sx - d.sx) / this.z; this.y = d.y - (sy - d.sy) / this.z; d.log.push([t, sx, sy]); while (d.log.length > 2 && t - d.log[0][0] > 90) d.log.shift(); } return d.far > 4; }
   let(t) { const d = this.drag; this.drag = null; if (!d) return 0; const a = d.log[0], b = d.log[d.log.length - 1], s = (b[0] - a[0]) / 1000; if (d.far > 4 && s > .01 && t - b[0] < 60) { this.vx = -(b[1] - a[1]) / s / this.z; this.vy = -(b[2] - a[2]) / s / this.z; } return d.far; }
-  wheel(sx, sy, k) { this.trip = null; this.zt = Math.max(this.min, Math.min(this.max, this.zt * k)); this.ax = [sx, sy]; this.vx = this.vy = 0; }
+  zoomBy(sx, sy, k) { this.trip = null; this.zt = Math.max(this.min, Math.min(this.max, this.zt * k)); this.ax = [sx, sy]; this.vx = this.vy = 0; }
   // Two fingers: what was under them stays under them.
   pinch(x0, y0, x1, y1, k) { const [wx, wy] = this.world(x0, y0); this.trip = null; this.z = this.zt = Math.max(this.min, Math.min(this.max, this.z * k)); this.x = wx - (x1 - this.cx) / this.z; this.y = wy - (y1 - this.cy) / this.z; }
   // Flies there: pulls back far enough to see both ends, then comes down.
@@ -170,10 +172,13 @@ export class Throw {
 
 // Hands a canvas to a view: drag, wheel, pinch, tap, and the other button (or a long press) for the second meaning.
 export function wire(c, v, { tap, alt, hover, wake }) {
-  const P = new Map(); let gap = null, hold = 0; const at = e => { const b = c.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; }, two = () => { const [a, b] = [...P.values()]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.hypot(a[0] - b[0], a[1] - b[1])]; };
+  const P = new Map(); let gap = null, hold = 0; const at = e => { const b = c.getBoundingClientRect(), k = c.clientWidth / b.width || 1; return [(e.clientX - b.left) * k, (e.clientY - b.top) * k]; }, two = () => { const [a, b] = [...P.values()]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.hypot(a[0] - b[0], a[1] - b[1])]; };
   c.onpointerdown = e => { const q = at(e); c.setPointerCapture?.(e.pointerId); P.set(e.pointerId, q); clearTimeout(hold); if (P.size === 2) { v.drag = null; gap = two(); } else if (P.size === 1) { v.grab(...q, e.timeStamp); v.drag.b = e.button; if (e.pointerType === 'touch') { hover?.(...q); hold = setTimeout(() => { if (v.drag && v.drag.far < 6) { v.drag = null; alt?.(...q); } }, 480); } } wake?.(); };
   c.onpointermove = e => { const q = at(e); if (P.has(e.pointerId)) P.set(e.pointerId, q); if (P.size === 2) { const t = two(); v.pinch(gap[0], gap[1], t[0], t[1], t[2] / Math.max(1, gap[2])); gap = t; } else if (v.drag) { if (v.pull(...q, e.timeStamp)) { clearTimeout(hold); hover?.(-1, -1); } } else hover?.(...q); wake?.(); };
   const up = e => { const was = P.size; P.delete(e.pointerId); clearTimeout(hold); if (was !== 1 || !v.drag) { v.drag = null; return; } const b = v.drag.b, far = v.let(e.timeStamp), q = at(e); if (e.type === 'pointerup' && far < 5) (b === 2 ? alt : b === 0 ? tap : null)?.(...q, e); wake?.(); };
   c.onpointerup = up; c.onpointercancel = up; c.onpointerleave = () => { if (!P.size) hover?.(-1, -1); };
-  c.onwheel = e => { e.preventDefault(); const d = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY; v.wheel(...at(e), Math.exp(-Math.max(-160, Math.min(160, d)) * (e.ctrlKey ? .011 : .0021))); wake?.(); };
+  c.onwheel = e => { e.preventDefault(); const d = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY; v.zoomBy(...at(e), Math.exp(-Math.max(-160, Math.min(160, d)) * (e.ctrlKey ? .011 : .0021))); wake?.(); };
 }
+// The small buttons in the corner of a drawing, engraved with one pen.
+const PEN = { in: 'M10 4v12M4 10h12', out: 'M4 10h12', me: 'M10 2v4M10 14v4M2 10h4M14 10h4M10 6a4 4 0 1 0 .01 0', all: 'M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4', keep: 'M10 3v9M6 9l4 4 4-4M3 16h14' };
+export function corner(list) { const z = document.createElement('div'); z.className = 'zoom'; for (const [pen, name, f] of list) { const b = document.createElement('button'); b.type = 'button'; b.dataset.tip = name; b.setAttribute('aria-label', name); b.innerHTML = `<svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${PEN[pen]}"/></svg>`; b.onclick = f; z.append(b); } return z; }

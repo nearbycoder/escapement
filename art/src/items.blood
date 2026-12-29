@@ -329,6 +329,8 @@ pub fn Model.sk_tile(mut m: Model, xf: bloodshot.Transform3D, w: f32, h: f32, d:
 pub fn Model.sk_turn(mut m: Model, xf: bloodshot.Transform3D, path: [bloodshot.Profile3D], near: u64, far: u64) {
     let n = m.sk_n(near, far)
     if n == 0 { return }
+    // Small castings pass for round with fewer sides; films keep them all.
+    if m.detail == 2 && n >= 12 && m.name.starts_with("item_") { n -= n / 8 }
     m.add(bloodshot.Mesh3D.lathe_profile(path, bloodshot.LatheOptions { segments: n.to_u32(), crease_deg: 38.0 }), xf)
 }
 /// Same with flat sides.
@@ -864,9 +866,9 @@ pub fn item(mut m: Model, id: str) {
             }
         }
         "stone" => m.it_heap(ink(0xA39C90, 0u8, 205u8), ink(0x8B857B, 0u8, 205u8), 0.35, SALT, ink(0xC6BFB2, 0u8, 205u8), 11, 14)
-        "coal" => m.it_heap(ink(0x24262B, 20u8, 78u8), ink(0x3F444F, 20u8, 66u8), 0.35, ink(0x2E3037, 20u8, 78u8), ink(0x5C6474, 20u8, 60u8), 23, 14)
-        "iron_ore" => m.it_heap(ink(0x5E7389, 60u8, 130u8), ink(0x7F96AC, 60u8, 120u8), 0.35, ink(0xB0532F, 20u8, 175u8), ink(0x9A6A58, 60u8, 150u8), 31, 14)
-        "copper_ore" => m.it_heap(ink(0xCF7440, 70u8, 120u8), ink(0xE79A62, 70u8, 110u8), 0.35, ink(0x3FA38A, 0u8, 150u8), ink(0x74A084, 70u8, 130u8), 47, 14)
+        "coal" => m.it_heap(ink(0x1D1F24, 0u8, 120u8).of(ROCK), ink(0x30343C, 60u8, 60u8), 0.40, ink(0x24262C, 0u8, 120u8).of(ROCK), ink(0x565E6C, 20u8, 60u8), 23, 14)
+        "iron_ore" => m.it_heap(ink(0x6A8199, 20u8, 170u8).of(ROCK), ink(0x8CA6BE, 150u8, 88u8), 0.35, ink(0xB9552E, 0u8, 190u8).of(ROCK), ink(0x9A6A58, 60u8, 150u8), 31, 14)
+        "copper_ore" => m.it_heap(ink(0xD67A44, 20u8, 170u8).of(ROCK), ink(0xEE9A5E, 190u8, 84u8), 0.35, ink(0x43AE92, 0u8, 150u8).of(ROCK), ink(0x74A084, 70u8, 130u8), 47, 14)
         "quartz" => {
             let clear = ink(0xF1EDF6, 0u8, 34u8)
             let lilac = ink(0xCFC5E2, 0u8, 40u8)
@@ -904,7 +906,7 @@ pub fn item(mut m: Model, id: str) {
         }
         "uranium_ore" => {
             let hot = Ink { rgb: 0xA8F04A, rough: 100u8, glow: 180u8 }
-            m.it_heap(ink(0x55613F, 0u8, 190u8), ink(0x6E7A55, 0u8, 190u8), 0.35, ink(0x3F4838, 0u8, 190u8), ink(0x8A9A5E, 0u8, 190u8), 71, 12)
+            m.it_heap(ink(0x5F6C46, 0u8, 190u8).of(ROCK), ink(0x76835A, 0u8, 190u8).of(ROCK), 0.35, ink(0x495340, 0u8, 190u8).of(ROCK), ink(0x8A9A5E, 0u8, 190u8), 71, 11)
             m.ink(hot)
             // Cubes of pitchblende glow where the rock has split.
             let c = [(v(0.004, 0.150, 0.026), 0.034f32), (v(-0.070, 0.108, 0.076), 0.032f32), (v(0.078, 0.092, 0.092), 0.028f32), (v(-0.028, 0.142, 0.048), 0.022f32), (v(0.092, 0.090, -0.050), 0.026f32), (v(-0.104, 0.080, 0.050), 0.018f32), (v(0.044, 0.108, 0.078), 0.018f32)]

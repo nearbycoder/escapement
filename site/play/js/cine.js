@@ -16,7 +16,7 @@ export function cut(ms = 420) { const r = reel; if (!r) return; reel = null; G.c
 function say(text) { if (text === said) return; said = text; const c = $('cine'); for (const p of c.querySelectorAll('.say')) { p.classList.add('out'); setTimeout(() => p.remove(), 350); } if (text) c.append(el('p', 'say', text)); }
 export const beat = name => G.emit('beat', { film: reel?.name, name }); // for the sound of a film: lamp, flash, wind, hush, fire, lift, clouds, moon, home
 // A film may move or hide what the works drew before the picture is taken.
-export function dress(f) { reel?.props?.(f); }
+export function cineProps(f) { reel?.props?.(f); }
 export function skip() { const r = reel; if (!r) return; if (r.skip) r.skip(); else if (r.tap) cut(350); }
 export function cineFrame(dt) {
   if (!G.cine) { if (reel) { reel = null; document.body.classList.remove('film'); $('cine').hidden = true; G.light = null; } return; } const r = reel; if (!r) return; if (G.skip) { G.skip = false; if (r.tap) return skip(); }

@@ -51,7 +51,13 @@ pub const G_WALK: u64 = 8
 pub const G_BUILT: u64 = 9
 pub const G_JEWEL: u64 = 10
 pub const G_DRONE: u64 = 11
-pub const G_HELD: u64 = 12
+pub const G_HELD: u64 = 12      // seconds a condition has held
+pub const G_FED: u64 = 13       // smelted from what a machine brought
+pub const G_DRILLS: u64 = 14    // different ores being dug
+pub const G_SHIPS: u64 = 15     // ships that have left
+pub const G_KEEL: u64 = 16      // stages of the second ship
+pub const G_KINDS: u64 = 17     // different things ever made
+pub const G_RIDE: u64 = 18      // tiles ridden on belts
 
 pub struct Goal { name: str, hint: str, what: u64, arg: u64, n: u64, reward: u64, rn: u64 }
 

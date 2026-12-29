@@ -201,6 +201,22 @@ pub fn generate(mut g: Game) {
             else if r > 0.9965 { g.deco[k] = 1 + t; g.dhp[k] = 4 }
         }
     }
+    // The first thing asked of anyone is wood, so two trees always stand a few steps from the landing. Hash only: the dice above stay as they fell.
+    let trees: u64 = 0
+    for y in 155i64..166 { for x in 155i64..166 { let ddx = x - 160; let ddy = y - 160; if g.deco[at(x, y)] > 0 && g.deco[at(x, y)] < 4 && ddx * ddx + ddy * ddy < 21 { trees = trees + 1 } } }
+    let i: i64 = 0
+    while trees < 2 && i < 60 {
+        let a = -1.9 + 2.4 * trees.to_f64() + (hash2(i, 5, s ^ 811) - 0.5) * (0.8 + i.to_f64() * 0.1)
+        let far = 3.3 + hash2(i, 9, s ^ 811)
+        let x = floor_i(160.5 + std.f64.cos(a) * far)
+        let y = floor_i(160.5 + std.f64.sin(a) * far)
+        let k = at(x, y)
+        i = i + 1
+        if g.ore[k] != 0 || g.ground[k] >= T_BRINE || g.occ[k] != 0 || g.deco[k] != 0 { continue }
+        g.deco[k] = 1 + (hash2(i, 3, s ^ 811) * 2.99).to_u8()
+        g.dhp[k] = 4
+        trees = trees + 1
+    }
     reveal(mut g)
 }
 

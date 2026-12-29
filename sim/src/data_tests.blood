@@ -72,5 +72,11 @@ test "the Ark can be finished: every part is craftable from raw ground using onl
     for i in 0u64..d.techs.len() { if !done[i] { let _ = dbg(d.techs[i].key.clone()) } }
     for i in 1u64..151u64 { if d.items[i].key.len() > 0 && !have[i] && i != MEMORY_CORE { let _ = dbg(d.items[i].key.clone()) } }
     assert stage == 6
+    // The last of the collecting complications asks for exactly what there is.
+    let made: u64 = 1          // memory cores come out of wrecks and ships
+    for i in 1u64..151u64 { if d.items[i].key.len() > 0 && have[i] && i != MEMORY_CORE { made = made + 1 } }
+    let most: u64 = 0
+    for f in d.feats { if f.what == G_KINDS { most = std.num.max(most, f.n) } }
+    assert most == made
     for i in 0u64..d.techs.len() { assert done[i] }
 }

@@ -82,6 +82,7 @@ fn data_json(g: Game, mut b: std.bytes.Bytes) {
     key(mut b, "stages"); b.push_byte(91u8)
     for s in g.db.stages { b.push_byte(123u8); text(mut b, "name", s.name); text(mut b, "desc", s.desc); list(mut b, "item", s.item); list(mut b, "n", s.n); close(mut b, 125u8); sep(mut b) }
     close(mut b, 93u8); sep(mut b)
+    key(mut b, "ships"); b.push_byte(91u8); for n in SHIPS { b.push_byte(34u8); b.push_str(n); b.push_str("\",") }; close(mut b, 93u8); sep(mut b)
     goals_json(mut b, "goals", g.db.goals)
     goals_json(mut b, "feats", g.db.feats)
     key(mut b, "fluids"); b.push_byte(91u8)
@@ -328,7 +329,7 @@ fn hud_json(g: Game, mut b: std.bytes.Bytes) {
         for j in 0u64..g.db.stages[g.stage].item.len() { need.push(ark_need(g, j)) }
         list(mut b, "arkNeed", need)
     }
-    real(mut b, "launch", g.launch_t); nat(mut b, "escaped", if g.escaped { 1 } else { 0 }); nat(mut b, "escapedAt", g.escaped_at)
+    real(mut b, "launch", g.launch_t); nat(mut b, "escaped", if g.escaped && g.stage < 6 { 1 } else { 0 }); nat(mut b, "era", eras(g)); nat(mut b, "escapedAt", g.escaped_at)
     list(mut b, "offer", g.offer)
     nat(mut b, "ghosts", g.ghosts.len()); nat(mut b, "built", g.nent); nat(mut b, "ndone", g.ndone); nat(mut b, "clip", g.clip.len()); nat(mut b, "clipW", g.clip_w.to_u64()); nat(mut b, "clipH", g.clip_h.to_u64())
     nat(mut b, "bp", g.bonus[S_BLUEPRINT].to_u64()); nat(mut b, "clock", 100 + g.bonus[S_CLOCK].to_u64()); nat(mut b, "oracle", g.bonus[S_ORACLE].to_u64()); nat(mut b, "magnet", g.bonus[S_MAGNET].to_u64())
@@ -338,7 +339,7 @@ fn hud_json(g: Game, mut b: std.bytes.Bytes) {
     key(mut b, "alarm"); b.push_byte(91u8)
     for a in g.alarms { row(mut b, [a.kind, a.n, a.x.to_u64(), a.y.to_u64(), a.arg]) }
     close(mut b, 93u8); sep(mut b)
-    nat(mut b, "redo", g.redo.len()); nat(mut b, "undo", g.undo.len()); nat(mut b, "ships", if g.escaped { 1 } else { 0 }); real(mut b, "tune", 2.2 * (1.0 + g.bonus[S_HANDMINE] / 100.0))
+    nat(mut b, "redo", g.redo.len()); nat(mut b, "undo", g.undo.len()); nat(mut b, "ships", g.past.ships.len()); real(mut b, "tune", 2.2 * (1.0 + g.bonus[S_HANDMINE] / 100.0))
     let t = if g.mining { at(g.mine_x, g.mine_y) } else { 0 }
     if g.mining && g.occ[t] == 0 && (g.deco[t] > 0 || g.ore[t] > 0) {
         let k = g.deco[t].to_u64()
@@ -462,7 +463,12 @@ fn stats_json(g: Game, mut b: std.bytes.Bytes) {
     close(mut b, 93u8); sep(mut b)
     real(mut b, "walked", g.walked); nat(mut b, "deliveries", g.deliveries); nat(mut b, "built", g.nent)
     power_json(g, mut b)
-    key(mut b, "best"); b.push_str("[],"); key(mut b, "ships"); b.push_str("[],")
+    key(mut b, "best"); b.push_byte(91u8)
+    for i in 0u64..NITEM { if g.past.best[i] > 0 { row(mut b, [i, g.past.best[i], g.past.best_at[i]]) } }
+    close(mut b, 93u8); sep(mut b)
+    key(mut b, "ships"); b.push_byte(91u8)
+    for i in 0u64..g.past.ships.len() { row(mut b, [i + 1, i, g.past.ships[i]]) }
+    close(mut b, 93u8); sep(mut b)
     close(mut b, 125u8)
 }
 /// Where power comes from and where it goes, by kind of building, and eight minutes of it.
@@ -684,7 +690,7 @@ fn act(mut g: Game, op: u64, a: i64, b: i64, c: i64, d: i64, e: i64) -> u64 {
         let i: u64 = 0
         while i < chain.len() && chain.len() < 60 {
             let p = chain[i]
-            if g.db.techs[p].era >= 3 && g.stage < g.db.techs[p].era - 2 { return 2 }
+            if g.db.techs[p].era >= 3 && eras(g) < g.db.techs[p].era - 2 { return 2 }
             for z in g.db.techs[p].prereq { if g.done[z] == 0 { chain.retain { w => w != z }; chain.push(z) } }
             i = i + 1
             if i > 400 { return 0 }

@@ -209,7 +209,10 @@ fn step_player(mut g: Game, input: u64) {
     let ease = if riding { 0.25 } else { 0.14 }
     g.me.cx = g.me.cx + (b.0 - g.me.cx) * ease
     g.me.cy = g.me.cy + (b.1 - g.me.cy) * ease
+    let fx = g.px
+    let fy = g.py
     if std.f64.abs(g.me.cx) + std.f64.abs(g.me.cy) > 0.02 && slide(mut g, g.me.cx * DT, g.me.cy * DT) && !riding { g.me.cx = 0.0; g.me.cy = 0.0 }
+    if riding { g.past.rode = g.past.rode + std.f64.sqrt((g.px - fx) * (g.px - fx) + (g.py - fy) * (g.py - fy)) }
     carry_self(mut g, ax, ay, riding, far / DT, top)
 }
 
@@ -334,7 +337,8 @@ fn step_mine(mut g: Game, on: bool, x: i64, y: i64) {
     }
     let kind = g.ore[t].to_u64()
     if far > HAND || (g.deco[t] == 0 && (kind == 0 || kind == SEEP.to_u64())) { return }
-    if g.deco[t] == 0 && inv_used(g) >= inv_slots(g) && g.inv[kind] % g.db.items[kind].stack == 0 { if g.tick % 60 == 0 { emit(mut g, EV_FULL, g.px, g.py, 0, 0) }; return }
+    let item = if g.deco[t] == 0 { kind } else if g.deco[t] <= 3 { DRIFTWOOD } else { STONE }
+    if inv_used(g) >= inv_slots(g) && g.inv[item] % g.db.items[item].stack == 0 { if g.tick % 60 == 0 { emit(mut g, EV_FULL, g.px, g.py, 0, 0) }; return }
     g.mining = true
     let speed = tempo(g)
     g.mine_t = g.mine_t + DT * speed

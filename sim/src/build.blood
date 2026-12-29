@@ -826,7 +826,7 @@ fn learned(g: Game, k: Kind) -> f64 {
     let s = if k.class == C_DRILL || k.class == C_PUMPJACK { S_MINE } else if k.class == C_LAB { S_LAB } else if k.class == C_CATCHER { S_MOON }
         else if k.class != C_CRAFT { return 1.0 }
         else if (k.cats & R_FURN) != 0 { S_FURN } else if (k.cats & R_ASM) != 0 { S_ASM } else if (k.cats & (R_CHEM | R_REFINE)) != 0 { S_CHEM } else { S_FINE }
-    1.0 + g.bonus[s] / 100.0
+    (1.0 + g.bonus[s] / 100.0) * haste(g)
 }
 /// Where a machine's speed comes from. Six factors whose product is the speed it runs at now:
 /// its own, research, jewels, metronomes, regulator, power.

@@ -412,6 +412,7 @@ pub fn paint(mut v: View, mut g: Game, q: Ask) {
     settle(mut g)
     for l in mut v.lists { l.clear() }
     let night = 1.0 - daylight(g)
+    g.past.view = [q.cx, q.cy, q.hw, q.hh]
     g.me.hold = q.mode == 1 || q.mode == 2
     if q.mode == 1 { let f = foot(g.db.kinds[q.kind], q.d); g.me.ax = q.x.to_f64() + f.0.to_f64() / 2.0; g.me.ay = q.y.to_f64() + f.1.to_f64() / 2.0 }
     if q.mode == 2 { g.me.ax = q.x.to_f64() + g.clip_w.to_f64() / 2.0; g.me.ay = q.y.to_f64() + g.clip_h.to_f64() / 2.0 }
@@ -514,7 +515,7 @@ pub fn paint(mut v: View, mut g: Game, q: Ask) {
         inst(mut v, 16, f.x, bob, f.y, a, 1.0, 1.0, 1.0, 1.0, g.tick.to_f64() * 0.9, 0.0, 1.0, 0.0)
         if f.leg == 1 { inst(mut v, ITEM_MODEL + f.item, f.x, bob - 0.3, f.y, a, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0) }
     }
-    if g.cradle > 0 && !g.escaped {
+    if g.cradle > 0 {
         let e = g.ents[g.cradle - 1]
         let lift = if g.launch_t > 8.0 { (g.launch_t - 8.0) * (g.launch_t - 8.0) * 0.55 } else { 0.0 }
         let shake: f64 = if g.launch_t > 5.0 { std.f64.sin(g.tick.to_f64() * 2.3) * 0.03 } else { 0.0 }
@@ -534,6 +535,7 @@ pub fn paint(mut v: View, mut g: Game, q: Ask) {
         }
         if g.launch_t > 6.0 { eight(mut v, L_GLOW, [e.x.to_f64() + 4.5, 0.5 + lift, e.y.to_f64() + 4.5, 22.0, 1.0, 0.62, 0.3, 0.5]) }
     }
+    // He is aboard the first. The others he waves off.
     if g.launch_t <= 0.0 || g.escaped { draw_diver(mut v, g, q, night) }
 }
 
@@ -590,6 +592,7 @@ fn draw_harvest(mut v: View, g: Game, q: Ask) {
     let hx = mix(g.was.x, g.me.x, q.alpha)
     let hz = mix(g.was.y, g.me.y, q.alpha)
     for p in g.pops {
+        if p.t < 0.0 { continue }
         let t = std.f64.min(1.0, p.t + q.alpha * DT / 0.42)
         let k = t * t * (3.0 - 2.0 * t)
         inst(mut v, ITEM_MODEL + p.item, mix(p.x, hx, k), 0.3 + 0.4 * k + 3.4 * t * (1.0 - t), mix(p.y, hz, k), t * 5.0 + p.x, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.7 - 1.0 * t * t, 0.0)

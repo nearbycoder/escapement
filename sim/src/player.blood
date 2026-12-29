@@ -1,4 +1,4 @@
-/// Hand crafting, drones, falling moonshards, the Ark, goals, and the tick that runs it all. The diver himself is in diver.blood.
+/// Hand crafting, drones, falling moonshards, the Ark, and the tick that runs it all. The diver himself is in diver.blood, goals and records in progress.blood.
 namespace esc
 
 fn open_wreck(mut g: Game, w: u64) {
@@ -7,11 +7,20 @@ fn open_wreck(mut g: Game, w: u64) {
     let far = w >= 3
     inv_force(mut g, MEMORY_CORE, 1)
     note_made(mut g, MEMORY_CORE, 1)
-    let era = std.num.min(g.stage + 1, 5)
-    inv_force(mut g, IRON_PLATE, 40 * era)
-    inv_force(mut g, 20, 20 * era)
-    if far { inv_force(mut g, 26, 30 * era); inv_force(mut g, 14, 10 * era) }
-    emit(mut g, EV_WRECK, g.wrecks[w].x.to_f64() + 2.5, g.wrecks[w].y.to_f64() + 1.5, w, 0)
+    let era = std.num.min(eras(g) + 1, 5)
+    let x = g.wrecks[w].x.to_f64() + 2.5
+    let y = g.wrecks[w].y.to_f64() + 1.5
+    emit(mut g, EV_WRECK, x, y, w, 0)
+    // Everything in the hold comes out one after another, and is named.
+    let hold: Vec<(u64, u64)> = [(IRON_PLATE, 40 * era), (20, 20 * era)]
+    if far { hold.push((26, 30 * era)); hold.push((14, 10 * era)) }
+    g.pops.push(Pop { item: MEMORY_CORE, n: 1, x, y, t: 0.0 })
+    let k: u64 = 0
+    for h in hold {
+        inv_force(mut g, h.0, h.1)
+        emit(mut g, EV_PICKUP, x, y, h.0, h.1)
+        for j in 0u64..4u64 { k = k + 1; g.pops.push(Pop { item: h.0, n: h.1 / 4, x: x + (hash2(k.to_i64(), 3, 5) - 0.5) * 3.0, y: y + (hash2(k.to_i64(), 7, 5) - 0.5) * 1.6, t: 0.0 - k.to_f64() * 0.17 }) }
+    }
 }
 
 /// Spends a memory core to draw three alternate recipes; the player keeps one.
@@ -157,7 +166,7 @@ fn step_ghosts(mut g: Game) {
 
 pub fn ark_need(g: Game, j: u64) -> u64 {
     let n = g.db.stages[g.stage].n[j].to_f64()
-    let cut = 1.0 - g.bonus[S_ARK] / 100.0
+    let cut = (1.0 - g.bonus[S_ARK] / 100.0) * heft(g)
     std.f64.ceil(n * cut).to_u64()
 }
 pub fn ark_room(g: Game, item: u64) -> u64 {
@@ -188,10 +197,10 @@ fn step_ark(mut g: Game) {
 }
 /// Starts the countdown once every stage is built.
 pub fn launch(mut g: Game) -> u64 {
-    if g.stage < 6 || g.launch_t > 0.0 || g.escaped || g.cradle == 0 { return 0 }
-    g.launch_t = 0.001
+    if g.stage < 6 || g.launch_t > 0.0 || g.cradle == 0 { return 0 }
+    g.launch_t = if g.escaped { 2.0 } else { 0.001 }          // the second time, everyone knows the drill
     let e = g.ents[g.cradle - 1]
-    emit(mut g, EV_LAUNCH, e.x.to_f64() + 4.5, e.y.to_f64() + 4.5, 0, 0)
+    emit(mut g, EV_LAUNCH, e.x.to_f64() + 4.5, e.y.to_f64() + 4.5, g.past.ships.len() + 1, 0)
     1
 }
 
@@ -201,15 +210,26 @@ fn step_moon(mut g: Game) {
     g.next_fall = g.next_fall - DT
     if g.next_fall <= 0.0 {
         g.next_fall = 300.0 + rnd(mut g) * 240.0
-        let n = 3 + rand(mut g) % 4 + g.stage
-        let a = rnd(mut g) * 6.28318
-        let d = 14.0 + rnd(mut g) * 22.0
-        let cx = g.px + std.f64.cos(a) * d
-        let cy = g.py + std.f64.sin(a) * d
+        let n = 3 + rand(mut g) % 4 + eras(g)
+        // Where the player is looking, or there is nothing to see. A little ahead of the middle, so the streaks cross the picture.
+        let v = g.past.view
+        let ax = v[0] - g.px
+        let ay = v[1] - g.py
+        if ax * ax + ay * ay > 1600.0 { v = [g.px, g.py, 20.0, 12.0] }
+        let cx = v[0] + (rnd(mut g) * 2.0 - 1.0) * std.f64.min(v[2] * 0.45, 10.0)
+        let cy = v[1] + (rnd(mut g) * 1.6 - 0.9) * std.f64.min(v[3] * 0.4, 5.0)
         emit(mut g, EV_METEOR, cx, cy, n, 0)
         for i in 0u64..n {
-            let x = std.f64.clamp(cx + rnd(mut g) * 14.0 - 7.0, 6.0, W.to_f64() - 6.0)
-            let y = std.f64.clamp(cy + rnd(mut g) * 14.0 - 7.0, 6.0, H.to_f64() - 6.0)
+            let x = 0.0f64
+            let y = 0.0f64
+            // On dry ground if there is any, and never on his head.
+            for _t in 0u64..8u64 {
+                x = std.f64.clamp(cx + rnd(mut g) * 11.0 - 5.5, 6.0, W.to_f64() - 6.0)
+                y = std.f64.clamp(cy + rnd(mut g) * 8.0 - 4.0, 6.0, H.to_f64() - 6.0)
+                let bx = x - g.px
+                let by = y - g.py
+                if g.ground[at(std.f64.floor(x).to_i64(), std.f64.floor(y).to_i64())] < T_BRINE && bx * bx + by * by > 6.0 { break }
+            }
             g.shards.push(Shard { x, y, n: 3 + rand(mut g) % 5, t: 3.0 + i.to_f64() * 0.5 + rnd(mut g) * 0.4 })
         }
     }
@@ -234,6 +254,12 @@ fn step_moon(mut g: Game) {
         inv_force(mut g, MOONSHARD, got)
         note_made(mut g, MOONSHARD, got)
         emit(mut g, EV_PICKUP, g.px, g.py, MOONSHARD, got)
+        // A piece of the Moon is worth studying while something is being studied.
+        if g.queue.len() > 0 {
+            let t = g.queue[0]
+            g.tprog[t] = g.tprog[t] + got.to_f64()
+            if g.tprog[t] >= tech_cost(g, t).to_f64() { finish_tech(mut g, t) }
+        }
         g.shards.retain { s => s.n > 0 }
     }
     if g.shards.len() > 60 { let keep: Vec<Shard> = g.shards.slice(20, g.shards.len()); g.shards = move keep }
@@ -323,48 +349,6 @@ fn near(px: f64, py: f64, e: Ent) -> bool {
     ax < 29.0 && ax > -29.0 && ay < 29.0 && ay > -29.0
 }
 
-// ---- Goals
-
-pub fn measure(g: Game, q: Goal) -> u64 {
-    if q.what == G_MADE { g.made[q.arg] }
-    else if q.what == G_PLACED {
-        // Better versions of a thing count too.
-        let a = q.arg
-        if a == BELT1 { g.placed[100] + g.placed[101] + g.placed[102] }
-        else if a == INS_BASIC { g.placed[107] + g.placed[108] + g.placed[109] + g.placed[110] + g.placed[111] }
-        else if a == INS_BURNER { g.placed[107] + g.placed[108] + g.placed[109] + g.placed[110] }
-        else if a == ASM1 { g.placed[126] + g.placed[127] + g.placed[128] }
-        else if a == BURNER_DRILL { g.placed[119] + g.placed[120] + g.placed[121] }
-        else { g.placed[a] }
-    }
-    else if q.what == G_TECH { if q.arg < g.done.len() { g.done[q.arg] } else { 0 } }
-    else if q.what == G_STAGE { g.stage + (if g.escaped { 1 } else { 0 }) }
-    else if q.what == G_RATE { rate(g, q.arg) }
-    else if q.what == G_POWER { ((if q.arg == 1 { g.power_made } else { g.power_rated }) / 1000.0).to_u64() }
-    else if q.what == G_TECHS { g.ndone }
-    else if q.what == G_WRECK { g.opened }
-    else if q.what == G_WALK { g.walked.to_u64() }
-    else if q.what == G_BUILT { g.nent }
-    else if q.what == G_DRONE { g.deliveries }
-    else if q.what == G_JEWEL { let n: u64 = 0; for e in g.ents { for j in 0u64..4u64 { if e.jw[j] > 0 { n = n + 1 } } }; n }
-    else { 0 }
-}
-
-fn step_goals(mut g: Game) {
-    if g.goal < g.db.goals.len() {
-        let v = measure(g, g.db.goals[g.goal])
-        if v >= g.db.goals[g.goal].n {
-            let r = g.db.goals[g.goal].reward
-            let n = g.db.goals[g.goal].rn
-            inv_force(mut g, r, n)
-            emit(mut g, EV_GOAL, g.px, g.py, g.goal, 0)
-            g.goal = g.goal + 1
-        }
-    }
-    let j = (g.tick / 30) % g.db.feats.len()
-    if !g.feats[j] && measure(g, g.db.feats[j]) >= g.db.feats[j].n { g.feats[j] = true; emit(mut g, EV_FEAT, g.px, g.py, j, 0) }
-}
-
 /// Settles any pending network changes. Called before a tick and before drawing.
 pub fn settle(mut g: Game) {
     if g.dirty_belt { rebuild_belts(mut g) }
@@ -398,9 +382,8 @@ pub fn tick(mut g: Game, input: u64, mine: bool, mx: i64, my: i64) {
     step_ghosts(mut g)
     step_moon(mut g)
     if g.tick % 10 == 0 { step_ark(mut g) }
+    if g.tick % 60 == 17 { step_poise(mut g); step_bests(mut g) }
+    if g.past.fresh.len() > 0 { let q: Vec<u64> = g.past.fresh.clone(); g.past.fresh.clear(); for i in q { step_first(mut g, i) } }
     if g.tick % 30 == 0 { step_goals(mut g); reveal(mut g) }
-    if g.launch_t > 0.0 && !g.escaped {
-        g.launch_t = g.launch_t + DT
-        if g.launch_t > 34.0 { g.escaped = true; g.escaped_at = g.tick; emit(mut g, EV_ESCAPED, g.px, g.py, 0, 0) }
-    }
+    step_launch(mut g)
 }

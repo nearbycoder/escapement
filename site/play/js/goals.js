@@ -2,7 +2,7 @@ import { $, el, fmt } from './util.js';
 import { ACTIONS } from './keys.js';
 // The goal card, what it pays, and the marker that shows where the next thing is.
 // What a goal measures, as data.blood numbers it.
-export const M = { MADE: 0, PLACED: 1, TECH: 2, STAGE: 3, RATE: 4, POWER: 5, WRECK: 7 };
+export const M = { MADE: 0, PLACED: 1, TECH: 2, STAGE: 3, RATE: 4, POWER: 5, WRECK: 7, FED: 13, DRILLS: 14, SHIPS: 15, KEEL: 16 };
 const FURN = [123, 124, 125], DRILLS = [119, 120, 121], POOL = 4, KELP = 7, SEEP = 19, HULL = 40, UNIT = { 4: ' a minute', 5: ' MW' };
 const LETTER = Object.fromEntries(ACTIONS.filter(a => /^Key/.test(a[2])).map(a => [a[2][3], a[0]]));
 const SEAL = '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="19" fill="#8d6825"/><circle cx="20" cy="19.4" r="17.6" fill="#dcb86c"/><circle cx="20" cy="20" r="14.4" fill="none" stroke="#8d6825" stroke-width="1.2" stroke-dasharray="1.2 2.1"/><path d="M12.6 20.6l5 5.2 9.6-11" fill="none" stroke="#5b4212" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.6 19.8l5 5.2 9.6-11" fill="none" stroke="#fff3cf" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" opacity=".8"/></svg>';

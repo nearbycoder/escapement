@@ -112,7 +112,7 @@ pub fn give_by(mut g: Game, i: u64, item: u64, n0: u64, hand: bool) -> u64 {
             g.ents[i].prog = 0.0
         }
         let r = g.db.recipes[g.ents[i].recipe]
-        for q in 0u64..r.nin { if r.in_id[q] == item { g.ents[i].inp[q] = g.ents[i].inp[q] + n; return n } }
+        for q in 0u64..r.nin { if r.in_id[q] == item { g.ents[i].inp[q] = g.ents[i].inp[q] + n; if !hand { g.ents[i].fed = e.fed + n }; return n } }
         0
     } else if class == C_LAB { g.ents[i].inp[item - DIAL0] = e.inp[item - DIAL0] + n; n }
     else if class == C_CHEST { let st = g.db.items[item].stack; chest_add(mut g.chests[e.sub], item, n, st) }
@@ -244,6 +244,7 @@ fn step_craft(mut g: Game, i: u64) {
         }
         for q in 0u64..r.nfout { g.ents[i].fout[q] = g.ents[i].fout[q] + r.fout_n[q] * (1 + extra).to_f64() }
         g.ents[i].made = g.ents[i].made + 1 + extra
+        if g.ents[i].fed > 0 && r.cat == R_FURN { g.ents[i].fed = g.ents[i].fed - 1; g.past.fed = g.past.fed + 1 }
         if !start_craft(mut g, i, r) { g.ents[i].prog = 0.0; return }
     }
 }
@@ -497,7 +498,7 @@ pub fn tech_state(g: Game, t: u64) -> u64 {
     if g.done[t] > 0 && !g.db.techs[t].repeat { return 1 }
     for p in g.db.techs[t].prereq { if g.done[p] == 0 { return 2 } }
     let era = g.db.techs[t].era
-    if era >= 3 && g.stage < era - 2 { return 3 }
+    if era >= 3 && eras(g) < era - 2 { return 3 }
     0
 }
 

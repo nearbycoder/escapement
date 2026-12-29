@@ -60,4 +60,4 @@ function ending() {
   const d = el('div', 'end'), i = el('div'); d.append(i); c.append(d); i.append(el('h2', '', 'You left on time.'), el('p', '', `Escape velocity after ${clock(h.escapedAt / 60)}.`), el('p', '', `${h.built} machines still turning on an empty seabed. ${h.ndone} things learned. ${top ? fmt(top[3]) + ' ' + G.item(top[0]).name.toLowerCase() + ' made.' : ''}`));
   const b = el('button', 'btn', 'Keep building'), q = el('button', 'btn', 'Back to the title'); i.append(b, q); const done = () => { cut(); G.snd.music('music_day'); }; b.onclick = () => { done(); $('hud').hidden = false; }; q.onclick = () => { done(); G.toTitle(); }; G.save(undefined, true);
 }
-export function wireCine() { wireSkip(); G.on('begin', e => { if (e.fresh) opening(); }); G.on('launch', launch); G.on('escaped', ending); }
+export function wireCine() { wireSkip(); G.on('begin', e => { if (e.fresh) opening(); }); G.on('launch', () => { if (!G.hud.ships) launch(); }); G.on('escaped', ending); }

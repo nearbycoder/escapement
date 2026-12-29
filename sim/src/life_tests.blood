@@ -1,0 +1,175 @@
+namespace esc
+
+fn count_ev(g: Game, k: u64) -> u64 { let n: u64 = 0; for e in g.events { if e.k == k { n = n + 1 } }; n }
+
+test "corners turn him aside, and no machine ever holds him" {
+    let g = lab_world(true)
+    // A yard of assemblers with one-tile lanes, a boulder in the middle.
+    for y in 0i64..4i64 { for x in 0i64..4i64 { let _ = add(mut g, b(ASM1, 40 + x * 4, 40 + y * 4, 0)) } }
+    g.deco[at(47, 47)] = 8
+    g.dhp[at(47, 47)] = 6
+    // Straight at a corner, a quarter tile in: he slips round and carries on.
+    g.px = 38.0
+    g.py = 42.8
+    for _i in 0..180 { tick(mut g, IN_RIGHT, false, 0, 0) }
+    assert g.px > 45.0
+    // Blunder about for a minute. He is never inside anything, and never stuck for good.
+    g.px = 43.5
+    g.py = 43.5
+    let far = 0.0f64
+    for i in 0i64..120i64 {
+        let x = g.px
+        let y = g.py
+        let way = (hash2(i, 1, 77) * 255.9).to_u64()
+        for _j in 0..30 { tick(mut g, IN_HEAD | (way << 8) | (255 << 16), false, 0, 0); assert !solid(g, std.f64.floor(g.px).to_i64(), std.f64.floor(g.py).to_i64()) }
+        far = far + std.f64.abs(g.px - x) + std.f64.abs(g.py - y)
+        if g.px < 30.0 || g.px > 66.0 || g.py < 30.0 || g.py > 66.0 { g.px = 43.5; g.py = 43.5 }
+    }
+    assert far > 100.0
+    // Something built on top of him lets him out.
+    g.px = 90.5
+    g.py = 90.5
+    let _ = add(mut g, b(ASM1, 89, 89, 0))
+    run(mut g, 60)
+    assert !hits(g, g.px, g.py)
+}
+
+test "a belt carries him, and the first tree is always a few steps away" {
+    let g = lab_world(true)
+    for x in 0i64..20i64 { let _ = add(mut g, b(BELT1, 40 + x, 40, 1)) }
+    g.px = 40.5
+    g.py = 40.5
+    run(mut g, 300)
+    assert g.px > 45.0 && g.past.rode > 5.0
+    assert g.me.tool == POSE_RIDE
+    for seed in [1u64, 5u64, 7u64, 11u64, 42u64, 123u64, 900u64, 31337u64] {
+        let w = new_game(seed)
+        let near: u64 = 0
+        for y in 154i64..167i64 { for x in 154i64..167i64 {
+            let d = w.deco[at(x, y)]
+            let c = deco_at(x, y, d.to_u64())
+            if d > 0 && d < 4 && w.dhp[at(x, y)] > 0 && (c.0 - w.px) * (c.0 - w.px) + (c.1 - w.py) * (c.1 - w.py) < 25.0 { near = near + 1 }
+        } }
+        assert near >= 2
+    }
+}
+
+test "a tree takes four blows, falls, and pays into the pack" {
+    let g = lab_world(true)
+    g.deco[at(23, 20)] = 2
+    g.dhp[at(23, 20)] = 4
+    let blows: u64 = 0
+    let fell: u64 = 0
+    let got: u64 = 0
+    for _t in 0..200 {
+        g.events.clear()
+        tick(mut g, 0, true, 23, 20)
+        blows = blows + count_ev(g, EV_BLOW)
+        fell = fell + count_ev(g, EV_FELLED)
+        for e in g.events { if e.k == EV_POP && e.a == DRIFTWOOD { got = got + e.b } }
+    }
+    let _ = dbg((blows, fell, got, g.inv[DRIFTWOOD]))
+    assert blows == 4 && fell == 1 && got == g.inv[DRIFTWOOD] && got == 4
+    // With no room left he leaves the next one standing, and says so.
+    g.deco[at(23, 20)] = 2
+    g.dhp[at(23, 20)] = 4
+    for i in 1u64..100u64 { if i != DRIFTWOOD && g.db.items[i].stack > 0 { g.inv[i] = g.db.items[i].stack * 3 } }
+    g.inv[DRIFTWOOD] = g.db.items[DRIFTWOOD].stack
+    g.events.clear()
+    for _t in 0..120 { tick(mut g, 0, true, 23, 20) }
+    assert g.deco[at(23, 20)] == 2 && count_ev(g, EV_FULL) > 0
+}
+
+test "the first lessons count what the works does by itself" {
+    let g = lab_world(true)
+    for y in 0i64..4i64 { for x in 0i64..4i64 { g.ore[at(40 + x, 40 + y)] = 4; g.rich[at(40 + x, 40 + y)] = 200; g.ore[at(60 + x, 40 + y)] = 3; g.rich[at(60 + x, 40 + y)] = 200 } }
+    let fed = Goal { name: "", hint: "", what: G_FED, arg: 0, n: 3, reward: 0, rn: 0 }
+    let drills = Goal { name: "", hint: "", what: G_DRILLS, arg: 0, n: 3, reward: 0, rn: 0 }
+    let f = add(mut g, b(123, 40, 36, 0))
+    let _ = give_by(mut g, f, IRON_ORE, 10, true)
+    let _ = give_by(mut g, f, COAL, 10, true)
+    run(mut g, 2400)
+    // By hand is not by machine.
+    assert g.made[IRON_PLATE] > 0 && measure(g, fed) == 0
+    for _i in 0u64..4u64 { let _ = give_by(mut g, f, IRON_ORE, 1, false); run(mut g, 260) }
+    assert measure(g, fed) >= 3
+    let d = add(mut g, b(BURNER_DRILL, 41, 41, 0))
+    let e = add(mut g, b(BURNER_DRILL, 61, 41, 0))
+    let _ = give(mut g, d, COAL, 5)
+    assert measure(g, drills) == 0
+    run(mut g, 600)
+    assert measure(g, drills) == 1
+    let _ = give(mut g, e, COAL, 5)
+    run(mut g, 600)
+    assert measure(g, drills) == 2
+}
+
+fn raise_ship(mut g: Game, c: u64) -> u64 {
+    let total: u64 = 0
+    for s in 0u64..6u64 {
+        let need: Vec<u64> = [ark_need(g, j) for j in 0..g.db.stages[s].item.len()]
+        for j in 0u64..need.len() { total = total + need[j]; assert give(mut g, c, g.db.stages[s].item[j], 1000000) == need[j] }
+        run(mut g, 20)
+    }
+    assert launch(mut g) == 1
+    total
+}
+
+test "after the Ark there is always another ship, and each makes the works faster" {
+    let g = lab_world(true)
+    let c = add(mut g, b(CRADLE, 60, 60, 0))
+    let a = raise_ship(mut g, c)
+    run(mut g, 60 * 36)
+    assert g.escaped && g.past.ships.len() == 1 && g.stage == 0 && g.launch_t == 0.0
+    assert haste(g) > 1.09 && haste(g) < 1.11 && eras(g) == 6
+    let second = raise_ship(mut g, c)
+    assert second == a
+    g.events.clear()
+    run(mut g, 60 * 24)
+    assert g.past.ships.len() == 2 && count_ev(g, EV_SHIP) == 1 && count_ev(g, EV_ESCAPED) == 0 && g.inv[MEMORY_CORE] >= 1
+    assert ark_need(g, 0) > g.db.stages[0].n[0] * 14 / 10
+    // Ships, records and lessons are kept. A game from before there were ships counts its Ark.
+    g.past.best[IRON_PLATE] = 512
+    g.past.fed = 9
+    let .Some(h) = load(save(g)) else { assert false; return }
+    assert h.past.ships.len() == 2 && h.past.ships[1] == g.past.ships[1] && h.past.best[IRON_PLATE] == 512 && h.past.fed == 9 && h.stage == 0
+    g.past.ships.clear()
+    g.stage = 6
+    let .Some(o) = load(save(g)) else { assert false; return }
+    assert o.past.ships.len() == 1 && o.stage == 0 && eras(o) == 6
+    // A Cradle taken away in the middle of a launch costs nothing but the view.
+    for s in 0u64..6u64 { let _ = s; g.stage = 6 }
+    assert launch(mut g) == 1
+    g.cradle = 0
+    run(mut g, 60 * 24)
+    assert g.launch_t == 0.0
+}
+
+test "a record is told once, when it is beaten and holds" {
+    let g = lab_world(true)
+    let told: u64 = 0
+    for t in 0u64..240u64 {
+        g.tick = g.tick + 60
+        g.power_made = if t < 60 { 1000.0 } else { 3000.0 }
+        g.events.clear()
+        step_bests(mut g)
+        told = told + count_ev(g, EV_BEST)
+        for e in g.events { assert e.a == 0 && e.b == 3000 }
+    }
+    assert told == 1 && g.past.best[0] == 3000
+}
+
+test "the Moon falls where the player is looking" {
+    let g = new_game(9)
+    g.past.view = [g.px + 6.0, g.py - 4.0, 18.0, 11.0]
+    g.next_fall = 10.0
+    let hits_n: u64 = 0
+    let seen: u64 = 0
+    for _t in 0..1600 {
+        g.events.clear()
+        tick(mut g, 0, false, 0, 0)
+        for e in g.events { if e.k == EV_LAND { hits_n = hits_n + 1; if std.f64.abs(e.x - g.past.view[0]) < 18.0 && std.f64.abs(e.y - g.past.view[1]) < 11.0 { seen = seen + 1 } } }
+    }
+    let _ = dbg((hits_n, seen))
+    assert hits_n >= 3 && seen * 10 >= hits_n * 9
+}

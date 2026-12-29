@@ -50,9 +50,9 @@ export function playing() { const c = G.r.cam, h = Math.cos(c.tilt) * c.dist; re
 let last = null, plain = true;
 export function setView(p) { const c = Math.cos(p.pitch) * 10, e = p.eye; last = p; plain = false; G.r.cam.free = { eye: e, at: [e[0] + Math.sin(p.yaw) * c, e[1] + Math.sin(p.pitch) * 10, e[2] - Math.cos(p.yaw) * c], fov: p.fov }; }
 // The Moon as it is now: nearer with every stage of the Ark and every hour. It always hangs just clear of the haze and looms out of the frame as it grows.
-export const moonSize = () => .165 + .02 * (G.hud.stage || 0) + .005 * Math.min(8, G.hud.tick / 216000);
+export const moonSize = () => .165 + .02 * (G.hud.era || 0) + .005 * Math.min(8, G.hud.tick / 216000);
 export const moonAt = (yaw, up, radius, glow = 1) => ({ dir: [Math.sin(yaw) * Math.cos(up), Math.sin(up), -Math.cos(yaw) * Math.cos(up)], radius, glow });
-const HIGH = [-.1193, .8192, -.5611]; export const moonMix = (m, e) => ({ dir: HIGH.map((v, i) => mix(v, m.dir[i], e)), radius: mix(.088 + .012 * (G.hud.stage || 0), m.radius, e), glow: m.glow });
+const HIGH = [-.1193, .8192, -.5611]; export const moonMix = (m, e) => ({ dir: HIGH.map((v, i) => mix(v, m.dir[i], e)), radius: mix(.088 + .012 * (G.hud.era || 0), m.radius, e), glow: m.glow });
 export const sunAt = day => clamp((Math.cos(day * Math.PI * 2) * .5 + .5) * 2.2 - .25, 0, 1);
 // When a film lets go, the view eases from its last picture to wherever the player is.
 const R = { from: null, k: 1, ms: 400, light: null, moon: null };

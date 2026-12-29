@@ -63,10 +63,12 @@ fn fit(mut to: Vec<u64>, v: Vec<u64>) { for i in 0u64..std.num.min(to.len(), v.l
 fn parts(g: Game) -> Vec<(str, Vec<u8>)> {
     let p: Vec<(str, Vec<u8>)> = []
     p.push(("history", history_part(g)))
+    p.push(("past", past_part(g)))
     p
 }
 fn take_part(mut g: Game, name: str, d: [u8], mut r: Rd) {
     if name == "history" { take_history(mut g, d, mut r) }
+    if name == "past" { take_past(mut g, d, mut r) }
 }
 
 /// Two hours of minutes and the last minute's seconds, for everything ever made or used, and eight minutes of power.
@@ -350,6 +352,7 @@ pub fn load(d: [u8]) -> Option<Game> {
             r = Rd { at: end, bad: false }
         }
     }
+    mend_past(mut g)
     for h in home {
         let o = who(g, h.0, h.1)
         if o > 0 && g.ents[o - 1].kind == DRONE_PORT { g.ents[o - 1].inp[0] = g.ents[o - 1].inp[0] + 1 } else { inv_force(mut g, DRONE, 1) }

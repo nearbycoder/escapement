@@ -15,7 +15,7 @@ pub struct Ent {
     sp: f64, pw: f64, pr: f64                  // cached speed, draw in kW, free output fraction
     seek: u64                                  // drill cursor
     // Measured, never saved: share of time working (20 s average), items since the last count, items a minute, and since when.
-    duty: f64, cnt: u64, flow: f64, born: u64
+    duty: f64, cnt: u64, flow: f64, born: u64, fed: u64
 }
 
 /// Items on one tile. Lane 0 is left of travel, lane 1 right. Index 0 in each lane is the front item.
@@ -115,6 +115,7 @@ pub struct Game {
     power_by: [f64; 4]                                // made this tick in kW: sun, steam, reactors, accumulators
     grid: Vec<f64>                                    // a sample every four seconds, 120 of them: want, cap, made by the four sources, kJ stored
     alarms: Vec<Alarm>
+    past: Past                                       // goals, records and ships: see progress.blood
     events: Vec<Event>
 }
 
@@ -131,7 +132,7 @@ pub fn blank_ent() -> Ent {
         inp: [0; 7], out: [0; 3], fin: [0.0; 2], fout: [0.0; 3], fuel: 0, fuel_n: 0, heat: 0.0
         clock: 100, jw: [0; 4], aux: 0.0, held: 0, held_n: 0, filter: 0, mode: 0, pnet: 0, fnet: [0; 5]
         phase: 0.0, made: 0, sub: 0, pair: 0, boost: 0.0, bjs: 0.0, bjp: 0.0, bje: 0.0, sp: 1.0, pw: 0.0, pr: 0.0, seek: 0
-        duty: 0.0, cnt: 0, flow: 0.0, born: 0
+        duty: 0.0, cnt: 0, flow: 0.0, born: 0, fed: 0
     }
 }
 pub fn blank_belt() -> Belt {
@@ -160,7 +161,7 @@ pub fn new_game(seed: u64) -> Game {
         goal: 0, feats: nots(nf), opened: 0
         made: zeros(NITEM), used: zeros(NITEM), placed: zeros(NITEM)
         hist: zeros(NITEM * 60), uhist: zeros(NITEM * 60), sec: 0, mhist: zeros(NITEM * 120), muhist: zeros(NITEM * 120), minute: 0, phist: zerof(240)
-        power_made: 0.0, power_want: 0.0, power_cap: 0.0, power_store: 0.0, power_room: 0.0, power_steam: 0.0, power_rated: 0.0, power_by: [0.0; 4], grid: zerof(120 * NGRID), alarms: [], events: []
+        power_made: 0.0, power_want: 0.0, power_cap: 0.0, power_store: 0.0, power_room: 0.0, power_steam: 0.0, power_rated: 0.0, power_by: [0.0; 4], grid: zerof(120 * NGRID), alarms: [], past: new_past(), events: []
     }
     for i in 0u64..nr { if g.db.recipes[i].start { g.known[i] = true } }
     generate(mut g)
@@ -183,6 +184,7 @@ pub fn emit(mut g: Game, k: u64, x: f64, y: f64, a: u64, b: u64) {
 }
 
 pub fn note_made(mut g: Game, item: u64, n: u64) {
+    if g.made[item] == 0 { g.past.fresh.push(item) }
     g.made[item] = g.made[item] + n
     let i = item * 60 + g.sec
     g.hist[i] = g.hist[i] + n

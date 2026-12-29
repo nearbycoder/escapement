@@ -3,7 +3,7 @@ import { G } from './state.js';
 import { get, tiles } from './load.js';
 import { saves, unpack } from './store.js';
 import { resume } from './plates.js';
-import { beginGame, openGame, demo, when } from './shell.js';
+import { beginGame, openGame, demo, onDay } from './shell.js';
 // ---- The title: the works themselves, seen from the seabed at dusk, and what to do about them.
 const urls = new Map(); // pictures of saved games, one address each
 export const picture = g => { if (!g.pic) return ''; const k = g.key + g.at; if (!urls.has(k)) urls.set(k, URL.createObjectURL(new Blob([g.pic], { type: 'image/webp' }))); return `url(${urls.get(k)})`; };
@@ -17,7 +17,7 @@ export async function titleMenu() {
   await saves.mend(); const list = await saves.list(), m = $('menu'), back = resume.take(); if (back && await openGame(back)) return; const page = k => () => G.ui.show(k);
   if (ask.has('new') || ask.has('seed')) { const seed = +ask.get('seed') || undefined; history.replaceState(null, '', location.pathname); ask.delete('new'); ask.delete('seed'); if (!list.length || seed) { beginGame(seed); setTimeout(() => document.documentElement.classList.remove('fresh'), 60); return; } } document.documentElement.classList.remove('fresh');
   m.textContent = ''; const btn = (t, s, f, c = '') => { const b = el('button', 'btn ' + c, t); b.type = 'button'; if (s) b.append(el('small', '', s)); b.onclick = () => { G.snd.wake(); G.emit('ui', { what: 'click', name: t }); f(b); }; m.append(b); return b; };
-  if (list.length) { const g = list[0], b = btn('', '', () => openGame(g.key), 'go cont'), p = el('i', 'pic'), w = el('span'); if (g.pic) p.style.backgroundImage = picture(g); else p.classList.add('none'); w.append(el('b', '', 'Continue'), el('span', '', `${g.meta?.name || 'Your works'}, ${clock((g.meta?.tick || 0) / 60)}`), el('small', '', story(g.meta) || when(g.at))); b.append(p, w); b.title = `Left ${when(g.at)}`; }
+  if (list.length) { const g = list[0], b = btn('', '', () => openGame(g.key), 'go cont'), p = el('i', 'pic'), w = el('span'); if (g.pic) p.style.backgroundImage = picture(g); else p.classList.add('none'); w.append(el('b', '', 'Continue'), el('span', '', `${g.meta?.name || 'Your works'}, ${clock((g.meta?.tick || 0) / 60)}`), el('small', '', story(g.meta) || onDay(g.at))); b.append(p, w); b.title = `Left ${onDay(g.at)}`; }
   btn('New game', '', () => list.length ? G.ui.show('seabed') : beginGame(), list.length ? '' : 'go'); if (list.length) btn('Load', `${list.length} saved`, page('saves')); btn('Walk around a finished works', '', demo);
   const f = el('div', 'foot'); for (const [t, k] of [['How to play', page('help')], ['Settings', page('settings')], ['Import a save', () => G.importSave()]]) { const b = el('button', '', t); b.type = 'button'; b.onclick = () => { G.snd.wake(); G.emit('ui', { what: 'click', name: t }); k(); }; f.append(b); } m.append(f);
   const won = list.map(g => g.meta?.left).filter(Boolean).sort((a, b) => a - b)[0]; if (won) m.append(el('p', 'won', `Left on time: ${clock(won / 60)}`)); const tc = el('p', '', 'Best with a keyboard and a mouse.'); tc.id = 'touch'; m.append(tc);

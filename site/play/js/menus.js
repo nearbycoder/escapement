@@ -1,10 +1,10 @@
 import { $, el, clock, fmt } from './util.js';
 import { pref, saves } from './store.js';
 import { ACTIONS } from './keys.js';
-import { lever, slider, choice, setting } from './controls.js';
+import { lever, slider, pickOne, setting } from './controls.js';
 import { wheel } from './plates.js';
 import { picture, brief, story } from './title.js';
-import { when, christen, snap } from './shell.js';
+import { onDay, christen, snap } from './shell.js';
 import { guide } from './guide.js';
 import { postcard } from './postcard.js';
 import { G } from './state.js';
@@ -44,9 +44,9 @@ export const Menus = Base => class extends Base {
   async page_games(o) {
     const l = await saves.list(); if (!o.isConnected || o.dataset.page !== 'games') return; o.textContent = ''; if (!l.length) o.append(this.empty(67, 'Nothing saved yet', 'A game saves itself from its third second, and every minute after that.')); const now = G.playing && !G.visit ? G.slot : '';
     for (const g of l) {
-      const d = el('div', 'game' + (g.key === now ? ' now' : '')), p = el('i', 'pic'), w = el('div'), b = el('div', 'row'), n = el('b', '', g.meta?.name || 'A works'); if (g.pic) p.style.backgroundImage = picture(g); else p.classList.add('none'); w.append(n, el('p', 'num', brief(g.meta)), el('small', '', [story(g.meta), when(g.at)].filter(Boolean).join('. ')));
+      const d = el('div', 'game' + (g.key === now ? ' now' : '')), p = el('i', 'pic'), w = el('div'), b = el('div', 'row'), n = el('b', '', g.meta?.name || 'A works'); if (g.pic) p.style.backgroundImage = picture(g); else p.classList.add('none'); w.append(n, el('p', 'num', brief(g.meta)), el('small', '', [story(g.meta), onDay(g.at)].filter(Boolean).join('. ')));
       b.append(press(g.key === now ? 'Playing' : 'Open', () => G.open(g.key), g.key === now ? 'small' : 'small go')); if (g.key === now) b.firstChild.disabled = true; if (g.copies.length) b.append(press('Earlier', () => { d.classList.toggle('open'); }, 'small')); b.append(press('Delete', async x => { if (x.textContent !== 'Delete it') { x.textContent = 'Delete it'; setTimeout(() => { x.textContent = 'Delete'; }, 3000); return; } await saves.del(g.key); d.style.height = d.offsetHeight + 'px'; requestAnimationFrame(() => d.classList.add('gone')); setTimeout(() => this.page_games(o), 220); }, 'small bad')); if (g.key === now) b.lastChild.disabled = true; d.append(p, w, b);
-      const c = el('div', 'copies'); for (const q of g.copies) { const r = el('div', 'row'); r.append(el('span', 'num', `${clock((q.meta?.tick || 0) / 60)}, ${when(q.at)}`), press('Go back to here', () => G.open(q.key), 'small')); c.append(r); } d.append(c); o.append(d);
+      const c = el('div', 'copies'); for (const q of g.copies) { const r = el('div', 'row'); r.append(el('span', 'num', `${clock((q.meta?.tick || 0) / 60)}, ${onDay(q.at)}`), press('Go back to here', () => G.open(q.key), 'small')); c.append(r); } d.append(c); o.append(d);
     } const r = el('div', 'row'); r.append(press('Import a file', () => G.importSave())); o.append(r, el('p', 'note', 'Games are kept in this browser, on this computer. A file is the only copy that goes anywhere else.'));
   }
 
@@ -54,13 +54,13 @@ export const Menus = Base => class extends Base {
   page_settings(o) {
     const S = G.snd, vol = (k, d) => ({ sfx: S.sfx, music: S.mus }[k] ?? G.opt(k, d)), put = (k, v) => { G.set(k, v); if (k === 'music') S.set?.('mus', v); else if (k === 'sfx') S.set?.('sfx', v); };
     const group = (t, ...rows) => { const g = el('section'); g.append(el('h3', '', t), ...rows.filter(Boolean)); o.append(g); return g; };
-    const auto = G.gfx === 'auto', grade = setting('Graphics', choice('Graphics', [['auto', 'Automatic'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']], G.gfx, v => { G.setGfx(v); o.textContent = ''; this.page_settings(o); }), ' '); const fps = grade.words.lastChild, tell = () => { fps.textContent = `Now ${G.r.grade}${G.playing ? `, ${Math.round(G.fps || 60)} pictures a second` : ''}`; }; tell(); const k = setInterval(() => o.contains(fps) ? tell() : clearInterval(k), 700); if (auto && G.r.grade !== 'high') fps.after(press('Try higher', b => { pref.set('gfxAuto', G.r.grade === 'low' ? 'medium' : 'high'); G.set('gfxTry', Date.now()); G.setGfx('auto'); o.textContent = ''; this.page_settings(o); }, 'small'));
-    group('Picture', grade, setting('Sharpness', choice('Sharpness', [[.6, 'Soft'], [.8, 'Clear'], [1, 'Full']], [.6, .8, 1].reduce((a, b) => Math.abs(b - G.r.scale) < Math.abs(a - G.r.scale) ? b : a), v => { G.r.scale = v; G.set('scale', v); })), setting('Shadows', lever('Shadows', G.r.shadows, v => { G.r.shadows = v; G.set('shadows', v); })),
-      setting('Interface size', choice('Interface size', [[0, 'Fits'], [.85, 'S'], [1, 'M'], [1.15, 'L'], [1.3, 'XL']], G.opt('sizeFit', false) ? 0 : G.opt('size', 1), v => { G.set('sizeFit', !v); G.set('size', v || G.fitSize()); })));
+    const auto = G.gfx === 'auto', grade = setting('Graphics', pickOne('Graphics', [['auto', 'Automatic'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']], G.gfx, v => { G.setGfx(v); o.textContent = ''; this.page_settings(o); }), ' '); const fps = grade.words.lastChild, tell = () => { fps.textContent = `Now ${G.r.grade}${G.playing ? `, ${Math.round(G.fps || 60)} pictures a second` : ''}`; }; tell(); const k = setInterval(() => o.contains(fps) ? tell() : clearInterval(k), 700); if (auto && G.r.grade !== 'high') fps.after(press('Try higher', b => { pref.set('gfxAuto', G.r.grade === 'low' ? 'medium' : 'high'); G.set('gfxTry', Date.now()); G.setGfx('auto'); o.textContent = ''; this.page_settings(o); }, 'small'));
+    group('Picture', grade, setting('Sharpness', pickOne('Sharpness', [[.6, 'Soft'], [.8, 'Clear'], [1, 'Full']], [.6, .8, 1].reduce((a, b) => Math.abs(b - G.r.scale) < Math.abs(a - G.r.scale) ? b : a), v => { G.r.scale = v; G.set('scale', v); })), setting('Shadows', lever('Shadows', G.r.shadows, v => { G.r.shadows = v; G.set('shadows', v); })),
+      setting('Interface size', pickOne('Interface size', [[0, 'Fits'], [.85, 'S'], [1, 'M'], [1.15, 'L'], [1.3, 'XL']], G.opt('sizeFit', false) ? 0 : G.opt('size', 1), v => { G.set('sizeFit', !v); G.set('size', v || G.fitSize()); })));
     group('Sound', setting('Music', slider('Music', vol('music', .5), v => put('music', v))), setting('Effects', slider('Effects', vol('sfx', .8), v => put('sfx', v))), setting('Machines and wind', slider('Machines and wind', vol('ambience', .7), v => put('ambience', v))), setting('Sound when the tab is hidden', lever('Sound when the tab is hidden', G.opt('bgSound', false), v => G.set('bgSound', v))));
     group('Comfort', setting('Camera shake', slider('Camera shake', G.opt('shake', 1), v => { G.set('shake', v); G.cam?.rumble?.(.45, .35); }, { step: .1 }), matchMedia('(prefers-reduced-motion:reduce)').matches ? 'Your system asks for less motion, so it is off' : ''), setting('Moving panels', lever('Moving panels', G.opt('motion', true) !== false, v => G.set('motion', v))), setting('Shapes as well as colours', lever('Shapes as well as colours', G.opt('patterns', false), v => G.set('patterns', v)), 'For lamps, lanes and dials that are told apart by colour'));
-    group('Hands', setting('Gather with', choice('Gather with', [['left', 'Left button'], ['right', 'Right button']], G.opt('hand', 'right'), v => G.set('hand', v)), 'Held on a tree, a rock, ore or a wreck'), setting('Recipes on machines', lever('Recipes on machines', G.info, v => { G.info = v; G.set('info', v); }), `${G.keyName('info')} does the same`));
-    group('The works', setting('Run while the tab is hidden', lever('Run while the tab is hidden', G.bg, v => { G.bg = v; G.set('bg', v); })), setting('Save every', choice('Save every', [[1, 'Minute'], [5, '5 minutes'], [15, '15']], +G.opt('autosave', 1) || 1, v => G.set('autosave', v)), 'Closing the page always saves first'));
+    group('Hands', setting('Gather with', pickOne('Gather with', [['left', 'Left button'], ['right', 'Right button']], G.opt('hand', 'right'), v => G.set('hand', v)), 'Held on a tree, a rock, ore or a wreck'), setting('Recipes on machines', lever('Recipes on machines', G.info, v => { G.info = v; G.set('info', v); }), `${G.keyName('info')} does the same`));
+    group('The works', setting('Run while the tab is hidden', lever('Run while the tab is hidden', G.bg, v => { G.bg = v; G.set('bg', v); })), setting('Save every', pickOne('Save every', [[1, 'Minute'], [5, '5 minutes'], [15, '15']], +G.opt('autosave', 1) || 1, v => G.set('autosave', v)), 'Closing the page always saves first'));
   }
 
   // ---- Keys. Click a cap, press the key it should be. Two that clash trade places.

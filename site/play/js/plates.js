@@ -1,7 +1,7 @@
 import { $, el, fmt, clock } from './util.js';
 import { saves } from './store.js';
 import { G } from './state.js';
-import { when, fileOut } from './shell.js';
+import { onDay, fileOut } from './shell.js';
 // Notices that belong to the game itself: what happened while you were away, a save that failed, lamps that went out, a jam.
 
 // A balance wheel, the mark of the game keeping time: it turns once when a save lands and stands still when the works do.
@@ -31,7 +31,7 @@ export const recap = {
   where(r) {
     if (!r.at || Date.now() - r.at < 6e5 || !G.d) return; const h = G.hud, q = h.queue[0], g = G.d.goals[h.goal], rows = [];
     if (q !== undefined) { const t = G.d.techs[q]; rows.push(line(G.ui.techIcon(t), t.name, `${Math.floor(Math.min(1, (h.tp + h.tfrac) / h.tc) * 100)}% studied`)); } if (g) rows.push(line(g.reward || 199, g.name, g.n > 1 ? `${fmt(Math.min(h.goalv, g.n))} of ${fmt(g.n)}` : '')); else if (h.stage < 6) rows.push(line(199, G.d.stages[h.stage].name, 'next for the Ark'));
-    lay(G.name, `You left ${when(r.at)}. ${clock(h.tick / 60)} on the seabed so far.`, rows, 9000);
+    lay(G.name, `You left ${onDay(r.at)}. ${clock(h.tick / 60)} on the seabed so far.`, rows, 9000);
   },
   away(e) {
     const rows = [], count = []; const w = el('div', 'made'); for (const [i, n] of e.made.filter(x => x[0] < 200).slice(0, 4)) { const s = el('span'), b = el('b', 'num', '+0'); s.append(G.ui.ic(i), b, el('small', '', G.item(i).name)); w.append(s); count.push([b, n]); } if (count.length) rows.push(w);

@@ -14,6 +14,7 @@ import { wireInput, inputFrame, held, brush, aimMouse } from './input.js';
 import { wireShell, shellFrame, titleMenu, demo } from './shell.js';
 
 const LISTS = { wire: 260, glow: 261, mark: 262, bar: 263 }; // must match render.blood
+const ME = 59; // the diver's place in the model list
 
 async function boot() {
   const bar = document.querySelector('#load b'), say = document.querySelector('#load span'); const p = {}; const on = k => v => { p[k] = v; bar.style.width = (100 * (p.w * .12 + p.m * .88 || 0)) + '%'; }; p.w = p.m = 0;
@@ -44,6 +45,7 @@ function step(t) {
   }
   cameraFrame(dt, t); r.resize(); const q = r.aim(); aimMouse(); const b = brush(), h = G.hud, a = performance.now();
   const f = G.e.frame([(q[0] + q[2]) / 2, (q[1] + q[3]) / 2, (q[2] - q[0]) / 2 + 1, (q[3] - q[1]) / 2 + 1.5, G.acc % 1, b.mode, b.kind, G.dir, b.x, b.y, b.x1, b.y1, G.playing && G.info && !G.cine ? 1 : 0, cam.dist < 92 ? 1 : 0, 0, 0]);
+  const me = f.table[ME * 2]; if (f.table[ME * 2 + 1]) { const d = f.data; G.me = { x: d[me], z: d[me + 2], yaw: d[me + 3], walk: d[me + 4], work: d[me + 5], pose: d[me + 6], phase: d[me + 8], aux: d[me + 9] }; }
   if (G.playing || !G.simTime) G.simTime = (G.simTime ?? 0) + (G.ui.paused() ? 0 : dt * G.speed); G.simTime %= 64;
   fxFrame(G, dt, f); soundFrame(G, dt, f);
   r.frame(f.data, f.n, f.table, LISTS, { time: G.simTime, dt, sun: h.sun, day: h.tick / 25200, cx: b.mode ? G.tx : -99, cy: G.ty, grid: b.mode > 0 }); G.rms = smooth(G.rms || 0, performance.now() - a, 4, dt); G.fps = smooth(G.fps || 60, 1 / Math.max(.001, dt), 2, dt);

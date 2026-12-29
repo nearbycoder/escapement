@@ -57,6 +57,16 @@ fn gv(d: [u8], mut r: Rd, max: u64) -> Vec<u64> {
 }
 fn fit(mut to: Vec<u64>, v: Vec<u64>) { for i in 0u64..std.num.min(to.len(), v.len()) { to[i] = v[i] } }
 
+/// Newer things live after the buildings as named parts: a name, a length, then bytes. A game that does not know a name
+/// skips it, and one that finds a part missing keeps its defaults, so saves stay readable both ways.
+/// To add one: push it here, and read it in `take_part`.
+fn parts(_g: Game) -> Vec<(str, Vec<u8>)> {
+    let p: Vec<(str, Vec<u8>)> = []
+    p
+}
+fn take_part(mut _g: Game, _name: str, _d: [u8], mut _r: Rd) {
+}
+
 pub fn save(g: Game) -> Vec<u8> {
     let b: Vec<u8> = []
     for c in [69u8, 83u8, 67u8, 49u8] { b.push(c) }
@@ -132,6 +142,9 @@ pub fn save(g: Game) -> Vec<u8> {
             for j in 0u64..n { pu(mut b, g.chests[e.sub].id[j]); if g.chests[e.sub].id[j] > 0 { pu(mut b, g.chests[e.sub].n[j]) } }
         }
     }
+    let more = parts(g)
+    pu(mut b, more.len())
+    for m in more { ps(mut b, m.0); pu(mut b, m.1.len()); for z in m.1 { b.push(z) } }
     b
 }
 
@@ -274,6 +287,16 @@ pub fn load(d: [u8]) -> Option<Game> {
         }
     }
     if r.bad { return .None }
+    if r.at < d.len() {
+        for _i in 0..std.num.min(gu(d, mut r), 100) {
+            let name = gs(d, mut r)
+            let n = gu(d, mut r)
+            let end = r.at + n
+            if r.bad || end > d.len() { break }
+            take_part(mut g, name, d, mut r)
+            r = Rd { at: end, bad: false }
+        }
+    }
     for h in home {
         let o = who(g, h.0, h.1)
         if o > 0 && g.ents[o - 1].kind == DRONE_PORT { g.ents[o - 1].inp[0] = g.ents[o - 1].inp[0] + 1 } else { inv_force(mut g, DRONE, 1) }

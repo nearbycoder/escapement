@@ -20,7 +20,7 @@ async function open(key) { const s = await saves.get(key); if (!s) return G.ui.t
 function begin(seed) { G.e.start(seed); start(null, 'game-' + Date.now().toString(36), null); G.seedless = seed; }
 function start(bytes, slot, meta) {
   if (bytes && !G.e.load(bytes)) { G.ui.toast('That save could not be read', 'Your other saves are fine.', 0, 1); return false; }
-  G.slot = slot; G.bar = meta?.bar?.slice() || Array(10).fill(0); G.playing = true; G.sel = 0; G.tool = ''; G.acc = 0; G.over = false; G.last = null; G.e.events(); G.refresh(); G.cine = 0; G.ended = !!G.hud.escaped; G.visit = false; G.cradleAt = null; G.boomed = false;
+  G.slot = slot; G.bar = meta?.bar?.slice() || Array(10).fill(0); G.playing = true; G.sel = 0; G.tool = ''; G.acc = 0; G.over = false; G.last = null; G.e.events(); G.refresh(); G.cine = 0; G.ended = !!G.hud.escaped; G.visit = false; G.cradleAt = null; G.boomed = false; G.good = null; G.goodAt = -1e9;
   G.r.cam.x = G.hud.px; G.r.cam.y = G.hud.py; tiles(true); G.ui.reset(); $('title').classList.add('gone'); $('hud').hidden = false; G.ui.closeAll(); $('view').focus(); G.savedAt = performance.now(); return true;
 }
 // A finished works anyone can walk around. It is not saved until the visitor saves it.
@@ -40,4 +40,4 @@ export function wireShell() {
 // The factory keeps ticking in a background tab, up to ten minutes per wake-up.
 function away() { const t = performance.now(), n = Math.min(36000, Math.floor((t - G.hiddenAt) / 1000 * TPS)); G.hiddenAt = t; if (!G.playing || !G.bg || G.cine || G.hold1) return; const stop = t + 700; for (let i = 0; i < n && performance.now() < stop; i += 60) G.e.tick(Math.min(60, n - i), 0, 0, 0); }
 // Once a frame while playing: keep a save, and a copy in memory to fall back on.
-export function shellFrame(t) { if (t - G.savedAt > 60000 && !G.cine) G.save(undefined, true); if (t - (G.goodAt || 0) > 15000) { G.goodAt = t; G.good = G.e.bytes(8); } }
+export function shellFrame(t) { if (t - G.savedAt > 60000 && !G.cine) G.save(undefined, true); if (t - (G.goodAt ?? -1e9) > 15000) { G.goodAt = t; G.good = G.e.bytes(8); } }

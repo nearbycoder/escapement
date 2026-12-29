@@ -180,3 +180,25 @@ test "the Moon falls where the player is looking" {
     let _ = dbg((hits_n, seen))
     assert hits_n >= 3 && seen * 10 >= hits_n * 9
 }
+
+test "complications of the holding kind count seconds, and start again when let go" {
+    let g = lab_world(true)
+    g.power_made = 6000.0
+    g.power_want = 500.0
+    // Two days on stored sunlight: the night is long enough to earn it, and only the night counts.
+    let most = 0.0f64
+    let need = 0.0f64
+    for f in g.db.feats { if f.what == G_HELD && f.arg == 7 { need = f.n.to_f64() } }
+    for _t in 0u64..840u64 { g.tick = g.tick + 60; step_poise(mut g); most = std.f64.max(most, g.past.held[7]) }
+    let _ = dbg((most, need))
+    assert most >= need && most < 330.0
+    assert g.past.held[3] == 840.0 && g.past.held[0] == 0.0
+    g.power_made = 100.0
+    step_poise(mut g)
+    assert g.past.held[3] == 0.0
+    // A boiler lit in the night spoils it.
+    let worst = 0.0f64
+    g.power_by[1] = 900.0
+    for _t in 0u64..420u64 { g.tick = g.tick + 60; step_poise(mut g); worst = std.f64.max(worst, g.past.held[7]) }
+    assert worst < need
+}

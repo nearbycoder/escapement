@@ -267,6 +267,11 @@ fn badge(mut v: View, g: Game, e: Ent, k: Kind, x: f64, z: f64, f: (i64, i64), t
         else if c == C_CATCHER { show = MOONSHARD }
         let st = e.status
         state = if st == ST_WORK { 1.0 } else if st == ST_LOWPOWER { 5.0 } else if st == ST_FULL { 2.0 } else if st == ST_STARVED || st == ST_NOFLUID || st == ST_IDLE || (st == ST_NORECIPE && (k.cats & R_FURN) != 0) { 3.0 } else { 4.0 }
+        // A machine that hiccups between two crafts is working, and one that gasps once in ten seconds is waiting. The rim says which, and stays still.
+        if g.tick > e.born + 1200 {
+            if (state == 2.0 || state == 3.0) && e.duty > 0.6 { state = 1.0 }
+            else if state == 1.0 && e.duty < 0.07 { state = 3.0 }
+        }
         // Past three a second a sweeping rim would only flicker.
         let fast = c == C_CRAFT && e.recipe != 0 && e.sp > g.db.recipes[e.recipe].secs * 3.0
         if state == 1.0 || state == 5.0 { state = state + (if fast || c == C_PUMPJACK { 0.99 } else { std.f64.clamp(e.prog, 0.0, 0.99) }) }

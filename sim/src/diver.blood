@@ -259,8 +259,11 @@ fn carry_self(mut g: Game, ax: f64, ay: f64, riding: bool, v: f64, top: f64) {
         else if moving { heading(ax, ay) }
         else if m.ride > 0.25 { heading(m.cx, m.cy) }
         else if m.hold && lx * lx + ly * ly > 0.4 { heading(lx, ly) }
+        // Left alone he looks about: at the picture, then a little to one side, then the other.
+        else if m.idle > 5.0 { PI + (hash2(((m.idle - 5.0) / 5.5).to_i64(), 3, 91) - 0.5) * 2.6 }
         else { m.yaw }
-    m.yaw = wrap(m.yaw + std.f64.clamp(wrap(to - m.yaw) * 0.3, -16.0 * DT, 16.0 * DT))
+    let quick: f64 = if m.idle > 5.0 { 0.07 } else { 0.3 }
+    m.yaw = wrap(m.yaw + std.f64.clamp(wrap(to - m.yaw) * quick, -16.0 * DT * quick / 0.3, 16.0 * DT * quick / 0.3))
     g.face = m.yaw
     m.walk = m.walk + (std.f64.min(1.0, v / top) - m.walk) * 0.2
     if v > 0.5 {

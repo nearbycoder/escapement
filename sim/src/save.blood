@@ -60,11 +60,64 @@ fn fit(mut to: Vec<u64>, v: Vec<u64>) { for i in 0u64..std.num.min(to.len(), v.l
 /// Newer things live after the buildings as named parts: a name, a length, then bytes. A game that does not know a name
 /// skips it, and one that finds a part missing keeps its defaults, so saves stay readable both ways.
 /// To add one: push it here, and read it in `take_part`.
-fn parts(_g: Game) -> Vec<(str, Vec<u8>)> {
+fn parts(g: Game) -> Vec<(str, Vec<u8>)> {
     let p: Vec<(str, Vec<u8>)> = []
+    p.push(("history", history_part(g)))
     p
 }
-fn take_part(mut _g: Game, _name: str, _d: [u8], mut _r: Rd) {
+fn take_part(mut g: Game, name: str, d: [u8], mut r: Rd) {
+    if name == "history" { take_history(mut g, d, mut r) }
+}
+
+/// Two hours of minutes and the last minute's seconds, for everything ever made or used, and eight minutes of power.
+fn history_part(g: Game) -> Vec<u8> {
+    let b: Vec<u8> = []
+    pu(mut b, g.sec); pu(mut b, g.minute)
+    for i in 1u64..NITEM {
+        if g.made[i] + g.used[i] == 0 { continue }
+        pu(mut b, i)
+        runs(mut b, g.mhist, i * 120, 120); runs(mut b, g.muhist, i * 120, 120)
+        runs(mut b, g.hist, i * 60, 60); runs(mut b, g.uhist, i * 60, 60)
+    }
+    pu(mut b, 0)
+    for v in g.grid { pf(mut b, v) }
+    b
+}
+/// Numbers in a row, with stretches of nothing written as their length: a zero, then how many.
+fn runs(mut b: Vec<u8>, v: Vec<u64>, from: u64, n: u64) {
+    let i: u64 = 0
+    while i < n {
+        let x = v[from + i]
+        pu(mut b, x)
+        i = i + 1
+        if x > 0 { continue }
+        let z: u64 = 0
+        while i < n && v[from + i] == 0 { z = z + 1; i = i + 1 }
+        pu(mut b, z)
+    }
+}
+fn take_runs(mut to: Vec<u64>, from: u64, n: u64, d: [u8], mut r: Rd) {
+    let i: u64 = 0
+    while i < n && !r.bad {
+        let x = gu(d, mut r)
+        if x > 0 { to[from + i] = x; i = i + 1 } else { i = i + 1 + gu(d, mut r) }
+    }
+}
+fn take_history(mut g: Game, d: [u8], mut r: Rd) {
+    let sec = gu(d, mut r)
+    let minute = gu(d, mut r)
+    if sec >= 60 || minute >= 120 { return }
+    g.sec = sec
+    g.minute = minute
+    for _i in 0..NITEM {
+        let i = gu(d, mut r)
+        if i == 0 || i >= NITEM { break }
+        take_runs(mut g.mhist, i * 120, 120, d, mut r)
+        take_runs(mut g.muhist, i * 120, 120, d, mut r)
+        take_runs(mut g.hist, i * 60, 60, d, mut r)
+        take_runs(mut g.uhist, i * 60, 60, d, mut r)
+    }
+    for i in 0u64..g.grid.len() { g.grid[i] = gf(d, mut r) }
 }
 
 pub fn save(g: Game) -> Vec<u8> {

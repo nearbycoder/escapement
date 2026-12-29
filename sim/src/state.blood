@@ -66,6 +66,7 @@ pub const EV_DENY: u64 = 15
 pub const EV_CRAFT_FAIL: u64 = 16
 pub const EV_ESCAPED: u64 = 17
 pub const EV_ALT: u64 = 18
+pub const EV_LIT: u64 = 25        // a fire catches: a building's kind, and which one
 
 pub struct Game {
     db: Db

@@ -246,6 +246,10 @@ test "a saved game loads back identical and keeps running the same way" {
     for i in 0u64..g.ore.len() { h.ore[i] = g.ore[i]; h.rich[i] = g.rich[i] }
     assert h.tick == g.tick && h.nent == g.nent && h.inv[IRON_PLATE] == 77 && h.queue.len() == 1
     assert census(h, IRON_ORE) == census(g, IRON_ORE)
+    // What was made when comes back too, so the ledger does not start from nothing.
+    let d0 = rate(g, IRON_ORE)
+    assert d0 > 0 && rate(h, IRON_ORE) == d0 && h.sec == g.sec && h.minute == g.minute
+    for i in 0u64..120u64 { assert h.mhist[IRON_ORE * 120 + i] == g.mhist[IRON_ORE * 120 + i] }
     run(mut g, 1200)
     run(mut h, 1200)
     assert census(h, IRON_ORE) == census(g, IRON_ORE)
@@ -477,4 +481,43 @@ test "the cursor's answer and the click agree" {
     assert act(mut g, 1, BELT1.to_i64(), 90, 90, 0, 0) == 0
     assert act(mut g, 1, BELT1.to_i64(), 22, 22, 0, 0) == 1
     assert fits(g, CHEST_WOOD, 22, 22, 0) == 1 && fits(g, BELT1, 22, 22, 1) == 4
+}
+
+test "hands fill a machine for minutes, arms only for a moment, and a pile of plates waits" {
+    let g = lab_world(false)
+    let f = add(mut g, b(FURNACE_STONE, 40, 40, 0))
+    g.inv[IRON_ORE] = 80
+    g.inv[COAL] = 30
+    g.inv[DRIFTWOOD] = 4
+    let id = f.to_i64()
+    assert act(mut g, 30, id, DRIFTWOOD.to_i64(), 4, 0, 0) == 4
+    // Better fuel takes the place of what lies there.
+    assert act(mut g, 30, id, COAL.to_i64(), 30, 0, 0) == 20 && g.inv[DRIFTWOOD] == 4 && g.ents[f].fuel == COAL
+    assert act(mut g, 30, id, IRON_ORE.to_i64(), 80, 0, 0) == 50
+    assert wants(g, f, IRON_ORE) == 0 && wants(g, f, COAL) == 0
+    run(mut g, 3600 * 4)
+    assert g.ents[f].out[0] == 50 && g.ents[f].inp[0] == 0
+    // One more visit: plates out, ore and fuel in.
+    let burnt = 20 - g.ents[f].fuel_n
+    assert act(mut g, 33, id, 0, 0, 0, 0) == 50 && g.inv[IRON_PLATE] == 50
+    assert act(mut g, 32, id, 0, 0, 0, 0) == 30 + std.num.min(burnt, 10)
+}
+
+test "a metronome keeps time only while it has power" {
+    let g = lab_world(true)
+    plug(mut g, 60, 66)
+    let a = add(mut g, b(ASM3, 60, 60, 0))
+    let m = add(mut g, b(METRONOME, 64, 60, 0))
+    let far = add(mut g, b(METRONOME, 57, 57, 0))
+    run(mut g, 90)
+    let base = g.db.kinds[ASM3].speed
+    assert g.ents[m].pnet > 0 && g.ents[far].pnet > 0
+    assert g.ents[a].sp > base * 1.55 && g.ents[a].sp < base * 1.65
+    // Pull the plug.
+    let _ = remove_area(mut g, 60, 66, 61, 67, true)
+    run(mut g, 90)
+    assert g.ents[m].status == ST_NOPOWER
+    assert g.ents[a].sp > base * 0.99 && g.ents[a].sp < base * 1.01
+    let q = mults(g, a)
+    assert q[3] == 1.0 && q[5] == 0.0
 }

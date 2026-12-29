@@ -804,7 +804,7 @@ fn refresh_boost(mut g: Game, i: u64) {
     for y in (e.y - 4)..(e.y + f.1 + 4) {
         for x in (e.x - 4)..(e.x + f.0 + 4) {
             let o = who(g, x, y)
-            if o == 0 || g.ents[o - 1].kind != METRONOME || seen.contains(o) || seen.len() >= 8 { continue }
+            if o == 0 || g.ents[o - 1].kind != METRONOME || !g.ents[o - 1].busy || seen.contains(o) || seen.len() >= 8 { continue }
             seen.push(o)
             b = b + 0.3 * (1.0 + g.bonus[S_BEACON] / 100.0)
             for q in 0u64..2u64 {
@@ -869,6 +869,16 @@ pub fn refresh_mods(mut g: Game, i: u64) {
     g.ents[i].pr = y
     let load = std.f64.pow(c, 1.6)
     g.ents[i].pw = if k.burner { k.kw * load } else { k.kw * std.f64.max(p, 0.2) * thrift * load }
+}
+/// A metronome has started or stopped: everything it reaches changes speed.
+pub fn beat(mut g: Game, i: u64) {
+    let e = g.ents[i]
+    for q in 0u64..g.ents.len() {
+        let t = g.ents[q]
+        if t.kind == 0 || !boosted(g.db.kinds[t.kind].class) || !within(g, t, e.x, e.y, e.x + 3, e.y + 3, 4) { continue }
+        refresh_boost(mut g, q)
+        refresh_mods(mut g, q)
+    }
 }
 pub fn refresh_all(mut g: Game) {
     g.dirty_mods = false

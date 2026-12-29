@@ -181,8 +181,9 @@ kbd.lit{background:linear-gradient(#f7e2a8,#d3a64a);border-color:#8d6825;color:#
 #tip .miss{display:flex;flex-wrap:wrap;gap:4px 10px;margin:4px 0 2px;color:#f6eedb}
 #tip .miss span,#tip .makes{display:flex;align-items:center;gap:6px}
 #tip .makes{margin-top:4px}
-#tip .rate{display:grid;grid-template-columns:auto minmax(64px,1fr) auto;align-items:center;gap:8px;margin-top:6px}
-#tip .rate .meter{height:7px;background:#ffffff26;box-shadow:none}
+#tip .rate{display:flex;align-items:center;gap:8px;margin-top:6px}
+#tip .goods{display:flex;align-items:center;gap:5px;margin-top:4px;color:#f6eedb}
+#tip .rate .meter{flex:1;min-width:72px;height:7px;background:#ffffff26;box-shadow:none}
 #tip .rate .meter b{background:linear-gradient(#efd089,#c79a45)}
 #tip .small{font-size:13px;opacity:.8}
 #tip .hold{display:grid;grid-template-columns:repeat(4,auto);gap:4px 12px;margin-top:5px}
@@ -240,3 +241,4 @@ kbd.lit{background:linear-gradient(#f7e2a8,#d3a64a);border-color:#8d6825;color:#
 
 @media (max-width:1100px){#goal{width:250px}#choose .ask,.opt>span{display:none}.opt{padding:0 5px}}
 @media (max-width:760px){#goal{display:none}#study,#choose{left:12px;transform:none}#bar{gap:2px;padding:4px 16px}}
+#tag .why.hm{color:#f0c67a}

@@ -2,14 +2,14 @@ import { $, el, fmt } from './util.js';
 import { ACTIONS } from './keys.js';
 // The goal card, what it pays, and the marker that shows where the next thing is.
 // What a goal measures, as data.blood numbers it.
-export const M = { MADE: 0, PLACED: 1, TECH: 2, STAGE: 3, RATE: 4, POWER: 5, WRECK: 7, FED: 13, DRILLS: 14, SHIPS: 15, KEEL: 16 };
+export const GOAL = { MADE: 0, PLACED: 1, TECH: 2, STAGE: 3, RATE: 4, POWER: 5, WRECK: 7, FED: 13, DRILLS: 14, SHIPS: 15, KEEL: 16 };
 const FURN = [123, 124, 125], DRILLS = [119, 120, 121], POOL = 4, KELP = 7, SEEP = 19, HULL = 40, UNIT = { 4: ' a minute', 5: ' MW' };
 const LETTER = Object.fromEntries(ACTIONS.filter(a => /^Key/.test(a[2])).map(a => [a[2][3], a[0]]));
 const SEAL = '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="19" fill="#8d6825"/><circle cx="20" cy="19.4" r="17.6" fill="#dcb86c"/><circle cx="20" cy="20" r="14.4" fill="none" stroke="#8d6825" stroke-width="1.2" stroke-dasharray="1.2 2.1"/><path d="M12.6 20.6l5 5.2 9.6-11" fill="none" stroke="#5b4212" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.6 19.8l5 5.2 9.6-11" fill="none" stroke="#fff3cf" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" opacity=".8"/></svg>';
 const wait = ms => new Promise(k => setTimeout(k, ms));
 
 export const Goals = Base => class extends Base {
-  goalReset() { this.run = (this.run || 0) + 1; this.due = []; this.owed = {}; this.paying = false; this.shown = null; this.mark = null; this.lag = [0, 0]; this.pin = null; this.keep = [350, 200]; this.falls = []; this.walked = new Set(); this.wk = null; for (const a of $('goal').getAnimations()) a.cancel(); }
+  goalReset() { this.run = (this.run || 0) + 1; this.due = []; this.owed = {}; this.paying = false; this.shown = null; this.mark = null; this.lag = [0, 0]; this.pin = null; this.keep = [350, 200]; this.spouts = []; this.falls = []; this.walked = new Set(); this.wk = null; for (const a of $('goal').getAnimations()) a.cancel(); }
   goalMake() {
     const p = $('pointer'); p.textContent = ''; const w = el('span', 'disc'); w.append(this.ic(0)); p.append(el('u'), w, el('b', 'num')); this.goalReset();
     addEventListener('keydown', e => { if (this.caps?.isConnected) { const n = this.G.actionOf(e.code) || { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[e.code]; if (n && !this.walked.has(n) && this.G.playing) { const c = this.caps.querySelector(`[data-k=${n}]`); if (c) { this.walked.add(n); c.classList.add('lit'); this.move(c, 'pop'); this.G.emit('ui', { what: 'tick', name: 'key' }); } } } });
@@ -30,11 +30,11 @@ export const Goals = Base => class extends Base {
   }
   // How far along, 0 to 1, and in words. A stage counts its parts and a study its dials, so no bar waits at nothing.
   goalAt(g, v = this.G.hud.goalv) {
-    const G = this.G, h = G.hud; if (g.what === M.STAGE && v < g.n && v === g.n - 1 && h.arkNeed) { const f = this.arkPart(); return [f, `${Math.floor(f * 100)} percent`]; } if (g.what === M.TECH && v < g.n) { const on = h.queue[0] === g.arg && h.tc; return on ? [(h.tp + h.tfrac) / h.tc, `${Math.floor(h.tp)} of ${h.tc} studied`] : [0, h.queue.includes(g.arg) ? 'Queued' : 'Not started']; }
+    const G = this.G, h = G.hud; if (g.what === GOAL.STAGE && v < g.n && v === g.n - 1 && h.arkNeed) { const f = this.arkPart(); return [f, `${Math.floor(f * 100)} percent`]; } if (g.what === GOAL.TECH && v < g.n) { const on = h.queue[0] === g.arg && h.tc; return on ? [(h.tp + h.tfrac) / h.tc, `${Math.floor(h.tp)} of ${h.tc} studied`] : [0, h.queue.includes(g.arg) ? 'Queued' : 'Not started']; }
     return [Math.min(1, v / g.n), g.n > 1 ? `${fmt(Math.min(v, g.n))} of ${fmt(g.n)}${UNIT[g.what] || ''}` : ''];
   }
   arkPart() { const h = this.G.hud; return h.arkNeed ? h.arkNeed.reduce((s, n, j) => s + Math.min(1, h.ark[j] / n) / h.arkNeed.length, 0) : 0; }
-  oreGoal(g) { return g.what === (M.DRILLS ?? -1) || (g.what === M.PLACED && g.arg === 119 && g.n === 3); }
+  oreGoal(g) { return g.what === GOAL.DRILLS; }
   goalTick(t) {
     const G = this.G, h = G.hud; if (this.paying) return; if (this.due.length && !G.cine && !document.querySelector('#panels .wide')) { this.pay(this.due.shift()); return; }
     const key = G.visit ? -1 : h.goal < G.d.goals.length ? h.goal : h.stage + ':' + h.escaped; if (this.due.length) return; if (this.shown?.key !== key) { const fresh = this.shown === null; this.goalCard(typeof key === 'number' ? key : 1e9); this.shown.key = key; if (!fresh) this.enter(); }
@@ -63,11 +63,11 @@ export const Goals = Base => class extends Base {
     const G = this.G, h = G.hud, g = G.visit ? null : G.d.goals[h.goal]; if (!g) return null; const W = h.built < 500 ? this.works() : {}, px = h.px, py = h.py, mid = o => [o.x + G.item(o.kind).w / 2, o.y + G.item(o.kind).h / 2];
     const own = ks => { let b = 1e9, r = null; for (const k of [].concat(ks)) for (const o of W[k] || []) { const d = (o.x - px) ** 2 + (o.y - py) ** 2; if (d < b) { b = d; r = o; } } return r; }, at = (p, ic) => p ? { at: p, ic } : null, by = (ks, ic) => { const o = own(ks); return o ? { at: mid(o), ic } : null; }, ore = (i, x = px, y = py) => at(this.tileNear(i === 1 ? KELP : i + 8, x, y), i);
     const place = (k, spot) => { const p = spot || {}; if (G.sel === k) return p; return { ...p, ui: G.bar.includes(k) && G.has(k) ? 'bar' + G.bar.indexOf(k) : 'pack' }; }, f = own(FURN), a = g.arg;
-    if (g.what === M.MADE) { if (a <= 9) return ore(a); if (a === 11 || a === 14) return f ? at(mid(f), a) : place(123, ore(4)); return { ui: 'pack' }; }
+    if (g.what === GOAL.MADE) { if (a <= 9) return ore(a); if (a === 11 || a === 14) return f ? at(mid(f), a) : place(123, ore(4)); return { ui: 'pack' }; }
     if (this.oreGoal(g)) { const on = this.dug(), n = [4, 5, 3].find(o => !on.has(o)); return n ? place(119, ore(n)) : null; }
-    if (g.what === M.PLACED) return a === 123 ? place(123, ore(4)) : a === 119 ? place(119, f ? ore(4, f.x, f.y) : ore(4)) : a === 107 ? place(107, by(FURN, 107)) : a === 135 ? place(135, at(this.tileNear(POOL, px, py), 135)) : a === 140 ? place(140, by([139, 135], 140)) : a === 134 ? place(134, by(140, 134)) : a === 122 ? place(122, at(this.tileNear(SEEP, px, py, 320), 122)) : a === 130 ? place(130, by(122, 130)) : place(a);
-    if (g.what === M.TECH) { if (!h.queue.length) return { ui: 'tree' }; const era = G.d.techs[h.queue[0]].era, need = [49, 50, 51, 52, 53, 54, 55].slice(0, era).find(d => G.has(d)); return h.labs && !h.labsOn && need ? by(134, need) : null; }
-    if (g.what === M.STAGE && h.cradle && h.arkNeed) { const s = G.d.stages[h.stage], k = s?.item.find((i, j) => h.ark[j] < h.arkNeed[j] && G.has(i) >= 10); return k ? by(150, k) : null; } if (g.what === M.WRECK) return at(this.tileNear(HULL, px, py, 320), 67); if (g.what === (M.FED ?? -1)) return own(DRILLS) ? by(FURN, 11) : place(119, f ? ore(4, f.x, f.y) : ore(4)); return null;
+    if (g.what === GOAL.PLACED) return a === 123 ? place(123, ore(4)) : a === 119 ? place(119, f ? ore(4, f.x, f.y) : ore(4)) : a === 107 ? place(107, by(FURN, 107)) : a === 135 ? place(135, at(this.tileNear(POOL, px, py), 135)) : a === 140 ? place(140, by([139, 135], 140)) : a === 134 ? place(134, by(140, 134)) : a === 122 ? place(122, at(this.tileNear(SEEP, px, py, 320), 122)) : a === 130 ? place(130, by(122, 130)) : place(a);
+    if (g.what === GOAL.TECH) { if (!h.queue.length) return { ui: 'tree' }; const era = G.d.techs[h.queue[0]].era, need = [49, 50, 51, 52, 53, 54, 55].slice(0, era).find(d => G.has(d)); return h.labs && !h.labsOn && need ? by(134, need) : null; }
+    if (g.what === GOAL.STAGE && h.cradle && h.arkNeed) { const s = G.d.stages[h.stage], k = s?.item.find((i, j) => h.ark[j] < h.arkNeed[j] && G.has(i) >= 10); return k ? by(150, k) : null; } if (g.what === GOAL.WRECK) return at(this.tileNear(HULL, px, py, 320), 67); if (g.what === GOAL.FED) return own(DRILLS) ? by(FURN, 11) : place(119, f ? ore(4, f.x, f.y) : ore(4)); return null;
   }
   seek() {
     const G = this.G, a = this.paying || this.due.length ? null : this.aim(), t = performance.now(); this.falls = this.falls.filter(f => t - f[2] < 240000); this.nudge(a?.ui); if (a?.at) return [...a.at, a.ic]; if (this.falls.length) { let b = 1e9, r = null; for (const f of this.falls) { const d = (f[0] - G.hud.px) ** 2 + (f[1] - G.hud.py) ** 2; if (d < b) { b = d; r = f; } } if (b < 3600) return [r[0], r[1], 10]; } return G.flag ? [...G.flag, 67] : null;
@@ -78,9 +78,14 @@ export const Goals = Base => class extends Base {
   // Out from under the goal card and the dials.
   clear(x, y, W, k) { const [cw, ch] = this.keep; if (x < cw * k && y < ch * k) return y / ch > x / cw ? [x, ch * k] : [cw * k, y]; if (x > W - 260 * k && y < 270 * k) return y / 270 > (W - x) / 260 ? [x, 270 * k] : [W - 260 * k, y]; return [x, y]; }
 
+  // Early on, a drill with nothing at its spout shows the tile where a belt, a chest or a furnace would go.
+  bare() {
+    const G = this.G, r = []; if (G.visit || G.hud.built > 60) return r; const w = this.works(); for (const k of DRILLS) for (const o of w[k] || []) { const q = G.e.json(2, o.id); if (q.status !== 3) continue; const s = G.item(k).w, m = (s - 1) / 2 | 0, [a, b] = [[m, -1], [s, m], [s - 1 - m, s], [-1, s - 1 - m]][q.d], t = G.e.json(3, q.x + a, q.y + b); if (t && !t.ent && !t.wreck) r.push([q.x + a + .5, q.y + b + .5]); } return r;
+  }
+
   // ---- The marker, every frame. It stands over its place, or waits at the edge of the picture and points.
   pinFrame(t, dt) {
-    const G = this.G; if (t - (this.markT || 0) > 600) { this.markT = t; const e = $('goal'); this.keep = [e.offsetLeft + e.offsetWidth + 34, e.offsetTop + e.offsetHeight + 36]; const m = this.seek(); if (m?.join() !== this.mark?.join()) { this.jump = !!this.mark && !!m; this.mark = m; } } const p = $('pointer'), m = this.mark; if (!m || G.cine || this.open) { if (!p.hidden) { p.hidden = true; this.pin = null; } return; }
+    const G = this.G; if (t - (this.markT || 0) > 600) { this.markT = t; const e = $('goal'); this.keep = [e.offsetLeft + e.offsetWidth + 34, e.offsetTop + e.offsetHeight + 36]; this.spouts = this.bare(); const m = this.seek(); if (m?.join() !== this.mark?.join()) { this.jump = !!this.mark && !!m; this.mark = m; } } for (const q of this.spouts) G.r.area?.(q[0], q[1], 1, 1, 9, .75 + .7 * Math.max(0, Math.sin(t / 260))); const p = $('pointer'), m = this.mark; if (!m || G.cine || this.open) { if (!p.hidden) { p.hidden = true; this.pin = null; } return; }
     const k = this.size, [sx, sy] = G.r.project(m[0], .5, m[1]), W = innerWidth, H = innerHeight, me = G.me, d = Math.hypot(m[0] - (me?.x ?? G.hud.px), m[1] - (me?.z ?? G.hud.py)), top = 74 * k, foot = H - 120 * k, side = 60 * k, cw = this.keep[0] * k, ch = this.keep[1] * k, on = sx > side && sx < W - side && sy > top && sy < foot && !(sx < cw && sy < ch) && !(sx > W - 230 * k && sy < 270 * k); let x = sx, y = sy;
     if (!on) { const cx = W / 2, cy = (top + foot) / 2, a = Math.atan2(sy - cy, sx - cx), q = Math.min((W / 2 - side) / Math.max(.001, Math.abs(Math.cos(a))), ((foot - top) / 2) / Math.max(.001, Math.abs(Math.sin(a)))); x = cx + Math.cos(a) * q; y = cy + Math.sin(a) * q; [x, y] = this.clear(x, y, W, k); p.style.setProperty('--a', Math.atan2(sy - y, sx - x) * 57.3 + 90 + 'deg'); }
     if (this.jump && this.pin) this.lag = [this.pin[0] - x, this.pin[1] - y]; this.jump = false; if (this.pin && on !== this.pin[2]) this.lag = [this.pin[0] - x, this.pin[1] - y]; const f = Math.exp(-11 * dt); this.lag[0] *= f; this.lag[1] *= f; x += this.lag[0]; y += this.lag[1]; [x, y] = this.clear(x, y, W, k); this.pin = [x, y, on];

@@ -31,16 +31,20 @@ export const Notices = Base => class extends Base {
   // ---- Alarms. The simulation counts what is wrong once a second; a chip waits five seconds before it speaks.
   alarmAt(kind) { const a = this.alarms.get(kind); return a?.x === undefined ? null : [a.x, a.y]; }
   alarmTick(t) {
-    const G = this.G, h = G.hud, now = new Map((h.alarm || this.guess(h)).map(q => [q[0], q])); for (const [k, q] of now) { let a = this.alarms.get(k); if (!a) this.alarms.set(k, a = { from: t }); a.seen = t; [, a.n, a.x, a.y] = q; }
+    const G = this.G, h = G.hud, now = new Map((h.alarm || this.guess(h)).map(q => [q[0], q])); for (const [k, q] of now) { let a = this.alarms.get(k); if (!a) this.alarms.set(k, a = { from: t }); a.seen = t; [, a.n, a.x, a.y, a.arg] = q; }
     for (const [k, a] of this.alarms) {
       const live = now.has(k); if (!live && t - a.seen > (a.e ? 2000 : 0)) { if (a.e) { const e = a.e; e.classList.add('out'); setTimeout(() => e.remove(), 240); G.emit('alarm', { kind: k, on: false }); } this.alarms.delete(k); continue; } if (this.mute.has(k)) continue;
-      if (!a.e && live && t - a.from > 5000 && this.alarmEl.children.length < 3) { const e = a.e = el('button', 'chip k' + k); e.type = 'button'; e.append(el('i'), el('span')); e.onclick = () => { const p = this.alarmAt(k); if (p) this.goto(...p); }; e.oncontextmenu = () => { this.mute.add(k); e.remove(); a.e = null; this.say('Muted until the next visit'); }; e.dataset.tip = 'Click to go there. Right click to mute.'; this.alarmEl.append(e); G.emit('alarm', { kind: k, on: true }); }
+      if (!a.e && live && t - a.from > 5000 && this.alarmEl.children.length < 3) { const e = a.e = el('button', 'chip k' + k); e.type = 'button'; e.append(el('i'), el('span')); e.onclick = () => this.alarmGo(k); e.oncontextmenu = () => { this.mute.add(k); e.remove(); a.e = null; this.say('Muted until the next visit'); }; e.dataset.tip = 'Click to go there, again for the next. Right click to mute.'; this.alarmEl.append(e); G.emit('alarm', { kind: k, on: true }); }
       if (a.e) { a.e.classList.toggle('well', !live); if (live) { const s = this.alarmText(k, a); if (s !== a.s) { a.s = s; a.e.lastChild.textContent = s; } } }
     }
   }
+  // A click goes to the nearest place, the next click to the one after it.
+  alarmGo(k) {
+    const G = this.G, a = this.alarms.get(k), t = performance.now(); if (!a) return; if (!a.tour || t - a.tourT > 20000) { const [x, y] = [G.hud.px, G.hud.py]; a.tour = (G.e.json(13, k) || []).sort((p, q) => Math.hypot(p[1] - x, p[2] - y) - Math.hypot(q[1] - x, q[2] - y)); a.at = 0; } a.tourT = t;
+    const q = a.tour.length ? a.tour[a.at++ % a.tour.length] : null, o = q && G.e.json(2, q[0]), f = o?.kind && G.foot(o.kind, o.d), p = f ? [o.x + f[0] / 2, o.y + f[1] / 2] : this.alarmAt(k); if (p) { this.goto(...p); this.ping(...p, f?.[0], f?.[1]); }
+  }
   alarmText(k, a) {
-    const n = a.n, h = this.G.hud, s = (o, m) => `${fmt(n)} ${n === 1 ? o : m}`; if (k === 5 && a.need === undefined) { const q = a.x !== undefined && this.G.e.json(3, a.x | 0, a.y | 0); a.need = q?.need || 0; }
-    return k === 1 ? h.made < 1 ? 'No power is being made' : `Low power, ${Math.min(99, Math.floor(h.made / Math.max(1, h.want) * 100))}%` : k === 2 ? s('machine has', 'machines have') + ' no power' : k === 3 ? s('burner is', 'burners are') + ' out of fuel' : k === 4 ? s('boiler is', 'boilers are') + ' out of fuel' : k === 5 ? (n === 1 ? 'Observatory needs ' : 'Observatories need ') + (a.need ? this.G.item(a.need).name + 's' : 'dials') : 'Wrong fluid in a pipe';
+    const n = a.n, G = this.G, h = G.hud, s = (one, m, tail) => n === 1 ? `${a.arg ? G.item(a.arg)?.name || one : one} ${tail[0]}` : `${fmt(n)} ${m} ${tail[1]}`; return k === 1 ? h.made < 1 ? 'No power is being made' : `Low power, machines at ${a.arg ?? Math.min(99, Math.floor(h.made / Math.max(1, h.want) * 100))}%` : k === 2 ? s('A machine', 'machines', ['has no power', 'have no power']) : k === 3 ? s('A burner', 'burners', ['is out of fuel', 'are out of fuel']) : k === 4 ? s('A boiler', 'boilers', ['is out of fuel', 'are out of fuel']) : k === 5 ? (n === 1 ? 'Observatory needs ' : 'Observatories need ') + (a.arg ? G.item(a.arg).name + 's' : 'dials') : a.arg ? `${G.d.fluids[a.arg][1]} in the wrong pipe` : 'Wrong fluid in a pipe';
   }
   guess(h) { return h.want > h.made * 1.02 && h.want > 1 ? [[1, 1]] : []; }
 };

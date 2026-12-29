@@ -1,7 +1,7 @@
 import { $, el } from './util.js';
 import { Air } from './air.js';
 import { Notices } from './notices.js';
-import { Goals, M } from './goals.js';
+import { Goals, GOAL } from './goals.js';
 import { Study } from './study.js';
 import { Gauges } from './gauges.js';
 import { Tips } from './tips.js';
@@ -23,8 +23,8 @@ export const Hud = Base => class extends Tips(Gauges(Study(Goals(Notices(Air(Bas
 
   // ---- The cockpit comes together as it becomes useful. A game that is further on starts with everything it has earned.
   earn(quiet) {
-    const G = this.G, h = G.hud, w = G.d.goals, past = (what, arg) => { const i = w.findIndex(g => g.what === what && g.arg === arg); return i >= 0 && h.goal >= i; }, all = G.visit || h.goal >= 19 || h.ndone > 4, hands = all || h.inv.length > 0 || h.built > 0, home = all || h.built > 0, steam = all || past(M.PLACED, 140) || h.made > 0 || h.want > 0, lab = all || h.labs > 0 || h.queue.length > 0 || h.ndone > 0;
-    if (this.era2 === undefined || quiet) this.era2 = !!G.e.json(4)[G.d.techs.findIndex(t => t.key === 'green_dial')]?.[1]; const on = { bar: hands, pack: hands, chart: home, help: home, menu: home, power: steam, tree: lab || past(M.PLACED, 134), study: lab, ledger: lab, prints: h.bp > 0, moon: G.visit || h.stage > 0 || h.cradle > 0 || this.era2 }; let n = 0;
+    const G = this.G, h = G.hud, w = G.d.goals, past = (what, arg) => { const i = w.findIndex(g => g.what === what && g.arg === arg); return i >= 0 && h.goal >= i; }, all = G.visit || h.goal >= 19 || h.ndone > 4, hands = all || h.inv.length > 0 || h.built > 0, home = all || h.built > 0, steam = all || past(GOAL.PLACED, 140) || h.made > 0 || h.want > 0, lab = all || h.labs > 0 || h.queue.length > 0 || h.ndone > 0;
+    if (this.era2 === undefined || quiet) this.era2 = !!G.e.json(4)[G.d.techs.findIndex(t => t.key === 'green_dial')]?.[1]; const on = { bar: hands, pack: hands, chart: home, help: home, menu: home, power: steam, tree: lab || past(GOAL.PLACED, 134), study: lab, ledger: lab, prints: h.bp > 0, moon: G.visit || h.stage > 0 || h.cradle > 0 || this.era2 }; let n = 0;
     for (const k in on) { const e = document.querySelector(FACES[k] || `#tools [data-tool=${k}]`); if (!e) continue; if (quiet) { this.got.delete(k); e.classList.remove('come'); } if (on[k] && !this.got.has(k)) { this.got.add(k); e.classList.remove('yet'); if (!quiet) { e.style.animationDelay = n * STAGGER + 'ms'; e.classList.add('come'); setTimeout(() => { if (k !== 'study' || !$('study').hidden) G.emit('ui', { what: 'drop', name: 'hud' }); }, 200 + n++ * STAGGER); setTimeout(() => { e.classList.remove('come'); e.style.animationDelay = ''; }, 1500); } if (k === 'study') this.studyKey = null; } else if (!on[k] && !this.got.has(k)) e.classList.add('yet'); }
   }
 

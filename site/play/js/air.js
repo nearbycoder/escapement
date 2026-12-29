@@ -1,5 +1,5 @@
 import { $, el, fmt } from './util.js';
-import { brush } from './input.js';
+import { lay } from './lay.js';
 // What moves over the world: the tag beside the pointer, figures that rise from a spot, and things that fly to the pack.
 const RISE = 1100, BACK = 'cubic-bezier(.3,1.5,.5,1)';
 export const Air = Base => class extends Base {
@@ -12,19 +12,19 @@ export const Air = Base => class extends Base {
   // ---- Beside the pointer. Input says what is in hand every frame: { n, text, tone: 'ok' | 'bad' | 'warn', icon }.
   cursor(q) {
     const T = this.tagEl, G = this.G, was = this.tag; if (!q || G.cine) { if (!T.hidden) { T.hidden = true; was.n = null; was.sig = ''; } return; }
-    const i = q.icon ?? G.sel, bad = q.tone === 'bad', r = bad ? null : this.reading(), s = i + '|' + q.n + '|' + (q.text || '') + '|' + q.tone + '|' + (r?.t || '') + '|' + (r?.f ?? '');
+    const i = q.icon ?? G.sel, bad = q.tone === 'bad', r = bad || !G.sel ? null : this.reading(), say = q.text || r?.w || '', s = i + '|' + q.n + '|' + say + '|' + q.tone + '|' + (r?.t || '') + '|' + (r?.f ?? '');
     if (s !== was.sig) {
       const [top, read, why] = T.children, [ic, n] = top.children; was.sig = s; top.hidden = !i && q.n === undefined; ic.hidden = !i; ic.style.setProperty('--c', i % 16); ic.style.setProperty('--r', i / 16 | 0); n.textContent = q.n === undefined ? '' : fmt(q.n); T.className = (q.tone || 'ok') + (q.n < 10 ? ' low' : '') + (q.n === 0 ? ' none' : '');
-      why.hidden = !q.text; why.textContent = q.text || ''; read.hidden = !r; if (r) { read.textContent = ''; if (r.f !== undefined) { const m = el('i', 'steps ' + r.tone); for (let j = 0; j < 5; j++) m.append(el('i', j < Math.round(r.f * 5) ? 'on' : '')); read.append(m); } read.append(r.t); }
+      why.hidden = !say; why.textContent = say; why.classList.toggle('hm', !q.text && !!say); read.hidden = !r?.t; if (r) { read.textContent = ''; if (r.f !== undefined) { const m = el('i', 'steps ' + r.tone); for (let j = 0; j < 5; j++) m.append(el('i', j < Math.round(r.f * 5) ? 'on' : '')); read.append(m); } read.append(r.t); }
       if (was.i === i && was.n !== null && q.n < was.n) this.play(top, q.n ? [{ transform: 'scale(1)' }, { transform: 'scale(1.16)' }, { transform: 'scale(1)' }] : [0, -4, 4, -3, 2, 0].map(x => ({ transform: `translateX(${x}px)` })), q.n ? 150 : 200); was.n = q.n ?? null; was.i = i;
     }
     T.hidden = false; const k = this.size, w = T.offsetWidth, h = T.offsetHeight, x = G.mx / k, y = G.my / k; T.style.transform = `translate(${x + 20 + w > innerWidth / k ? x - w - 14 : x + 20}px,${y + 20 + h > innerHeight / k ? y - h - 12 : y + 20}px)`;
   }
-  // What the building in hand would do right here, asked again only when the spot changes.
+  // What the building in hand would do right here, asked again when the spot changes and twice a second besides.
   reading() {
-    const G = this.G, b = brush(); if (b.mode !== 1) return null; const c = G.item(b.kind).class; if (![6, 7, 19, 20, 24].includes(c)) return null; const at = b.kind + ':' + G.dir + ':' + b.x + ':' + b.y; if (at === this.readAt) return this.read; this.readAt = at; const s = G.e.json(12, b.kind | G.dir << 8, b.x | b.y << 9); this.spotCode = s?.code; let r = null;
-    if (s && c === 6 && s.ore) { r = { f: Math.min(1, s.rich), t: `${G.item(s.ore).name}, ${fmt(s.rpm)} a minute`, tone: s.rich < .4 ? 'bad' : s.rich < .7 ? 'warn' : 'ok' }; } else if (s && c === 7 && s.rpm) r = { t: `${fmt(s.rpm)} crude a minute` }; else if (s && c === 19) r = { t: s.reaches ? `Powers ${s.reaches} ${s.reaches > 1 ? 'machines' : 'machine'}` : 'Nothing to power here yet' }; else if (s && c === 20) r = { t: `Reaches ${s.reaches || 'no'} ${s.reaches === 1 ? 'machine' : 'machines'}` };
-    return this.read = r;
+    const G = this.G, k = G.sel; if (!k || lay.drawing()) return null; const it = G.item(k), c = it.class, dig = c === 6 || c === 7, [x, y] = lay.centre(k, G.dir), at = k + ':' + G.dir + ':' + x + ':' + y, t = performance.now(); if (at === this.readAt && t - this.readT < 500) return this.read; this.readAt = at; this.readT = t; if (!dig && ![19, 20, 24].includes(c) && !it.kw) return this.read = null;
+    const s = G.e.json(12, k | G.dir << 8, x | y << 9), n = s?.reaches, some = (a, b) => `${n} ${n === 1 ? a : b}`, dark = s?.lit === 0 && !it.burner; if (!s || (s.code && s.code !== 4)) return this.read = null;
+    return this.read = c === 6 && s.ore ? { f: Math.min(1, s.rich), t: `${G.item(s.ore).name}, ${fmt(s.rpm)} a minute`, tone: s.rich < .4 ? 'bad' : s.rich < .7 ? 'warn' : 'ok', w: dark && 'No pole reaches this spot' } : c === 7 && s.rpm ? { t: `${fmt(s.rpm)} crude a minute`, w: dark && 'No pole reaches this spot' } : c === 19 ? { t: n ? 'Powers ' + some('machine', 'machines') : 'No machine in reach' } : c === 20 ? { t: n ? 'Speeds up ' + some('machine', 'machines') : 'No machine in reach' } : c === 24 ? { t: n ? 'Serves ' + some('chest', 'chests') : 'No courier chest in reach' } : dark ? { t: '', w: 'No pole reaches this spot' } : null;
   }
 
   // ---- A small +12 that rises from a spot in the world.
@@ -34,9 +34,12 @@ export const Air = Base => class extends Base {
     Object.assign(f, { x, y, t, row, end: t + RISE }); f.b.className = tone; f.b.textContent = ''; if (icon) f.b.append(this.ic(icon)); f.b.append(String(text)); f.e.hidden = false; f.a?.cancel(); f.a = f.b.animate(this.still() ? [{ opacity: 1 }, { opacity: 1, offset: .8 }, { opacity: 0 }] : [{ opacity: 0, transform: 'translateY(10px) scale(.8)' }, { opacity: 1, transform: 'translateY(0) scale(1.06)', offset: .1 }, { opacity: 1, transform: 'translateY(-4px)', offset: .18 }, { opacity: 1, transform: 'translateY(-20px)', offset: .72 }, { opacity: 0, transform: 'translateY(-30px)' }], { duration: RISE, easing: 'linear' });
   }
   airFrame(t) {
-    const G = this.G, r = G.r, k = this.size, me = G.me; if (this.tal.size) { const p = r.project(me?.x ?? G.hud.px, 2.2, me?.z ?? G.hud.py); this.tallies.style.transform = `translate(${p[0] / k}px,${p[1] / k}px)`; for (const [i, q] of this.tal) if (t - q.t > 1300) { this.tal.delete(i); q.e.classList.add('out'); setTimeout(() => q.e.remove(), 200); } }
+    const G = this.G, r = G.r, k = this.size, me = G.me, p = this.pinged; if (p) { const a = (t - p.t) / 3400, o = a < .25 ? 3 * (1 - a * 4) ** 2 : .12 * Math.max(0, Math.sin(a * 24)); if (a > 1) this.pinged = null; else r.area?.(p.x, p.y, p.w + o, p.h + o, 16, a > .85 ? (1 - a) / .15 : 1, 1); } if (this.tal.size) { const p = r.project(me?.x ?? G.hud.px, 2.2, me?.z ?? G.hud.py); this.tallies.style.transform = `translate(${p[0] / k}px,${p[1] / k}px)`; for (const [i, q] of this.tal) if (t - q.t > 1300) { this.tal.delete(i); q.e.classList.add('out'); setTimeout(() => q.e.remove(), 200); } }
     for (const f of this.risers) { if (f.end < t) { if (!f.e.hidden) f.e.hidden = true; continue; } const p = r.project(f.x, .9, f.y); f.e.style.transform = `translate(${p[0] / k}px,${p[1] / k - f.row * 29}px)`; }
   }
+
+  // Brackets that close on a place for three seconds, so the eye finds what a click led to.
+  ping(x, y, w = 1, h = 1) { this.pinged = { x, y, w, h, t: performance.now() }; }
 
   // What the diver picks up is counted over his head, one line an item, for as long as he keeps at it.
   tally(i, n) { if (!i || !n) return; let q = this.tal.get(i); if (!q) { const e = el('span'); e.append(this.ic(i), el('b', 'num')); this.tallies.append(e); this.tal.set(i, q = { e, n: 0 }); } q.n += n; q.t = performance.now(); q.e.lastChild.textContent = '+' + fmt(q.n); this.play(q.e, [{ transform: 'scale(1)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }], 140); }

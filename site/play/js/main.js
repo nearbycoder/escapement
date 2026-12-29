@@ -4,6 +4,7 @@ import { Sound } from './audio.js';
 import { UI, el, fmt, clock } from './ui.js';
 import { saves, pref, pack, unpack } from './store.js';
 import { unshuffle } from './pack.js';
+import { tread } from './fx.js';
 
 const $ = id => document.getElementById(id);
 const LISTS = { wire: 260, glow: 261, mark: 262, bar: 263 }; // must match render.blood
@@ -194,7 +195,7 @@ function step(t) {
   if (show && G.sel) { mode = 1; kind = G.sel;[x, y] = origin(kind, G.dir); } else if (show && G.tool === 'paste') { mode = 2;[x, y] = pasteAt(); } else if (show && G.tool === 'cut') { mode = 3; const b = G.drag?.box || [x, y]; x1 = Math.max(b[0], x); y1 = Math.max(b[1], y); x = Math.min(b[0], G.tx); y = Math.min(b[1], G.ty); } else if (show && G.tool === 'copy') mode = 4;
   const a = performance.now(); const f = G.e.frame([(q[0] + q[2]) / 2, (q[1] + q[3]) / 2, (q[2] - q[0]) / 2 + 1, (q[3] - q[1]) / 2 + 1.5, G.acc % 1, mode, kind, G.dir, x, y, x1, y1, G.playing && G.info && !G.cine ? 1 : 0, cam.dist < 92 ? 1 : 0, 0, 0]);
   const time = ((h.tick + (t - (G.hudAt || t)) * .06) % 3840) / 60; if (G.playing || !G.simTime) G.simTime = (G.simTime ?? 0) + (G.ui.paused?.() ? 0 : dt * G.speed);
-  G.simTime %= 64; dust(dt, f); r.frame(f.data, f.n, f.table, LISTS, { time: G.simTime, dt, sun: h.sun, day: h.tick / 25200, cx: mode === 1 || mode > 1 ? G.tx : -99, cy: G.ty, grid: mode > 0 }); G.rms = smooth(G.rms || 0, performance.now() - a, 4, dt); G.fps = smooth(G.fps || 60, 1 / Math.max(.001, dt), 2, dt);
+  G.simTime %= 64; dust(dt, f); if (G.playing) tread(G, f); r.frame(f.data, f.n, f.table, LISTS, { time: G.simTime, dt, sun: h.sun, day: h.tick / 25200, cx: mode === 1 || mode > 1 ? G.tx : -99, cy: G.ty, grid: mode > 0 }); G.rms = smooth(G.rms || 0, performance.now() - a, 4, dt); G.fps = smooth(G.fps || 60, 1 / Math.max(.001, dt), 2, dt);
   if (G.playing) G.ui.frame(t, G.drag?.box); pace(t);
 }
 // Pictures are set to the best grade first. A machine that cannot hold 42 frames a second for three seconds gets the next one down, and that is remembered.

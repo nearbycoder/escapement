@@ -169,7 +169,7 @@ void main(){
 const VS_GROUND = HEAD + `uniform mat4 uVP,uSunVP; uniform vec4 uRect; out vec2 vW; out vec3 vS;
 void main(){ vec2 q=vec2(gl_VertexID&1,gl_VertexID>>1); vec2 w=mix(uRect.xy,uRect.zw,q); vW=w; vS=(uSunVP*vec4(w.x,0.,w.y,1.)).xyz*.5+.5; gl_Position=uVP*vec4(w.x,0.,w.y,1.); }`;
 const FS_GROUND = `
-in vec2 vW; in vec3 vS; out vec4 o; uniform sampler2D uTiles,uDetail,uMirror; uniform sampler2DArray uTex; uniform vec4 uCursor; uniform float uGrid; uniform vec2 uView;` + LIGHT + `
+in vec2 vW; in vec3 vS; out vec4 o; uniform sampler2D uTiles,uDetail,uMirror,uPrints; uniform vec4 uTrack; uniform sampler2DArray uTex; uniform vec4 uCursor; uniform float uGrid; uniform vec2 uView;` + LIGHT + `
 float n1(vec2 p){ return texture(uMatA,p).r; }
 // The colour a lode gives the ground around it: stone, coal, iron, copper, quartz, bauxite, rutile, uranium.
 const vec3 LODE[10]=vec3[10](vec3(0.),vec3(.2),vec3(.50,.45,.37),vec3(.045,.045,.052),vec3(.105,.135,.185),vec3(.42,.155,.07),vec3(.50,.43,.57),vec3(.44,.13,.075),vec3(.17,.07,.11),vec3(.20,.42,.09));
@@ -204,6 +204,7 @@ void main(){
   float rough=clamp(.80+(A.r-.5)*.3-salt*.16,.3,1.); col=mix(col,col*vec3(.60,.58,.58),stain*.55);
   // A lode shows as stained, broken ground with seams of the bare mineral in it.
   float vein=0.; if(ore>.01){ float k=smoothstep(.12,.95,ore*.9+(A.r-.5)*1.3+(B.r-.5)*.9); vein=k*smoothstep(.55,.70,texture(uMatA,tw*vW*.31+.31).r+A.b*.16); col=mix(col,lode*(.7+.9*A.r),k*.46); col=mix(col,lode*(.8+.7*B.r),vein*.62); rough=mix(rough,.42,vein*.7); slope+=(na.ba*.30+nf.ba*.25)*k; }
+  float trod=0.; { vec2 q=abs(vW-uTrack.xy); if(max(q.x,q.y)<uTrack.z){ vec4 t=texture(uPrints,vW/64.); float k=smoothstep(uTrack.z,uTrack.z-3.,max(q.x,q.y))*(1.-salt*.45); trod=t.b*k; slope-=(t.rg-.502)*3.6*k; col*=1.-.30*trod; } }
   // Pebbles, shell and grit: domes in a jittered grid, thicker where the noise gathers them.
   float grit=smoothstep(.46,.64,n1(vW*.043+.21)+reef*.08+stain*.05+ore*.26), under=1.; for(int k=0;k<3;k++){ float sc=k==0?1.45:k==1?3.3:7.7; vec2 g=mat2(.86,.51,-.51,.86)*vW*sc+float(k)*7.3, c=floor(g); vec4 h=rnd4(c+float(k)*31.); if(h.x<mix(.06,k==0?.22:.55,grit)){ float tn=h.y*6.28, R=(.10+.24*h.z*h.z)*(.6+.4*grit); mat2 T=mat2(cos(tn),sin(tn),-sin(tn),cos(tn)); vec2 o=T*(fract(g)-.5-(h.zw-.5)*(1.-2.6*R)); vec2 k2=vec2(1.25+h.w*.35,1.); o*=k2; o+=(A.rg-.5)*R*.6; float l=length(o)/R; vec2 sd=T*(mat2(.86,.51,-.51,.86)*uSunDir.xz)*k2*R*.55; under*=1.-.50*smoothstep(1.35,.75,length(o+sd)/R)*(1.-water0)*smoothstep(.0,.2,l-.8); if(l<1.){ float dm=sqrt(1.-l*l); vec2 on=((o/R)*k2*T)*mat2(.86,.51,-.51,.86); vec3 pc=mix(vec3(.17,.155,.145),vec3(.50,.45,.39),h.w); pc=mix(pc,vec3(.44,.20,.15),step(.86,h.y)); pc=mix(pc,lode*(.8+.7*h.w),step(h.z,ore*.95)); float e=smoothstep(1.,.88,l); col=mix(col,pc*(.65+.6*A.r),e); slope=mix(slope,-on*.85/(dm+.45),e); rough=mix(rough,.58,e); under=mix(under,1.,e); } } }
   // Wet banks: darker, smoother, sloping into the pool.
@@ -279,6 +280,13 @@ void main(){ ivec2 i=ivec2(gl_FragCoord.xy), hi=textureSize(uSrc,0)-1; vec4 raw=
   vec4 q=uPastVP*vec4(uEye+ray(vT)*min(far(vT),850.),1.); vec2 u=q.xy/q.w*.5+.5; if(uFresh>.5||q.w<=0.||min(u.x,u.y)<0.||max(u.x,u.y)>1.){ o=raw; return; }
   vec3 h=ycc(tame(past(u))), d=h-m; vec3 e=abs(d)/v; float k=max(e.x,max(e.y,e.z)); if(k>1.) h=m+d/k; o=vec4(wild(rgb(mix(h,c,max(mix(.09,.34,smoothstep(1.,3.5,k)),raw.a*.6)))),1.); }`;
 
+// ---- Tracks: what walks here presses the seabed down. A square of ground that follows the camera, wrapped at its edges.
+const VS_PRINT = HEAD + `layout(location=0) in vec4 a; layout(location=1) in vec4 b; out vec2 q; flat out vec4 vB; void main(){ q=(vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.)*1.25; vB=b; float c=cos(a.z), s=sin(a.z); vec2 p=q*a.w*vec2(.60,1.); p=vec2(c*p.x-s*p.y,s*p.x+c*p.y); gl_Position=vec4((a.xy+p)/64.*2.-1.,0.,1.); }`;
+const FS_PRINT = HEAD + `in vec2 q; flat in vec4 vB; out vec4 o; // b: strength, kind (0 boot, 1 scuff, 2 claw), cos, sin
+float sole(vec2 p){ float t=length((p-vec2(0.,-.26))/vec2(.86,.66)), h=length((p-vec2(0.,.64))/vec2(.66,.34)), d=min(t,h); return smoothstep(1.08,.62,d)-.5*smoothstep(.30,.0,abs(d-1.12)); }
+float press(vec2 p){ return vB.y<.5?sole(p):vB.y<1.5?smoothstep(1.,.2,length(p))*(.6+.4*sin(p.x*17.)):smoothstep(.5,.1,length(p)); }
+void main(){ if(vB.x<0.){ o=vec4(.5,.5,0.,-vB.x); return; } float e=.10, h=press(q); vec2 g=vec2(press(q+vec2(e,0.))-h,press(q+vec2(0.,e))-h)/e; g=vec2(vB.z*g.x-vB.w*g.y,vB.w*g.x+vB.z*g.y); float a=smoothstep(1.24,1.0,max(abs(q.x),abs(q.y)))*max(smoothstep(.04,.30,abs(h)),min(length(g),1.)); o=vec4(clamp(g*.13,-.5,.5)+.5,max(h,0.),a*vB.x); }`;
+
 const VS_QUAD = HEAD + `layout(location=0) in vec4 a; layout(location=1) in vec4 b; uniform mat4 uVP; uniform vec3 uRight,uUp; uniform highp int uKind; uniform vec2 uAtlas; out vec2 q; out vec2 uv; flat out vec4 vB; flat out vec4 vA; out float vZ;
 void main(){ vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.; q=c; vB=b; vA=a; vec3 p=a.xyz;
   if(uKind==2){ p.x+=c.x*a.w*.5; p.z+=c.y*(b.y>8.?a.w*.5:.055); }
@@ -305,4 +313,4 @@ vec3 aces(vec3 c){ c=mat3(.59719,.07600,.02840,.35458,.90834,.13383,.04823,.0156
 void main(){ vec3 c=textureLod(uSrc,vT,0.).rgb+textureLod(uBloom,vT,0.).rgb*uGlow; vec2 q=vT-.5; c*=uExp*(1.-dot(q,q)*.42); c=aces(c); float l=lum(c); c=max(mix(vec3(l),c,1.14),0.); c=mix(c,c*vec3(.95,1.0,1.07)+vec3(0.,.003,.008),smoothstep(.45,.0,l)*.6);
   c=mix(c*12.92,1.055*pow(max(c,vec3(.0031308)),vec3(1./2.4))-.055,step(.0031308,c)); c+=(ign(gl_FragCoord.xy)-.5)/255.; o=vec4(c,1.); }`;
 
-export { HEAD, FULL, FS_NOISE, FS_BUMP, VS_MESH, FS_MESH, VS_SHADOW, FS_SHADOW, FS_ENV, VS_LAMP, FS_LAMP, VS_GROUND, FS_GROUND, VS_WIRE, FS_WIRE, FS_AO, FS_LOW, FS_BLUR, FS_FOG, FS_COMBINE, FS_STEADY, VS_QUAD, FS_QUAD, FS_DOWN, FS_UP, FS_FILM };
+export { HEAD, FULL, FS_NOISE, FS_BUMP, VS_MESH, FS_MESH, VS_SHADOW, FS_SHADOW, FS_ENV, VS_LAMP, FS_LAMP, VS_GROUND, FS_GROUND, VS_WIRE, FS_WIRE, FS_AO, FS_LOW, FS_BLUR, FS_FOG, FS_COMBINE, FS_STEADY, VS_PRINT, FS_PRINT, VS_QUAD, FS_QUAD, FS_DOWN, FS_UP, FS_FILM };

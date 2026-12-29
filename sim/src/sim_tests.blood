@@ -523,3 +523,21 @@ test "a metronome keeps time only while it has power" {
     let q = mults(g, a)
     assert q[3] == 1.0 && q[5] == 0.0
 }
+
+test "shaped ground comes back with the save" {
+    let g = new_game(37)
+    landscape(mut g, [202, 82, 72, 20, 20])
+    landscape(mut g, [5, 82, 72, 5, 180])
+    landscape(mut g, [201, 95, 72, 4, 0])
+    assert g.ore[at(82, 72)] == 5
+    let was = g.rich[at(82, 72)]
+    match load(save(g)) {
+        .Some(h) => {
+            assert h.ore[at(82, 72)] == 5
+            assert h.rich[at(82, 72)] == was
+            assert h.ground[at(95, 72)] == T_BRINE
+            assert h.land.len() == 3
+        },
+        .None => assert false
+    }
+}

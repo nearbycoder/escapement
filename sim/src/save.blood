@@ -63,10 +63,29 @@ fn fit(mut to: Vec<u64>, v: Vec<u64>) { for i in 0u64..std.num.min(to.len(), v.l
 fn parts(g: Game) -> Vec<(str, Vec<u8>)> {
     let p: Vec<(str, Vec<u8>)> = []
     p.push(("history", history_part(g)))
+    if g.land.len() > 0 { let b: Vec<u8> = []; pu(mut b, g.land.len()); for l in g.land { for q in 0u64..5u64 { pi(mut b, l[q]) } }; p.push(("land", b)) }
     p
 }
 fn take_part(mut g: Game, name: str, d: [u8], mut r: Rd) {
     if name == "history" { take_history(mut g, d, mut r) }
+    if name == "land" { for _i in 0..std.num.min(gu(d, mut r), 500) { let l: [i64; 5] = [0; 5]; for q in 0u64..5u64 { l[q] = gi(d, mut r) }; if !r.bad { landscape(mut g, l) } } }
+}
+
+/// Changes the ground for good: a field of an ore (its number), a seep (200) or a brine pool (201) at x y, with a radius and a richness,
+/// or level ground (202) without ore or water, so far to each side and so far up and down.
+pub fn landscape(mut g: Game, l: [i64; 5]) {
+    let x = l[1]
+    let y = l[2]
+    if !inside(x, y) || l[3] < 0 || l[3] > (if l[0] == 202 { W } else { 40 }) { return }
+    if l[0] > 0 && l[0] < 10 { patch(mut g, x.to_f64() + 0.5, y.to_f64() + 0.5, l[3].to_f64(), l[0].to_u8(), l[4].to_f64()) }
+    else if l[0] == SEEP.to_i64() { g.ore[at(x, y)] = SEEP; g.rich[at(x, y)] = std.num.clamp(l[4], 40, 250).to_u8() }
+    else if l[0] == 201 { pool(mut g, x.to_f64(), y.to_f64(), l[3].to_f64()) }
+    else if l[0] == 202 {
+        for b in std.num.max(y - l[4], 4)..=std.num.min(y + l[4], H - 5) { for a in std.num.max(x - l[3], 4)..=std.num.min(x + l[3], W - 5) { let k = at(a, b); g.ore[k] = 0; g.rich[k] = 0; if g.ground[k] == T_BRINE { g.ground[k] = T_SALT } } }
+    }
+    else { return }
+    g.land.push(l)
+    g.world_rev = g.world_rev + 1
 }
 
 /// Two hours of minutes and the last minute's seconds, for everything ever made or used, and eight minutes of power.

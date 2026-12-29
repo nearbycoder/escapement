@@ -726,13 +726,19 @@ fn act(mut g: Game, op: u64, a: i64, b: i64, c: i64, d: i64, e: i64) -> u64 {
     }
     if op == 42 { let n = g.ghosts.len(); g.ghosts.clear(); return n }
     if op == 90 {
-        // Used by tests, screenshots and the finished works: 0 all research, 1 items, 2 stage, 3 time of day, 4 move, 5 finish one research, 6 empty the pack.
+        // Used by tests, screenshots and the finished works: 0 all research, 1 items, 2 stage, 3 time of day, 4 move, 5 finish one research, 6 empty the pack,
+        // 8 change the ground (what, x | y << 9, radius, richness), 9 clear plants and rocks from one corner to another (x | y << 9).
         if a == 0 { for t in 0u64..g.db.techs.len() { if g.done[t] == 0 { finish_tech(mut g, t) } }; g.events.clear() }
         else if a == 1 { inv_force(mut g, uu(b) % NITEM, uu(c)) }
         else if a == 2 { g.stage = std.num.min(uu(b), 6); g.ark = zeros(8) }
         else if a == 3 { g.tick = g.tick - g.tick % 25200 + uu(b) }
         else if a == 4 { g.px = b.to_f64() + 0.5; g.py = c.to_f64() + 0.5; reveal(mut g) }
         else if a == 6 { for q in 0u64..NITEM { g.inv[q] = 0 }; g.jobs.clear() }
+        else if a == 8 { landscape(mut g, [b, c % 512, c / 512, d, e]) }
+        else if a == 9 {
+            for y in std.num.max(b / 512, 0)..=std.num.min(c / 512, H - 1) { for x in std.num.max(b % 512, 0)..=std.num.min(c % 512, W - 1) { g.deco[at(x, y)] = 0; g.dhp[at(x, y)] = 0 } }
+            g.world_rev = g.world_rev + 1
+        }
         else if a == 5 { if uu(b) < g.db.techs.len() { finish_tech(mut g, uu(b)) } }
         return 1
     }

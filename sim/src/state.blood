@@ -85,6 +85,7 @@ pub struct Game {
     pnets: Vec<PNet>, fnets: Vec<FNet>, wires: Vec<Wire>
     flights: Vec<Flight>, deliveries: u64
     dirty_belt: bool, dirty_power: bool, dirty_fluid: bool, dirty_mods: bool
+    land: Vec<[i64; 5]>  // ground changed since the seed made it: see `landscape`
     world_rev: u64       // bumps when ground decoration changes, so the page rebuilds its static lists
     // Player
     px: f64, py: f64, vx: f64, vy: f64, face: f64, stride: f64, walked: f64
@@ -144,7 +145,7 @@ pub fn new_game(seed: u64) -> Game {
         ents: [], free: [], nent: 0, belts: [], bfree: [], border: [], chests: [], cfree: []
         ghosts: [], clip: [], clip_w: 0, clip_h: 0, undo: [], redo: [], group: 0
         pnets: [], fnets: [], wires: [], flights: [], deliveries: 0
-        dirty_belt: false, dirty_power: false, dirty_fluid: false, dirty_mods: false, world_rev: 1
+        dirty_belt: false, dirty_power: false, dirty_fluid: false, dirty_mods: false, land: [], world_rev: 1
         px: 160.5, py: 160.5, vx: 0.0, vy: 0.0, face: 3.14159, stride: 0.0, walked: 0.0
         inv: zeros(NITEM), jobs: [], mine_t: 0.0, mine_x: 0, mine_y: 0, mining: false
         known: nots(nr), done: zeros(nt), tprog: zerof(nt), queue: [], bonus: zerof(NSTAT), prod: zerof(NITEM), ndone: 0

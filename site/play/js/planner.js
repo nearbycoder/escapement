@@ -126,3 +126,9 @@ export function traceCause(d, ask, id, want = 0, deep = 12) {
 export const nearestFeats = (feats, live) => live.map(([on, v], i) => ({ i, on, v: Math.min(v, feats[i].n), n: feats[i].n, f: Math.min(1, v / feats[i].n) })).filter(q => !q.on).sort((a, b) => b.f - a.f || a.n - b.n || a.i - b.i);
 // Round axis steps: 1, 2 or 5 times a power of ten, `n` or fewer of them to reach past `max`.
 export function roundSteps(max, n = 4, whole = true) { if (!(max > 0)) max = 1; let p = Math.pow(10, Math.floor(Math.log10(max / n))); let s = p; for (const k of [1, 2, 5, 10]) { s = p * k; if (s * n >= max * .999) break; } if (whole && s < 1) s = 1; const o = []; for (let v = 0; ; v += s) { o.push(+v.toPrecision(12)); if (v >= max * .999) break; } return o; }
+
+// ---- Night
+// The sun as machines.blood has it: seven minutes a day, 0 to 1.
+export const DAY = 25200, daylight = tick => Math.max(0, Math.min(1, (Math.cos(tick / DAY * Math.PI * 2) * .5 + .5) * 2.2 - .25));
+// The next stretch in which panels giving `sun` kW at noon and `rest` kW of other generators fall short of `want`: { from, to } in ticks from now, and the energy it asks for in kJ. Null when they never do.
+export function nightAhead(tick, want, sun, rest) { let from = -1, need = 0; for (let t = 0; t < DAY * 2; t += 60) { const lack = want - rest - sun * daylight(tick + t); if (lack > .5) { if (from < 0) from = t; need += lack; } else if (from >= 0) return { from, to: t, need }; if (from >= 0 && t - from >= DAY) return { from, to: from + DAY, need, all: true }; } return null; }

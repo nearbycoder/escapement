@@ -7,3 +7,20 @@
 #spring.on.low small{background:var(--red);color:#fffaf0}
 @keyframes unwind{to{transform:rotate(60deg)}}
 @media (prefers-reduced-motion:reduce){#spring.on svg{animation:none}}
+
+html,body{overscroll-behavior:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+#stick{position:fixed;left:0;top:0;width:96px;height:96px;margin:-48px;border-radius:50%;pointer-events:none;z-index:4;background:radial-gradient(#f6eedd22 40%,#f6eedd66 62%,#f6eedde6 66%,#e5d9bd 72%,#0000 73%);box-shadow:0 0 0 1.5px #8d6825,0 3px 10px #1a232c55}
+#stick[hidden]{display:none}
+#stick i{position:absolute;left:26px;top:26px;width:44px;height:44px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#f8e6b8,#c79a45 55%,#8d6825);box-shadow:0 0 0 1px #6d4f1c,0 4px 8px #1a232c66}
+#thumbs{position:absolute;right:max(16px,env(safe-area-inset-right));bottom:calc(104px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;align-items:center}
+#thumbs button{position:relative;width:52px;height:52px;padding:0;border:0;border-radius:50%;background:radial-gradient(circle at 40% 30%,#fffaf0,#eadfc6);box-shadow:0 0 0 2.5px #b98a35,0 0 0 3.5px #6d4f1c,0 4px 10px #1a232c55;color:var(--ink);animation:rise .18s ease-out}
+#thumbs button[hidden]{display:none}
+#thumbs svg{width:44px;height:44px;margin:4px;stroke:#2c4a73;display:block}
+#thumbs button:last-child svg{stroke:#b03d27}
+#thumbs button:active,#thumbs button.on{transform:translateY(2px);background:#2c4a73}#thumbs button:active svg,#thumbs button.on svg{stroke:#fffaf0}
+#thumbs button:last-child.on{background:#b03d27}
+#thumbs small{position:absolute;right:62px;top:50%;transform:translateY(-50%);padding:2px 9px;border-radius:10px;background:#22303fcc;color:#f6eedb;font:400 13px/1.4 Jost,sans-serif;white-space:nowrap;pointer-events:none}
+.fingers button,.fingers a,.fingers select{touch-action:manipulation}
+.fingers :is(#hint,#goal,#bar,#study,#tools,#tip) :is(kbd,u){display:none}
+.fingers #spring small,.fingers #goal .caps,.fingers #hint span:has(kbd){display:none}
+@media (max-width:640px){.fingers #bar{max-width:calc(100vw - 24px);overflow-x:auto;justify-content:flex-start;scroll-snap-type:x mandatory;scrollbar-width:none}.fingers #bar .slot{flex:none;scroll-snap-align:start}}

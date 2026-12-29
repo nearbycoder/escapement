@@ -29,7 +29,7 @@ function tag(t) {
   if (k && !G.ui.open) {
     const [x, y] = lay.centre(k, G.dir), n = G.has(k), q = g ? g.why : G.lastPut && over(k, x, y) ? null : asked, e = g?.path[g.path.length - 1], w = q && (n || G.hud.bp || q.code) ? why(q, k, G.dir, e?.x ?? x, e?.y ?? y) : '', set = G.from?.kind === k && G.from.recipe;
     s = { icon: k, n, text: w || (n ? set ? `Set to make ${G.d.recipes[set].name}` : '' : G.hud.bp ? 'Plan only. Parts to follow.' : 'None left'), tone: w ? q.code === 4 || !q.code ? 'ok' : g && q.end ? 'warn' : 'bad' : n ? 'ok' : G.hud.bp ? 'warn' : 'bad' };
-  } else if (carry.now) { const c = carry.now; s = { icon: c.one ? c.kind : 0, n: c.one ? undefined : c.n, text: c.bad ? stuck(c) : c.moved ? 'Click to set down' : 'Move it where you want it', tone: c.bad ? 'bad' : 'ok' }; }
+  } else if (carry.now) { const c = carry.now; if (c.bad || !c.one) s = { icon: 0, n: c.one ? undefined : c.n, text: c.bad ? stuck(c) : 'machines in hand', tone: c.bad ? 'bad' : 'ok' }; }
   if (note && t < note.till) s = { icon: 0, ...s, text: note.text, tone: note.tone }; else note = null;
   if (s || noted) G.ui.cursor?.(G.inView === false && !g ? null : s); noted = !!s;
 }
@@ -168,10 +168,10 @@ const zoom = d => G.cam.zoom(d);
 // G with the pointer on a machine lifts it; G over bare ground asks for a box. A click sets it down, the right button puts it back.
 function pickUp(x0, y0, x1, y1) {
   const n = carry.take(x0, y0, x1, y1); if (n < 1) { deny(n === -2 ? 6 : 1, n === -2 ? FAR : n ? 'The Ark stands on it' : 'Nothing there to move'); return; }
-  G.tool = ''; const c = carry.now; G.emit('lifted', { n: c.n, kind: c.kind, x: c.cx, y: c.cz }); G.emit('hold', { kind: c.kind, move: true });
+  G.tool = 'carry'; const c = carry.now; G.emit('lifted', { n: c.n, kind: c.kind, x: c.cx, y: c.cz }); G.emit('hold', { kind: c.kind, move: true });
 }
-function setDown() { const c = carry.now, n = carry.down(); if (!n) return deny(1, stuck(c)); if (n > 0) G.emit('moved', { n, kind: c.kind, x: c.cx + c.dx, y: c.cz + c.dy }); G.emit('hold', { kind: 0 }); G.lastPut = null; }
-function putBack() { carry.back(); G.emit('hold', { kind: 0 }); }
+function setDown() { const c = carry.now, n = carry.down(); if (!n) return deny(1, stuck(c)); if (n > 0) G.emit('moved', { n, kind: c.kind, x: c.cx + c.dx, y: c.cz + c.dy }); G.tool = ''; G.emit('hold', { kind: 0 }); G.lastPut = null; }
+function putBack() { carry.back(); G.tool = ''; G.emit('hold', { kind: 0 }); }
 function move(ev, box) { if (carry.busy()) return putBack(); const p = pointAt(G.mx, G.my); G.sel = 0; if (work) rest(); if (p.is === 'ent' && !box && G.tool !== 'move') { const [x, y] = mid(p.t.ent); return pickUp(Math.floor(x), Math.floor(y), Math.floor(x), Math.floor(y)); } tool('move'); }
 
 // ---- Keys
@@ -209,12 +209,12 @@ export function held() {
   if (G.stick && !(k & 15)) { G.offx = G.offy = 0; k = head(G.stick[0], G.stick[1]); } else if ((k & 15) && G.speed > 1.01) k = head(Math.atan2((k & 8 ? 1 : 0) - (k & 4 ? 1 : 0), (k & 1 ? 1 : 0) - (k & 2 ? 1 : 0)), (k & 5) && (k & 10) && !((k & 3) === 3 || (k & 12) === 12) || true ? 1 : 0) | (k & 15);
   G.held = k & 47; if (work) k = toil(k); else if (wipe && !wipe.armed && wipe.q[0]) { G.ax = wipe.q[0][1]; G.ay = wipe.q[0][2]; k |= 16; } return k;
 }
-let asked = null, askedAt = '';
+let asked = null, pinch = 1;
 export function inputFrame(t) {
   const dt = Math.min(.1, (t - (last || t)) / 1000); last = t; springFrame(dt, (G.keys.has(G.codeOf('wind')) || !!G.winding) && !G.ui.typing(), !!G.cine || G.ui.paused()); if (G.cine) { stop(); tag(t); return; } if (!G.r.eye) return;
   if (wipe) prying(t); if (lay.drawing()) lay.move(t);
   if (G.keys.has(G.codeOf('sweep')) && t - (G.sweep || 0) > 120) { G.sweep = t; if (G.do(40)) { G.emit('swept', {}); G.refreshSoon = true; } }
-  look(t); tag(t); pointer();
+  look(t); tag(t); pointer(); fingers?.frame?.(t);
 }
 // What the pointer is on, for the tooltip and the brackets on the ground.
 function look(t) {
@@ -241,13 +241,22 @@ function pointer() {
   const p = G.hit, t = G.pan ? 'grab' : wipe || G.tool === 'cut' ? 'bar' : carry.busy() ? 'grab' : G.sel || G.tool === 'paste' ? 'tweezers' : G.tool === 'copy' || G.tool === 'move' ? 'arrow' : work || digs(p) ? 'pick' : p?.is === 'ent' ? 'hand' : 'arrow'; wear(t, $('view'));
 }
 
+// The hand as something that can be driven: by the mouse here, by fingers in touch.js.
+function slide(e) {
+  if (lay.drawing()) { aimMouse(); lay.move(); } else if (wipe) along(wipe.seen, meet); else if (sweep) along(sweep.seen, cross); else if (grip >= 0) regrip();
+}
+const hands = { press, release, slide, stop, prime: () => swap(0), right: () => swap(2), pry: p => { pry(p); if (wipe) wipe.t = -1e9; } }; let fingers = null;
+const reachFor = e => { fingers ??= import('./touch.js').then(m => { fingers = m; m.fingers(hands, e); }).catch(() => { fingers = null; }); };
+
 export function wireInput() {
   const v = $('view'); wear('arrow', v); v.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') return; v.setPointerCapture?.(e.pointerId); press(e); }); addEventListener('pointerup', e => G.playing && e.pointerType !== 'touch' && release(e)); addEventListener('pointercancel', e => e.pointerType !== 'touch' && stop());
   addEventListener('pointermove', e => {
     if (e.pointerType === 'touch') return; G.mx = e.clientX; G.my = e.clientY; G.inView = e.target === v || !!(wipe || sweep || grip >= 0 || lay.drawing()); if (altOnly) altOnly = false; if (!G.playing) return;
     if (G.pan) { G.offx = (G.offx || 0) - (e.clientX - G.pan[0]) * G.zoom / 900; G.offy = (G.offy || 0) - (e.clientY - G.pan[1]) * G.zoom / 750; G.pan = [e.clientX, e.clientY]; } if (!G.r?.eye) return;
-    if (lay.drawing()) { aimMouse(); lay.move(); } else if (wipe) along(wipe.seen, meet); else if (sweep) along(sweep.seen, cross); else if (grip >= 0) regrip();
+    slide(e);
   });
+  addEventListener('pointerdown', e => { if (e.pointerType === 'touch' && !fingers) reachFor(e); }, true); if (matchMedia('(hover:none) and (pointer:coarse)').matches) setTimeout(() => fingers || reachFor(), 1500);
+  for (const k of ['gesturestart', 'gesturechange', 'gestureend']) addEventListener(k, e => { e.preventDefault(); if (fingers?.frame && document.body.classList.contains('fingers')) return; if (k === 'gesturestart') pinch = 1; else if (G.playing && G.inView !== false && !G.ui.open) { zoom(Math.log(pinch / e.scale) / Math.log(1.13)); pinch = e.scale; } }, { passive: false }); // a trackpad pinch in Safari
   v.addEventListener('wheel', e => { e.preventDefault(); if (G.playing) zoom(Math.max(-3, Math.min(3, e.deltaY / (e.ctrlKey ? 12 : 90)))); }, { passive: false });
   addEventListener('wheel', e => { if (e.ctrlKey) e.preventDefault(); }, { passive: false }); // a pinch over a panel must not blow up the page
   addEventListener('contextmenu', e => { if (!e.target.closest?.('input,textarea')) e.preventDefault(); }); addEventListener('keydown', key); addEventListener('keyup', keyUp); addEventListener('blur', () => { G.keys.clear(); altOnly = false; keepTill = 0; DO.look(null, false); stop(); });

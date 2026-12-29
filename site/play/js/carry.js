@@ -3,7 +3,7 @@ import { tileAt, forget } from './aim.js';
 import { lay } from './lay.js';
 // Moving what already stands. The machines themselves come up off the ground and travel with the hand, contents and all;
 // the simulation hears of it only when they are set down. Nothing is spent, and going back costs nothing.
-const N = 320, S = 12, WIRE = 260, GLOW = 261, MARK = 262, ME = 59, ARROW = 77, { min, max, abs, floor, exp, cos, sin, hypot, PI } = Math;
+const N = 320, S = 12, WIRE = 260, GLOW = 261, MARK = 262, BAR = 263, ME = 59, ARROW = 77, { min, max, abs, floor, exp, cos, sin, hypot, PI } = Math;
 const easy = matchMedia('(prefers-reduced-motion: reduce)'), backOut = t => t >= 1 ? 1 : 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2;
 let c = null, D = null, T = null, seen = 0;
 const built = (x, y) => { const v = (G.map?.[y * N + x] ?? 0) & 127; return v >= 20; };
@@ -50,7 +50,7 @@ export function carryFrame(f) {
   if (!c.home) aim(); c.shot ??= snap(); let k = 1; if (c.home) { k = 1 - (t - c.home) / 210; if (k <= 0) { G.emit('seated', { id: -1, kind: c.kind, x: c.cx, y: c.cz, w: c.w, h: c.h }); c = null; return; } }
   // Take the standing ones out of this frame, lamps and badges too; the copies in hand are drawn instead.
   for (let m = 0; m < WIRE; m++) { if (m === ME) continue; const o = T[m * 2], n = T[m * 2 + 1]; for (let p = o; p < o + n; p += S) if (mine(D[p], D[p + 2]) && !(D[p + 11] > .5 && D[p + 11] < 3.5)) D[p + 10] = 0; }
-  for (const l of [GLOW, MARK]) { const o = T[l * 2], n = T[l * 2 + 1]; for (let p = o; p < o + n; p += 8) if (mine(D[p], D[p + 2])) D[p + 3] = 0; }
+  for (const l of [GLOW, MARK, BAR]) { const o = T[l * 2], n = T[l * 2 + 1]; for (let p = o; p < o + n; p += 8) if (mine(D[p], D[p + 2]) && (l !== BAR || D[p + 5] < 9)) D[p + 3] = 0; }
   const g = easy.matches ? 1 : 1 - exp(-30 * dt), one = c.one, o = c.all[0], q = one ? G.foot(o.kind, (o.d + c.turned) % 4) : [c.w, c.h], tx = c.dx + (one ? (q[0] - o.w) / 2 : 0), tz = c.dy + (one ? (q[1] - o.h) / 2 : 0);
   if (c.home) { const e = k * k * (3 - 2 * k); c.px = c.fx * e; c.pz = c.fz * e; c.yaw = c.fy * e; } else { c.px += (tx - c.px) * g; c.pz += (tz - c.pz) * g; }
   const yaw = (c.yaw || 0) + (c.home ? 0 : spin(t)), ca = cos(yaw), sa = sin(yaw), age = (t - c.at) / 1000, sway = .02 * sin(t / 330), rise = e => { const u = easy.matches ? 1 : backOut(max(0, min(1, (age - hypot(e.x + e.w / 2 - c.gx, e.y + e.h / 2 - c.gy) / c.far * .16) / .18))); return (.42 * u + sway) * (c.home ? k : 1); };

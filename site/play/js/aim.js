@@ -30,7 +30,7 @@ export function pointAt(mx, my) {
   const x = Math.floor(A[0]), y = Math.floor(A[1]), t = tileAt(x, y); return best || { is: t?.ore && !t.ent ? 'ore' : '', x, y, t: t || {} };
 }
 export function aimMouse() { ray(G.mx, G.my); G.wx = A[0]; G.wy = A[1]; G.tx = Math.floor(A[0]); G.ty = Math.floor(A[1]); }
-export const digs = p => p.is === 'tree' || p.is === 'coral' || p.is === 'rock' || (p.is === 'ore' && p.t.ore !== 200) || (p.is === 'wreck' && !p.t.open);
+export const digs = p => !!p && p.is === 'tree' || p.is === 'coral' || p.is === 'rock' || (p.is === 'ore' && p.t.ore !== 200) || (p.is === 'wreck' && !p.t.open);
 
 // ---- Finding a way on foot
 const R = 26, S = R * 2 + 1, cost = new Float32Array(S * S), from = new Int32Array(S * S), WALK = new Set([1, 2, 3, 4, 11, 12, 19, 22, 23]);

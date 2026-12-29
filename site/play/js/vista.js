@@ -11,7 +11,7 @@ export function vantage(side = 0) {
     for (let y = 0; y + H < N; y += 2) for (let x = 0; x + W < N; x += 2) { const n = S[(y + H) * (N + 1) + x + W] - S[y * (N + 1) + x + W] - S[(y + H) * (N + 1) + x] + S[y * (N + 1) + x]; if (n > best) { best = n; fx = x + W * .72; fy = y + H * .5; } }
   }
   // Coral close to the lens would fill the picture, so step along until there is little of it.
-  const near = (x, y) => { let n = 0; for (let j = -9; j < 3; j++) for (let i = -5; i < 7; i++) { const v = m[(y + j | 0) * N + (x + i | 0)] & 127; if (v >= 20) n += (v === 40 ? 1 : .4) * (Math.hypot(i, j) < 4 ? 3 : 1); } return n; };
+  const near = (x, y) => { let n = 0; for (let j = -9; j < 3; j++) for (let i = -5; i < 7; i++) { const v = m[(y + j | 0) * N + (x + i | 0)] & 127; if (v >= 20 || v === 7) n += (v < 20 ? 1 : .4) * (Math.hypot(i, j) < 4 ? 3 : 1); } return n; };
   let ex = 0, ey = 0, low = 1e9; for (const q of [0, -3, 3, -6, 6, -9]) for (const s of [0, 3, 6]) { const x = fx - dx + q, y = fy + dy + s, n = near(x, y) + Math.abs(q) * .8 + s; if (n < low) { low = n; ex = x; ey = y; } }
   const eye = [ex, up, ey], at = [ex + 13 * k + side, up + rise * k, ey - 40 * k]; return { eye, at, fov: .78, aim: Math.atan2(at[0] - ex, ey - at[2]) };
 }
@@ -30,12 +30,14 @@ export function stand(v, { tick = true, gone = null, rise = false } = {}) {
 }
 export function stepOff() { V = null; G.pose = null; G.bare = false; document.body.classList.remove('arriving'); }
 // From here down to where the diver is, without a cut. The light goes from this hour to the game's own on the way.
-export function descend() {
-  if (!V || still()) { stepOff(); return; } const from = { eye: F.eye.slice(), at: F.at.slice(), fov: F.fov }, R = M.radius, md = M.dir.slice(); const c = G.r.cam, D = Math.hypot(from.eye[0] - G.hud.px, from.eye[2] - G.hud.py); if (D > 150) { stepOff(); return; } V = null; K = 0; H = null; const secs = 1.5 + D / 90, b = document.body.classList; b.add('arriving');
+export function descend() { const D = Math.hypot(F.eye[0] - G.hud.px, F.eye[2] - G.hud.py); if (!V || still() || D > 150) stepOff(); else land(F, 1.5 + D / 90, Math.min(9, D * .1), sun, M, 48); }
+export function land(at, secs, over = 0, light = null, moon = null, dist = 0) {
+  const from = { eye: at.eye.slice(), at: at.at.slice(), fov: at.fov }, R = moon?.radius, md = moon?.dir.slice(), b = document.body.classList; V = null; K = 0; H = null; b.add('arriving');
   G.pose = (cam, dt) => {
-    K = Math.min(1, K + dt / secs); const e = ease(K), h = Math.cos(cam.tilt) * cam.dist; A.eye[0] = cam.x; A.eye[1] = cam.lift + Math.sin(cam.tilt) * cam.dist; A.eye[2] = cam.y + h; A.at[0] = cam.x; A.at[1] = cam.lift; A.at[2] = cam.y;
+    K = Math.min(1, K + dt / secs); const e = ease(K), h = Math.cos(cam.tilt) * cam.dist, w = cam.yaw || 0; A.eye[0] = cam.x - Math.sin(w) * h; A.eye[1] = cam.lift + Math.sin(cam.tilt) * cam.dist; A.eye[2] = cam.y + Math.cos(w) * h; A.at[0] = cam.x; A.at[1] = cam.lift; A.at[2] = cam.y;
     // The look comes down later than the feet move, so the Ark is passed and not swung at.
-    const e2 = ease(Math.max(0, Math.min(1, K * 1.12 - .06))), rise = Math.sin(Math.PI * e) * Math.min(9, D * .1); for (let i = 0; i < 3; i++) { F.eye[i] = mix(from.eye[i], A.eye[i], e); F.at[i] = mix(from.at[i], A.at[i], e2); } F.eye[1] += rise; F.fov = mix(from.fov, cam.fov, e);
-    if (G.hud !== H) { H = G.hud; real = H.sun; } H.sun = mix(sun, real, e); cam.dist = mix(48, cam.dist, e); const a = G.r.moonAuto; if (a) { for (let i = 0; i < 3; i++) M.dir[i] = mix(md[i], a.dir[i], e); M.radius = mix(R, a.radius, e); G.r.moon = M; } cam.free = F; if (K > .72 && G.bare) { b.remove('arriving'); G.bare = false; } if (K >= 1) { H.sun = real; cam.free = null; G.r.moon = null; G.pose = null; }
+    const e2 = ease(Math.max(0, Math.min(1, K * 1.12 - .06))), up = Math.sin(Math.PI * e) * over; for (let i = 0; i < 3; i++) { F.eye[i] = mix(from.eye[i], A.eye[i], e); F.at[i] = mix(from.at[i], A.at[i], e2); } F.eye[1] += up; F.fov = mix(from.fov, cam.fov, e);
+    if (light !== null) { if (G.hud !== H) { H = G.hud; real = H.sun; } H.sun = mix(light, real, e); } if (dist) cam.dist = mix(dist, cam.dist, e); const a = G.r.moonAuto; if (md && a) { for (let i = 0; i < 3; i++) M.dir[i] = mix(md[i], a.dir[i], e); M.radius = mix(R, a.radius, e); G.r.moon = M; }
+    cam.free = F; if (K > .72 && G.bare) { b.remove('arriving'); G.bare = false; } if (K >= 1) { if (H) H.sun = real; b.remove('arriving'); G.bare = false; cam.free = null; G.r.moon = null; G.pose = null; }
   };
 }

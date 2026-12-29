@@ -462,7 +462,8 @@ test "undo and redo walk back and forth, and moving keeps everything inside" {
     run(mut g, 1)
     let _ = belt_put(mut g.belts[g.ents[who(g, 72, 70) - 1].sub], 0, IRON_PLATE, 100)
     g.group = g.group + 1
-    assert move_area(mut g, 70, 70, 75, 70, 1, 0) == 6
+    assert move_area(mut g, 70, 70, 75, 70, 1, 0, true) == 6 && who(g, 70, 70) > 0
+    assert move_area(mut g, 70, 70, 75, 70, 1, 0, false) == 6
     assert who(g, 70, 70) == 0 && who(g, 76, 70) > 0 && g.belts[g.ents[who(g, 73, 70) - 1].sub].it[0] == IRON_PLATE
     assert undo_last(mut g) == 6 && who(g, 70, 70) > 0 && who(g, 76, 70) == 0
     assert redo_last(mut g) == 6 && who(g, 70, 70) == 0

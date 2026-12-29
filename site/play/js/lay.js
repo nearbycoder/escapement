@@ -18,7 +18,7 @@ function put(k, x, y, d, mode = 2) { const was = tileAt(x, y), r = G.do(1, k, x,
 function take(x, y) { const t = tileAt(x, y); if (!t?.ent) return; if (G.do(2, x, y, x, y, 1)) G.inv[t.kind] = (G.inv[t.kind] || 0) + 1; forget(); G.refreshSoon = true; }
 
 function start(k, d, x, y, got) {
-  const c = cls(k), f = G.foot(k, d), it = G.item(k); if (c === CRADLE) return g = null;
+  const c = cls(k), f = G.foot(k, d), it = G.item(k); if (c === CRADLE) return g = null; G.drag = { belt: true };
   g = { k, c, d, run: -1, w: c === POLE ? it.size : f[0], h: c === POLE ? it.size : f[1], line: c === BELT || c === PIPE, tk: c === BELT ? k + 3 : 137, path: [{ x, y, d, own: !!got.r && !got.was?.ent, was: got.was, hole: !got.r }], still: performance.now(), rest: performance.now(), mx: 0, my: 0, why: got.r ? null : got.why, told: got.r ? 0 : got.why?.code, seen: [G.wx, G.wy] };
   if (c === TUNNEL && got.r) { const e = tileAt(x, y)?.ent; if (e && G.e.json(2, e - 1).mode) g.path[0].tun = 'out'; } return g;
 }
@@ -109,9 +109,9 @@ function bend(back) { if (!g?.line) return false; const p = last(), d = ((g.run 
 function finish() {
   if (!g) return; if (g.c === TUNNEL || g.c === PTUN) { burrow(G.wx, G.wy, true); const p = last(); if (g.path.length > 2 && p.tun === 'in' && p.own) take(p.x, p.y); }
   else if (g.line) { g.still = -1e9; follow(G.wx, G.wy, performance.now(), true); }
-  const p = last(), f = g.line ? [1, 1] : G.foot(g.k, g.d); if (!p.hole) G.lastPut = { x: p.x, y: p.y, w: f[0], h: f[1] }; g = null;
+  const p = last(), f = g.line ? [1, 1] : G.foot(g.k, g.d); if (!p.hole) G.lastPut = { x: p.x, y: p.y, w: f[0], h: f[1] }; g = G.drag = null;
 }
-const drop = () => { g = null; };
+const drop = () => { g = G.drag = null; };
 
 // ---- Which way round? Until the player turns it by hand, a piece looks at its neighbours.
 function smart(k, x, y) {

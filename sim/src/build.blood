@@ -349,7 +349,7 @@ pub fn remove_area(mut g: Game, x0: i64, y0: i64, x1: i64, y1: i64, log: bool) -
 }
 
 /// Can this building stand at x y facing d, once it has let go of where it stands now? 0 when it can, else a `can_place` code.
-fn can_move(mut g: Game, i: u64, x: i64, y: i64, d: u64) -> u64 {
+pub fn can_move(mut g: Game, i: u64, x: i64, y: i64, d: u64) -> u64 {
     let e = g.ents[i]
     hold_ground(mut g, e, 0)
     let c = can_place(g, e.kind, x, y, d)
@@ -391,7 +391,8 @@ fn shift(mut g: Game, i: u64, x: i64, y: i64, d: u64) {
     drop_ghosts_at(mut g, ghost_of(e))
 }
 /// Moves everything standing wholly or partly in a rectangle by dx dy, contents and all. All of it or none of it.
-pub fn move_area(mut g: Game, x0: i64, y0: i64, x1: i64, y1: i64, mx: i64, my: i64) -> u64 {
+/// With `ask` nothing moves: the answer is only whether it could.
+pub fn move_area(mut g: Game, x0: i64, y0: i64, x1: i64, y1: i64, mx: i64, my: i64, ask: bool) -> u64 {
     let who_goes: Vec<u64> = []
     for i in 0u64..g.ents.len() {
         let e = g.ents[i]
@@ -401,11 +402,11 @@ pub fn move_area(mut g: Game, x0: i64, y0: i64, x1: i64, y1: i64, mx: i64, my: i
         if e.kind == CRADLE && g.stage > 0 { return 0 }
         who_goes.push(i)
     }
-    if who_goes.is_empty() || (mx == 0 && my == 0) { return 0 }
+    if who_goes.is_empty() || (mx == 0 && my == 0 && !ask) { return 0 }
     for i in who_goes { let e = g.ents[i]; hold_ground(mut g, e, 0) }
     let ok = true
     for i in who_goes { let e = g.ents[i]; if ok && can_place(g, e.kind, e.x + mx, e.y + my, e.d) != 0 { ok = false } }
-    if !ok { for i in who_goes { let e = g.ents[i]; hold_ground(mut g, e, i + 1) }; return 0 }
+    if !ok || ask { for i in who_goes { let e = g.ents[i]; hold_ground(mut g, e, i + 1) }; return if ok { who_goes.len() } else { 0 } }
     for i in who_goes {
         let e = g.ents[i]
         remember(mut g, Undo { x: e.x, y: e.y, d: e.d, ..step_of(2, Ghost { x: e.x + mx, y: e.y + my, ..ghost_of(e) }) })

@@ -726,9 +726,9 @@ fn act(mut g: Game, op: u64, a: i64, b: i64, c: i64, d: i64, e: i64) -> u64 {
         return n
     }
     if op == 44 {
-        // a, b: two corners as x + y * 512. c, d: how far.
-        g.group = g.group + 1
-        return move_area(mut g, a % 512, a / 512, b % 512, b / 512, c, d)
+        // a, b: two corners as x + y * 512. c, d: how far. e: 1 only asks.
+        if e != 1 { g.group = g.group + 1 }
+        return move_area(mut g, a % 512, a / 512, b % 512, b / 512, c, d, e == 1)
     }
     if op == 42 { let n = g.ghosts.len(); g.ghosts.clear(); return n }
     if op == 90 {
@@ -879,6 +879,7 @@ fn act(mut g: Game, op: u64, a: i64, b: i64, c: i64, d: i64, e: i64) -> u64 {
     if op == 35 { for q in 0u64..5u64 { let f = en.fnet[q]; if f > 0 { g.fnets[f].amt = 0.0; g.fnets[f].fluid = 0 } }; return 1 }
     if op == 43 {
         if fits(g, kind, b, c, uu(d) % 4) == 6 { return 0 }
+        if e == 1 { return if can_move(mut g, i, b, c, uu(d) % 4) == 0 { 1 } else { 0 } }
         g.group = g.group + 1
         return move_ent(mut g, i, b, c, uu(d) % 4, true)
     }

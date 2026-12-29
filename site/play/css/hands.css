@@ -1,0 +1,9 @@
+/* The overwind gauge, the ring round the pointer, and the controls for fingers. */
+#spring{position:absolute;left:calc(50% + 125px);top:16px;width:56px;height:56px;padding:2px;border:0;background:none;border-radius:50%;filter:drop-shadow(0 2px 5px #1a232c44)}
+#spring small{position:absolute;left:50%;bottom:-9px;transform:translateX(-50%);min-width:20px;padding:0 6px;font:500 12px/17px Jost,sans-serif;text-align:center;color:var(--ink);background:var(--enamel);border:1px solid var(--brass);border-radius:9px;white-space:nowrap;font-variant-numeric:tabular-nums}
+#spring.on svg{animation:unwind .5s steps(6) infinite}
+#spring.on small{background:var(--brass);color:#fffaf0}
+#spring.low small{color:var(--red)}
+#spring.on.low small{background:var(--red);color:#fffaf0}
+@keyframes unwind{to{transform:rotate(60deg)}}
+@media (prefers-reduced-motion:reduce){#spring.on svg{animation:none}}

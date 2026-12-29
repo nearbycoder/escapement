@@ -28,6 +28,6 @@ export async function titleMenu() {
 let on = false, slow = 0;
 async function behind(list) {
   on = false; let ok = false; for (const g of list) { const r = await saves.best(g.key, raw => !!G.e.load(raw)); if (G.playing) return; if (r && (r.meta?.built || 0) > 40) { ok = true; break; } }
-  if (!ok) try { ok = !!G.e.load(await unpack(new Uint8Array(await get('works.esc', 'bin')))); } catch { G.e.start(7); } if (G.playing) return; G.refresh(); G.r.cam.x = G.hud.px; G.r.cam.y = G.hud.py; tiles(true); on = ok;
+  if (!ok) try { const w = await unpack(new Uint8Array(await get('works.esc', 'bin'))); if (G.playing) return; ok = !!G.e.load(w); } catch { if (!G.playing) G.e.start(7); } if (G.playing) return; G.refresh(); G.r.cam.x = G.hud.px; G.r.cam.y = G.hud.py; tiles(true); on = ok;
 }
 export function wireTitle() { }

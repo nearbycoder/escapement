@@ -125,6 +125,12 @@ priv fn rows_of(path: [bloodshot.Profile3D], bevel: f32) -> Vec<Hoop> {
             let mr = s.nr + e.nr
             let my = s.ny + e.ny
             let l = maxf(1.0e-6, hyp(mr, my))
+            if b <= 0.0082 {
+                // Under two pixels even close up: one strip, worn on the side that runs out soonest.
+                rows.push(Hoop { r: s.r, y: s.y, nr: s.nr, ny: s.ny, edge: if l0 <= l1 { 0.8 } else { 0.0 }, join: true })
+                rows.push(Hoop { r: e.r, y: e.y, nr: e.nr, ny: e.ny, edge: if l0 <= l1 { 0.0 } else { 0.8 }, join: true })
+                continue
+            }
             rows.push(s)
             rows.push(Hoop { r: 0.25 * (s.r + e.r) + 0.5 * p.r, y: 0.25 * (s.y + e.y) + 0.5 * p.y, nr: mr / l, ny: my / l, edge: 1.0, join: true })
             rows.push(e)
@@ -310,7 +316,7 @@ priv fn rim_wall(mut m: bloodshot.Mesh3D, rim: [bloodshot.Point2], cap: [bloodsh
         let c = rim[(i + 1) % n]
         sides.push(v(c.y - rim[i].y, 0.0, c.x - rim[i].x).unit())
     }
-    let two = fine && steps > 1 && b > 0.003
+    let two = fine && steps > 1 && b > 0.0082
     let rows: u64 = if b <= 0.0 { 2 } else if two { 4 } else { 3 }
     for i in 0..n {
         let j = (i + 1) % n

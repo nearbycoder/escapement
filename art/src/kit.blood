@@ -140,6 +140,8 @@ pub struct Model {
     pub detail: u64 = 1
     /// Far meshes leave out anything smaller than this.
     pub grain: f32 = 0.0
+    /// While true the far mesh keeps every piece, however thin.
+    pub held: bool = false
     pub pen: Ink = ENAMEL
     /// Parts drawn to the current part of this index.
     pub cur: u64 = 0
@@ -152,6 +154,9 @@ pub fn Model.new(name: str, detail: u64) -> Model {
     m.parts.push(Part { anim: .Static })
     m
 }
+
+/// Pieces drawn while held survive in the far mesh: use for thin parts that make the outline.
+pub fn Model.hold(mut m: Model, on: bool) { m.held = on }
 
 /// Go back to the static part.
 pub fn Model.fixed(mut m: Model) { m.cur = 0 }
@@ -179,7 +184,7 @@ pub fn Model.add(mut m: Model, mesh: bloodshot.Mesh3D, xf: bloodshot.Transform3D
 /// Same for meshes that keep their edge wear in the second UV channel.
 pub fn Model.add_worn(mut m: Model, mesh: bloodshot.Mesh3D, xf: bloodshot.Transform3D) { m.lay(mesh, xf, true) }
 priv fn Model.lay(mut m: Model, mesh: bloodshot.Mesh3D, xf: bloodshot.Transform3D, worn: bool) {
-    if m.grain > 0.0 && speck(mesh, m.grain) { return }
+    if m.grain > 0.0 && !m.held && speck(mesh, m.grain) { return }
     let k = m.cur
     let f = bloodshot.Transform3D.compose(m.frame, xf)
     let pen = m.pen
@@ -284,6 +289,8 @@ pub fn Model.box_at(mut m: Model, xf: bloodshot.Transform3D, w: f32, h: f32, d: 
         let q = bloodshot.Mesh3D {}
         q.push_box(v(-0.5 * w, -0.5 * h, -0.5 * d), v(0.5 * w, 0.5 * h, 0.5 * d), 1.0)
         m.add(q, xf)
+    } else if m.detail == 2 && bevel <= 0.0125 && maxf(w, maxf(h, d)) < 0.5 {
+        m.add(chamfer_box(v(w, h, d), bevel), xf)
     } else if m.detail > 1 {
         m.add_worn(round_box(v(w, h, d), bevel), xf)
     } else {

@@ -22,7 +22,7 @@ pub fn p2(x: f32, y: f32) -> bloodshot.Point2 { bloodshot.pt2(x, y) }
 pub fn Model.arc(m: Model, r: f32) -> u64 {
     let n = maxf(2.0, 50.0 * std.f32.sqrt(r) / 4.0 + 0.5).to_u64() * 4
     if m.near() && r < 0.022 { return if m.detail > 2 { 10 } else { 6 } }
-    if m.detail > 2 { n * 2 } else if m.detail == 2 { n } else { maxf(5.0, n.to_f32() * (if m.grain > 0.15 { 0.34 } else { 0.42 })).to_u64() }
+    if m.detail > 2 { n * 2 } else if m.detail == 2 { if r < 0.05 { 8 } else if r < 0.085 { 12 } else { n } } else { maxf(5.0, n.to_f32() * (if m.grain > 0.15 { 0.34 } else { 0.42 })).to_u64() }
 }
 priv fn widest(p: [bloodshot.Profile3D]) -> f32 { let r = 0.0f32; for q in p { r = maxf(r, q.radius) }; r }
 
@@ -150,6 +150,7 @@ pub fn Model.rivet(mut m: Model, xf: bloodshot.Transform3D, r: f32) {
 /// Plain hexagon head.
 pub fn Model.hex(mut m: Model, xf: bloodshot.Transform3D, r: f32) {
     if !m.near() { return }
+    if r < 0.022 && m.detail == 2 { m.prism(xf, [pt(r, 0.0), pt(r, r * 0.62), pt(0.0, r * 0.80)], 6); return }
     m.prism(xf, [pt(r, 0.0), pt(r, r * 0.55), pt(r * 0.84, r * 0.75), pt(0.0, r * 0.75)], 6)
 }
 /// Hexagon head on a round washer.
@@ -317,7 +318,7 @@ pub fn Model.cog(mut m: Model, xf: bloodshot.Transform3D, rp: f32, teeth: u64, h
         // Half widths of a tooth at root, pitch and tip, as a share of the step.
         for i in 0..teeth {
             let c = a0 + i.to_f32() * step
-            if m.near() && unit > 0.021 {
+            if m.near() && unit > 0.030 {
                 for q in [p2(ri, -0.36), p2(rp, -0.245), p2(ro, -0.12), p2(ro, 0.12), p2(rp, 0.245), p2(ri, 0.36)] { outer.push(p2(q.x * cosf(c + q.y * step), q.x * sinf(c + q.y * step))) }
             } else if m.near() {
                 for q in [p2(ri, -0.33), p2(ro, -0.13), p2(ro, 0.13), p2(ri, 0.33)] { outer.push(p2(q.x * cosf(c + q.y * step), q.x * sinf(c + q.y * step))) }
@@ -343,7 +344,7 @@ pub fn Model.cog(mut m: Model, xf: bloodshot.Transform3D, rp: f32, teeth: u64, h
         }
     }
     let down = xf.compose(at(0.0, -0.5 * h, 0.0))
-    m.add_worn(plate_mesh(outer, holes, h, if m.near() && unit > 0.018 { minf(0.009, h * 0.2) } else { 0.0 }, m.near(), 1), down)
+    m.add_worn(plate_mesh(outer, holes, h, if m.near() && unit > 0.0205 { minf(0.009, h * 0.2) } else { 0.0 }, m.near(), 1), down)
     if m.near() && rp > 0.12 {
         // Raised collar round the arbor.
         m.turn_soft(xf.compose(at(0.0, 0.5 * h - 0.002, 0.0)), [pt(hub * 0.92, 0.0), pt(hub * 0.86, h * 0.35), pt(hub * 0.45, h * 0.35)], 0.006)

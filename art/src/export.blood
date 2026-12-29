@@ -189,7 +189,12 @@ priv fn crate_up(name: str) -> Tank {
 
 pub fn export_models(dir: str, only: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { bloodshot.Error } {
     let names: Vec<str> = []
-    for n in catalogue() { if only.is_empty() || n.contains(only) { names.push(n.clone()) } }
+    // "only" is a list of name fragments with commas between them; none means everything.
+    for n in catalogue() {
+        let wanted = only.is_empty()
+        for part in only.split(",") { if !part.is_empty() && n.contains(part) { wanted = true } }
+        if wanted { names.push(n.clone()) }
+    }
     let crates = std.tasks.par_map(names.view_of()) { n => crate_up(n) }
     let verts = std.bytes.Bytes.new()
     let index = std.bytes.Bytes.new()

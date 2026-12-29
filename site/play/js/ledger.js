@@ -10,6 +10,10 @@ export const Ledger = Base => class extends Base {
       else { const g = el('div', 'feats'), done = s.feats.filter(f => f[0]).length; b.append(el('p', 'sec', `${done} of ${s.feats.length} earned`)); G.d.feats.forEach((f, i) => { const [on, v] = s.feats[i], d = el('div', 'feat' + (on ? ' on' : '')), c = el('canvas'); c.width = c.height = 88; this.dial(c, on ? 1 : Math.min(1, v / f.n), on); const t = el('div'); t.append(el('b', '', f.name), el('small', '', f.hint), on ? '' : el('small', 'num', `${fmt(Math.min(v, f.n))} of ${fmt(f.n)}`)); d.append(c, t); g.append(d); }); b.append(g); }
       b.scrollTop = y; }; this.live = draw; draw(true);
   }
+  // The other ways in: plan(item, rate) opens the planner, why(item, rate wanted) the walk from a slow item to its cause.
+  planner() { this.ledTab = 3; this.ledger(); }
+  plan(item, rate) { this.planFor = [item, rate || 30]; this.show('planner'); }
+  why(item, want) { this.whyFor = [item, want || 0]; this.ledTab = 2; this.show('ledger'); }
   dial(c, f, on) { const g = c.getContext('2d'), R = c.width / 2; g.translate(R, R); g.fillStyle = on ? '#e3c581' : '#d8caa8'; g.beginPath(); g.arc(0, 0, R - 2, 0, 7); g.fill(); g.fillStyle = '#fffaf0'; g.beginPath(); g.arc(0, 0, R - 8, 0, 7); g.fill(); g.fillStyle = on ? '#b98a35' : '#2c4a73'; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, R - 13, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f); g.fill(); }
   plot(sets, col, cap, w, h, f = fmt) {
     const d = el('div', 'chart'), c = el('canvas'), k = 2; c.width = w * k; c.height = h * k; c.style.cssText = `width:100%;max-width:${w}px;background:#fffaf0;border:1px solid var(--line)`; d.append(el('p', 'sec', cap), c); const g = c.getContext('2d'); g.scale(k, k); const mx = Math.max(1, ...sets.flat()) * 1.12, L = 8, Rr = w - 62, T = 10, B = h - 10; g.font = '12px Jost'; g.fillStyle = '#5c6670'; g.strokeStyle = '#e6dabd'; for (let i = 0; i <= 3; i++) { const y = B - (B - T) * i / 3; g.beginPath(); g.moveTo(L, y); g.lineTo(Rr, y); g.stroke(); g.fillText(f(mx * i / 3), Rr + 7, y + 4); }

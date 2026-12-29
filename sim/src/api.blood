@@ -97,6 +97,208 @@ fn data_json(g: Game, mut b: std.bytes.Bytes) {
     close(mut b, 125u8)
 }
 
+fn pair(mut b: std.bytes.Bytes, k: str, x: f64, y: f64) { key(mut b, k); b.push_byte(91u8); num(mut b, x); sep(mut b); num(mut b, y); b.push_str("],") }
+fn row(mut b: std.bytes.Bytes, v: Vec<u64>) { b.push_byte(91u8); for x in v { b.push_u64(x); sep(mut b) }; close(mut b, 93u8); sep(mut b) }
+
+pub fn too_far(g: Game, x: i64, y: i64) -> bool {
+    let ax = x.to_f64() - g.px
+    let ay = y.to_f64() - g.py
+    g.bonus[S_BLUEPRINT] == 0.0 && std.f64.sqrt(ax * ax + ay * ay) > reach(g) + 14.0
+}
+/// Why a building will or will not go here: 0 it fits, 1 something is in the way, 2 it needs ore, 3 it needs the edge of a brine pool,
+/// 4 it replaces what is there, 5 it needs a black seep, 6 too far, 7 none in the pack, 8 off the map or in water.
+/// Placing obeys the same answer.
+pub fn fits(g: Game, kind: u64, x: i64, y: i64, d0: u64) -> u64 {
+    if kind < B0 || kind >= NITEM || g.db.kinds[kind].class == C_NONE { return 1 }
+    if too_far(g, x, y) { return 6 }
+    let k = g.db.kinds[kind]
+    let d = settle_dir(g, kind, x, y, d0 % 4)
+    let f = foot(k, d)
+    if !inside(x, y) || !inside(x + f.0 - 1, y + f.1 - 1) { return 8 }
+    let c = can_place(g, kind, x, y, d)
+    if c == 2 { return 8 }
+    if c == 3 { return if k.class == C_PUMP { 3 } else if k.class == C_PUMPJACK { 5 } else { 2 } }
+    if c == 1 { return 1 }
+    if g.inv[kind] == 0 && g.bonus[S_BLUEPRINT] == 0.0 && !(c == 4 && g.ents[who(g, x, y) - 1].kind == kind) { return 7 }
+    c
+}
+
+/// Items or units a minute with nothing in the way. Machines count their first product, arms what they carry, belts both lanes.
+pub fn full_rate(g: Game, i: u64) -> f64 {
+    let e = g.ents[i]
+    let k = g.db.kinds[e.kind]
+    if beltlike(k.class) { return g.belts[e.sub].spd.to_f64() * 112.5 }
+    if k.class == C_INS { let h = hand_size(g, e.kind).to_f64(); return h * 3600.0 / (2.0 * k.speed + h) }
+    if k.class == C_CRAFT {
+        if e.recipe == 0 { return 0.0 }
+        let r = g.db.recipes[e.recipe]
+        let more = 1.0 + e.pr + (if r.nout > 0 { g.prod[r.out_id[0]] / 100.0 } else { 0.0 })
+        return 60.0 * e.sp / r.secs * more * (if r.nout > 0 { r.out_n[0].to_f64() } else { r.fout_n[0] })
+    }
+    if k.class == C_DRILL || k.class == C_PUMPJACK { return 60.0 * e.sp * e.aux * (1.0 + e.pr) }
+    if k.class == C_LAB { return if g.queue.is_empty() { 0.0 } else { 60.0 * e.sp / g.db.techs[g.queue[0]].secs * (1.0 + e.pr) } }
+    if k.class == C_CATCHER { return 300.0 * e.sp * (1.0 + e.pr) }
+    if k.class == C_PUMP { return 72000.0 }
+    if k.class == C_BOILER { return 3600.0 }
+    0.0
+}
+/// The same as it was over the last seconds.
+pub fn true_rate(g: Game, i: u64) -> f64 {
+    let e = g.ents[i]
+    let c = g.db.kinds[e.kind].class
+    if beltlike(c) { g.belts[e.sub].flow[0] + g.belts[e.sub].flow[1] } else if c == C_INS { e.flow } else { full_rate(g, i) * e.duty }
+}
+/// Share of time a building was busy: machines measure it, belts compare what passed with what could.
+pub fn use_of(g: Game, i: u64) -> f64 {
+    let e = g.ents[i]
+    if beltlike(g.db.kinds[e.kind].class) { std.f64.min(1.0, true_rate(g, i) / full_rate(g, i)) } else { e.duty }
+}
+/// A lane that is packed and standing still.
+fn jammed(q: Belt, l: u64) -> u64 { if q.n[l] >= 3 && q.pos[l * 4] >= 192 && q.flow[l] < q.spd.to_f64() * 28.0 { 1 } else { 0 } }
+
+/// The item a building waits for, 200 and up for a fluid.
+pub fn missing(g: Game, i: u64) -> u64 {
+    let e = g.ents[i]
+    let c = g.db.kinds[e.kind].class
+    if c == C_LAB { return if e.status == ST_STARVED { e.seek } else { 0 } }
+    if c == C_BOILER || c == C_REACTOR { return if e.status == ST_NOFLUID { 200 + SEAWATER } else if e.status == ST_NOFUEL { if c == C_BOILER { COAL } else { FUEL_ROD } } else { 0 } }
+    if c == C_ENGINE { return if e.status == ST_NOFLUID { 200 + STEAM } else { 0 } }
+    if e.status == ST_NOFUEL { return COAL }
+    if c != C_CRAFT || e.recipe == 0 || e.busy { return 0 }
+    let r = g.db.recipes[e.recipe]
+    if e.status != ST_STARVED && e.status != ST_NOFLUID && e.status != ST_WRONGFLUID { return 0 }
+    for q in 0u64..r.nin { if e.inp[q] < r.in_n[q] { return r.in_id[q] } }
+    for q in 0u64..r.nfin { if e.fin[q] < r.fin_n[q] { return 200 + r.fin_id[q] } }
+    0
+}
+/// Whom to look at when a building stands still, as index + 1: the nearest that makes what it lacks, or whoever should be emptying it.
+fn blame(g: Game, i: u64, lack: u64) -> u64 {
+    let e = g.ents[i]
+    let best: u64 = 0
+    let bd = 1000000i64
+    if lack > 0 {
+        for q in 0u64..g.ents.len() {
+            let t = g.ents[q]
+            if t.kind == 0 || q == i || !makes(g, t, lack) { continue }
+            let d = (t.x - e.x) * (t.x - e.x) + (t.y - e.y) * (t.y - e.y)
+            if d < bd { bd = d; best = q + 1 }
+        }
+        return best
+    }
+    if e.status != ST_FULL { return 0 }
+    let k = g.db.kinds[e.kind]
+    if k.class == C_DRILL { let f = front(g.db, e); return who(g, f.0, f.1) }
+    if k.class == C_INS { let r = k.size.to_i64(); return who(g, e.x + dx(e.d) * r, e.y + dy(e.d) * r) }
+    for q in 0u64..g.ents.len() {
+        let t = g.ents[q]
+        if t.kind == 0 || g.db.kinds[t.kind].class != C_INS { continue }
+        let r = g.db.kinds[t.kind].size.to_i64()
+        if who(g, t.x - dx(t.d) * r, t.y - dy(t.d) * r) == i + 1 { return q + 1 }
+    }
+    0
+}
+/// Does this building make (or, asked the other way, use) an item? 200 and up are fluids.
+fn makes(g: Game, e: Ent, item: u64) -> bool {
+    let c = g.db.kinds[e.kind].class
+    if c == C_CRAFT {
+        let r = g.db.recipes[e.recipe]
+        for q in 0u64..r.nout { if r.out_id[q] == item { return true } }
+        for q in 0u64..r.nfout { if 200 + r.fout_id[q] == item { return true } }
+        return false
+    }
+    if c == C_DRILL { return e.held == item || (e.made == 0 && item < 10 && { let s = survey(g, e.kind, e.x, e.y, e.d); s.1[item] > 0 }) }
+    if c == C_CATCHER { return item == MOONSHARD }
+    if c == C_PUMPJACK { return item == 200 + CRUDE }
+    if c == C_PUMP { return item == 200 + SEAWATER }
+    if c == C_BOILER { return item == 200 + STEAM }
+    false
+}
+fn eats(g: Game, e: Ent, item: u64) -> bool {
+    let c = g.db.kinds[e.kind].class
+    if c == C_CRAFT {
+        let r = g.db.recipes[e.recipe]
+        for q in 0u64..r.nin { if r.in_id[q] == item { return true } }
+        for q in 0u64..r.nfin { if 200 + r.fin_id[q] == item { return true } }
+        return g.db.kinds[e.kind].burner && e.fuel == item && e.fuel_n > 0
+    }
+    if c == C_LAB { return item >= DIAL0 && item < DIAL0 + 7 && g.queue.len() > 0 && g.db.techs[g.queue[0]].era > item - DIAL0 }
+    if c == C_BOILER { return item == 200 + SEAWATER || (e.fuel == item && item > 0) }
+    if c == C_ENGINE { return item == 200 + STEAM }
+    if c == C_REACTOR { return item == FUEL_ROD || item == 200 + SEAWATER }
+    if c == C_CRADLE && g.stage < 6 { return ark_room(g, item) > 0 }
+    c == C_DRILL && e.fuel == item && e.fuel_n > 0
+}
+fn trade_json(g: Game, item: u64, mut b: std.bytes.Bytes) {
+    b.push_byte(123u8)
+    for side in 0u64..2u64 {
+        key(mut b, if side == 0 { "makers" } else { "users" }); b.push_byte(91u8)
+        let n: u64 = 0
+        for i in 0u64..g.ents.len() {
+            let e = g.ents[i]
+            if e.kind == 0 || n >= 200 || !(if side == 0 { makes(g, e, item) } else { eats(g, e, item) }) { continue }
+            n = n + 1
+            b.push_byte(91u8); b.push_u64(i); sep(mut b); b.push_u64(e.kind); sep(mut b); b.push_u64(e.status); sep(mut b); b.push_u64(e.x.to_u64()); sep(mut b); b.push_u64(e.y.to_u64()); sep(mut b); num(mut b, e.duty); sep(mut b); b.push_u64(missing(g, i)); sep(mut b); num(mut b, full_rate(g, i)); b.push_str("],")
+        }
+        close(mut b, 93u8); sep(mut b)
+    }
+    close(mut b, 125u8)
+}
+
+/// What a building in hand would do at a spot: `fits`, and what it would dig, power or reach.
+fn spot_json(g: Game, kind: u64, d0: u64, x: i64, y: i64, mut b: std.bytes.Bytes) {
+    b.push_byte(123u8)
+    let c = fits(g, kind, x, y, d0)
+    nat(mut b, "code", c)
+    if kind < B0 || kind >= NITEM || !inside(x, y) { close(mut b, 125u8); return }
+    let k = g.db.kinds[kind]
+    let d = settle_dir(g, kind, x, y, d0 % 4)
+    let f = foot(k, d)
+    if k.class == C_DRILL || k.class == C_PUMPJACK {
+        let s = survey(g, kind, x, y, d)
+        let side = if k.class == C_DRILL { k.size.to_i64() * 2 } else { 0i64 }
+        let area = ((f.0 + side) * (f.1 + side)).to_u64()
+        let ore: u64 = 0
+        let on: u64 = 0
+        for q in 1u64..12u64 { on = on + s.1[q]; if s.1[q] > 0 && (ore == 0 || s.1[q] > s.1[ore]) { ore = q } }
+        nat(mut b, "ore", if k.class == C_PUMPJACK { 200 + CRUDE } else { ore })
+        real(mut b, "rich", s.0)
+        real(mut b, "rpm", 60.0 * k.speed * s.0 * (1.0 + g.bonus[S_MINE] / 100.0))
+        nat(mut b, "bare", if k.class == C_DRILL { area - on } else { 0 })
+        list(mut b, "ores", [s.1[q] for q in 0..12])
+    }
+    // How many machines a pole would light, a metronome would drive, or chests a drone port would serve.
+    if k.class == C_POLE || k.class == C_BEACON || k.class == C_PORT {
+        let n: u64 = 0
+        let me = blank_ent()
+        me.kind = kind; me.x = x; me.y = y; me.d = d
+        for e in g.ents {
+            if e.kind == 0 { continue }
+            let q = g.db.kinds[e.kind]
+            let hit = if k.class == C_POLE { q.class != C_POLE && uses_power(q) && pole_covers(g, me, e) }
+                else if k.class == C_PORT { (e.kind == CHEST_SUPPLY || e.kind == CHEST_DEMAND) && near(x.to_f64() + 1.5, y.to_f64() + 1.5, e) }
+                else { boosted(q.class) && within(g, e, x, y, x + f.0, y + f.1, 4) }
+            if hit { n = n + 1 }
+        }
+        nat(mut b, "reaches", n)
+    }
+    if uses_power(k) && k.class != C_POLE {
+        let me = blank_ent()
+        me.kind = kind; me.x = x; me.y = y; me.d = d
+        let lit: u64 = 0
+        for e in g.ents { if lit == 0 && e.kind != 0 && g.db.kinds[e.kind].class == C_POLE && pole_covers(g, e, me) { lit = 1 } }
+        nat(mut b, "lit", lit)
+    }
+    close(mut b, 125u8)
+}
+
+/// Every place with one kind of trouble, nearest first by the page's own reckoning: [building, x, y].
+fn trouble_json(g: Game, kind: u64, mut b: std.bytes.Bytes) {
+    b.push_byte(91u8)
+    let n: u64 = 0
+    for i in 0u64..g.ents.len() { let e = g.ents[i]; if e.kind != 0 && n < 200 && trouble(e) == kind { n = n + 1; row(mut b, [i, e.x.to_u64(), e.y.to_u64()]) } }
+    close(mut b, 93u8)
+}
+
 /// What the interface needs several times a second.
 fn hud_json(g: Game, mut b: std.bytes.Bytes) {
     b.push_byte(123u8)
@@ -132,6 +334,17 @@ fn hud_json(g: Game, mut b: std.bytes.Bytes) {
     nat(mut b, "bp", g.bonus[S_BLUEPRINT].to_u64()); nat(mut b, "clock", 100 + g.bonus[S_CLOCK].to_u64()); nat(mut b, "oracle", g.bonus[S_ORACLE].to_u64()); nat(mut b, "magnet", g.bonus[S_MAGNET].to_u64())
     real(mut b, "mine", g.mine_t); nat(mut b, "mining", if g.mining { 1 } else { 0 }); real(mut b, "fall", g.next_fall); nat(mut b, "rev", g.world_rev)
     nat(mut b, "wrecks", g.opened)
+    real(mut b, "vx", g.vx); real(mut b, "vy", g.vy); real(mut b, "cap", g.power_cap); pair(mut b, "store", g.power_store, g.power_room)
+    key(mut b, "alarm"); b.push_byte(91u8)
+    for a in g.alarms { row(mut b, [a.kind, a.n, a.x.to_u64(), a.y.to_u64(), a.arg]) }
+    close(mut b, 93u8); sep(mut b)
+    nat(mut b, "redo", g.redo.len()); nat(mut b, "undo", g.undo.len()); nat(mut b, "ships", if g.escaped { 1 } else { 0 }); real(mut b, "tune", 2.2 * (1.0 + g.bonus[S_HANDMINE] / 100.0))
+    let t = if g.mining { at(g.mine_x, g.mine_y) } else { 0 }
+    if g.mining && g.occ[t] == 0 && (g.deco[t] > 0 || g.ore[t] > 0) {
+        let k = g.deco[t].to_u64()
+        let mat: u64 = if k == 0 { 3 } else if k <= 3 { 1 } else { 2 }
+        list(mut b, "target", [g.mine_x.to_u64(), g.mine_y.to_u64(), mat, if k > 0 { g.dhp[t].to_u64() } else { 1 }, if k == 0 { 1 } else if k <= 3 { 4 } else if k <= 6 { 2 } else { 6 }])
+    } else { nat(mut b, "target", 0) }
     close(mut b, 125u8)
 }
 
@@ -175,6 +388,13 @@ fn ent_json(g: Game, i: u64, mut b: std.bytes.Bytes) {
         for l in 0u64..2u64 { for j in 0u64..q.n[l] { b.push_u64(q.it[l * 4 + j]); sep(mut b) } }
         close(mut b, 93u8); sep(mut b)
     }
+    real(mut b, "use", use_of(g, i)); real(mut b, "rpm", true_rate(g, i)); real(mut b, "full", full_rate(g, i))
+    if beltlike(k.class) { let q = g.belts[e.sub]; pair(mut b, "lanes", q.flow[0], q.flow[1]); list(mut b, "jam", [jammed(q, 0), jammed(q, 1)]) }
+    if k.class == C_INS { nat(mut b, "hand", hand_size(g, e.kind)) }
+    let lack = missing(g, i)
+    list(mut b, "why", [lack, blame(g, i, lack)])
+    let m = mults(g, i)
+    key(mut b, "mult"); b.push_byte(91u8); for q in 0u64..6u64 { num(mut b, m[q]); sep(mut b) }; close(mut b, 93u8); sep(mut b)
     if e.kind == DRONE_PORT { let n: u64 = 0; for f in g.flights { if f.port == i { n = n + 1 } }; nat(mut b, "away", n) }
     close(mut b, 125u8)
 }
@@ -187,7 +407,10 @@ fn tile_json(g: Game, x: i64, y: i64, mut b: std.bytes.Bytes) {
         nat(mut b, "ground", g.ground[t].to_u64()); nat(mut b, "ore", g.ore[t].to_u64()); nat(mut b, "rich", g.rich[t].to_u64()); nat(mut b, "deco", g.deco[t].to_u64())
         let o = g.occ[t]
         if o >= 1000000 { nat(mut b, "wreck", o - 999999); nat(mut b, "open", if g.wrecks[o - 1000000].open { 1 } else { 0 }) }
-        else if o > 0 { let e = g.ents[o - 1]; nat(mut b, "ent", o); nat(mut b, "kind", e.kind); nat(mut b, "status", e.status); nat(mut b, "recipe", e.recipe); nat(mut b, "d", e.d) }
+        else if o > 0 { let e = g.ents[o - 1]; nat(mut b, "ent", o); nat(mut b, "kind", e.kind); nat(mut b, "status", e.status); nat(mut b, "recipe", e.recipe); nat(mut b, "d", e.d)
+            real(mut b, "use", use_of(g, o - 1)); real(mut b, "rpm", true_rate(g, o - 1)); real(mut b, "full", full_rate(g, o - 1)); nat(mut b, "need", missing(g, o - 1)); real(mut b, "prog", e.prog)
+            if beltlike(g.db.kinds[e.kind].class) { let q = g.belts[e.sub]; pair(mut b, "lanes", q.flow[0], q.flow[1]); list(mut b, "jam", [jammed(q, 0), jammed(q, 1)]) }
+        }
     }
     close(mut b, 125u8)
 }
@@ -212,7 +435,7 @@ fn stats_json(g: Game, mut b: std.bytes.Bytes) {
     close(mut b, 93u8); sep(mut b)
     key(mut b, "power"); b.push_byte(91u8)
     let s = (g.tick / 60) % 120
-    for q in 1u64..=120u64 { let j = (s + q) % 120; b.push_byte(91u8); num(mut b, g.phist[j * 2]); sep(mut b); num(mut b, g.phist[j * 2 + 1]); b.push_str("],") }
+    for q in 1u64..=120u64 { let j = (s + q) % 120; b.push_byte(91u8); num(mut b, g.phist[j * 2 + 1]); sep(mut b); num(mut b, g.phist[j * 2]); b.push_str("],") }
     close(mut b, 93u8); sep(mut b)
     // What starving machines are waiting for, as item and count of machines.
     let short = zeros(NITEM + 10)
@@ -238,14 +461,51 @@ fn stats_json(g: Game, mut b: std.bytes.Bytes) {
     for i in 0u64..g.db.feats.len() { b.push_byte(91u8); b.push_u64(if g.feats[i] { 1 } else { 0 }); sep(mut b); b.push_u64(measure(g, g.db.feats[i])); b.push_str("],") }
     close(mut b, 93u8); sep(mut b)
     real(mut b, "walked", g.walked); nat(mut b, "deliveries", g.deliveries); nat(mut b, "built", g.nent)
+    power_json(g, mut b)
+    key(mut b, "best"); b.push_str("[],"); key(mut b, "ships"); b.push_str("[],")
     close(mut b, 125u8)
 }
+/// Where power comes from and where it goes, by kind of building, and eight minutes of it.
+fn power_json(g: Game, mut b: std.bytes.Bytes) {
+    real(mut b, "cap", g.power_cap); pair(mut b, "store", g.power_store, g.power_room)
+    let n = zeros(NITEM)
+    let now = zerof(NITEM)
+    let could = zerof(NITEM)
+    for e in g.ents {
+        if e.kind == 0 { continue }
+        let k = g.db.kinds[e.kind]
+        if e.kind >= ENGINE && e.kind <= REACTOR {
+            if e.pnet == 0 { continue }
+            let p = g.pnets[e.pnet]
+            n[e.kind] = n[e.kind] + 1
+            if e.kind == SOLAR { let q = 60.0 * (1.0 + g.bonus[S_SOLAR] / 100.0); could[SOLAR] = could[SOLAR] + q * daylight(g); now[SOLAR] = now[SOLAR] + q * e.duty }
+            else if e.kind == ACCUMULATOR { could[e.kind] = could[e.kind] + std.f64.min(e.heat / DT, 300.0 * (1.0 + g.bonus[S_ACCU] / 100.0)) }
+            else { could[e.kind] = could[e.kind] + e.aux; now[e.kind] = now[e.kind] + e.aux * p.load }
+        } else if uses_power(k) { n[e.kind] = n[e.kind] + 1; now[e.kind] = now[e.kind] + e.pw * e.duty }
+    }
+    now[ACCUMULATOR] = g.power_by[3]
+    could[ENGINE] = std.f64.min(could[ENGINE], std.f64.max(g.power_steam, now[ENGINE]))
+    key(mut b, "gens"); b.push_byte(91u8)
+    for i in ENGINE..=REACTOR { if n[i] > 0 { b.push_byte(91u8); b.push_u64(i); sep(mut b); b.push_u64(n[i]); sep(mut b); num(mut b, now[i]); sep(mut b); num(mut b, could[i]); b.push_str("],") } }
+    close(mut b, 93u8); sep(mut b)
+    key(mut b, "loads"); b.push_byte(91u8)
+    let kinds: Vec<u64> = [i for i in 1u64..NITEM if n[i] > 0 && (i < ENGINE || i > REACTOR)]
+    kinds.sort_by { (x: u64, y: u64) -> std.Ordering => now[y].cmp(now[x]) }
+    for i in kinds { b.push_byte(91u8); b.push_u64(i); sep(mut b); b.push_u64(n[i]); sep(mut b); num(mut b, now[i]); b.push_str("],") }
+    close(mut b, 93u8); sep(mut b)
+    key(mut b, "grid"); b.push_byte(91u8)
+    let s = (g.tick / 240) % 120
+    for q in 1u64..=120u64 { b.push_byte(91u8); for j in 0u64..NGRID { num(mut b, g.grid[(s + q) % 120 * NGRID + j]); sep(mut b) }; close(mut b, 93u8); sep(mut b) }
+    close(mut b, 93u8); sep(mut b)
+}
 
-/// Minutes of history for one item, oldest first.
+/// Minutes of history for one item, oldest first: v made, u used. The newest minute is `partial` seconds old.
 fn history_json(g: Game, item: u64, mut b: std.bytes.Bytes) {
-    b.push_byte(91u8)
-    for q in 1u64..=120u64 { b.push_u64(g.mhist[item * 120 + (g.minute + q) % 120]); sep(mut b) }
-    close(mut b, 93u8)
+    b.push_byte(123u8)
+    list(mut b, "v", [g.mhist[item * 120 + (g.minute + q) % 120] for q in 1u64..=120u64])
+    list(mut b, "u", [g.muhist[item * 120 + (g.minute + q) % 120] for q in 1u64..=120u64])
+    nat(mut b, "partial", g.sec)
+    close(mut b, 125u8)
 }
 
 /// Known recipes, and how many of each hands could make now.
@@ -294,7 +554,8 @@ fn craft_json(g: Game, mut b: std.bytes.Bytes) {
 }
 
 /// Prepares a text or byte result and returns its length; `es_take` copies it out.
-/// what: 0 data, 1 hud, 2 building a, 3 tile a b, 4 research, 5 statistics, 6 history of item a, 7 crafting, 8 save, 9 clipboard, 10 map
+/// what: 0 data, 1 hud, 2 building a, 3 tile a b, 4 research, 5 statistics, 6 history of item a, 7 crafting, 8 save, or who makes and uses item a,
+/// 9 clipboard, 10 map, 12 a building in hand (kind | turn << 8) at a spot (x | y << 9), 13 every place with trouble of kind a
 @export("es_ask") pub fn es_ask(h: u64, what: u32, a: i32, c: i32) -> u32 {
     std.hot.try_with_box_mut<Session, u32>(h) { mut s =>
         s.out.clear()
@@ -306,10 +567,13 @@ fn craft_json(g: Game, mut b: std.bytes.Bytes) {
         else if what == 5 { stats_json(s.g, mut s.out) }
         else if what == 6 { history_json(s.g, std.num.clamp(a, 0, 159).to_u64(), mut s.out) }
         else if what == 7 { craft_json(s.g, mut s.out) }
+        else if what == 8 && a > 0 { trade_json(s.g, a.to_u64(), mut s.out) }
         else if what == 8 { let v = save(s.g); s.out.push_bytes(v) }
         else if what == 9 {
             for q in s.g.clip { for x in [q.kind, q.x.to_u64(), q.y.to_u64(), q.d, q.recipe, q.filter, q.mode, q.clock] { s.out.push_byte((x % 256).to_u8()); s.out.push_byte((x / 256 % 256).to_u8()) } }
         }
+        else if what == 12 { let p = uu(a.to_i64()); let q = uu(c.to_i64()); spot_json(s.g, p % 256, p / 256 % 4, (q % 512).to_i64(), (q / 512).to_i64(), mut s.out) }
+        else if what == 13 { trouble_json(s.g, uu(a.to_i64()), mut s.out) }
         else if what == 10 {
             for t in 0u64..s.g.ground.len() {
                 let o = s.g.occ[t]
@@ -381,6 +645,7 @@ fn craft_json(g: Game, mut b: std.bytes.Bytes) {
     } ?? 0
 }
 
+fn turn_group(mut g: Game, i: u64, d: u64) -> u64 { g.group = g.group + 1; turn_ent(mut g, i, d, true) }
 fn uu(x: i64) -> u64 { std.num.max(x, 0).to_u64() }
 
 /// 1 place kind x y dir mode · 2 remove box · 3 undo · 4 copy box · 5 rotate clip · 6 paste x y · 7 new undo group
@@ -391,15 +656,13 @@ fn uu(x: i64) -> u64 { std.num.max(x, 0).to_u64() }
 fn act(mut g: Game, op: u64, a: i64, b: i64, c: i64, d: i64, e: i64) -> u64 {
     if op == 1 {
         if a < 100 || a >= 160 { return 0 }
-        let ddx = b.to_f64() - g.px
-        let ddy = c.to_f64() - g.py
-        let far = std.f64.sqrt(ddx * ddx + ddy * ddy) > reach(g) + 14.0
-        if far && g.bonus[S_BLUEPRINT] == 0.0 { return 0 }
+        if too_far(g, b, c) { return 0 }
         return place(mut g, Ghost { kind: uu(a), x: b, y: c, d: uu(d), recipe: 0, filter: 0, mode: uu(e), clock: 100 }, true, true)
     }
     if op == 2 { g.group = g.group + 1; return remove_area(mut g, a, b, c, d, true) }
     if op == 3 { return undo_last(mut g) }
     if op == 4 { return if g.bonus[S_BLUEPRINT] > 0.0 { copy_area(mut g, a, b, c, d) } else { 0 } }
+    if op == 8 { return redo_last(mut g) }
     if op == 5 { rotate_clip(mut g); return 1 }
     if op == 6 { g.group = g.group + 1; return paste(mut g, a, b) }
     if op == 7 { g.group = g.group + 1; return 1 }
@@ -455,6 +718,11 @@ fn act(mut g: Game, op: u64, a: i64, b: i64, c: i64, d: i64, e: i64) -> u64 {
             for l in 0u64..2u64 { if g.belts[sb].n[l] > 0 { let it = g.belts[sb].it[l * 4]; if inv_add(mut g, it, 1) == 1 { let _ = belt_del(mut g.belts[sb], l, 0); n = n + 1 } } }
         } }
         return n
+    }
+    if op == 44 {
+        // a, b: two corners as x + y * 512. c, d: how far.
+        g.group = g.group + 1
+        return move_area(mut g, a % 512, a / 512, b % 512, b / 512, c, d)
     }
     if op == 42 { let n = g.ghosts.len(); g.ghosts.clear(); return n }
     if op == 90 {
@@ -521,8 +789,8 @@ fn act(mut g: Game, op: u64, a: i64, b: i64, c: i64, d: i64, e: i64) -> u64 {
     }
     if op == 26 {
         let f = foot(g.db.kinds[kind], en.d)
-        if f.0 != f.1 && b != 2 { return turn_to(mut g, i, (en.d + 2) % 4) }
-        return turn_to(mut g, i, (en.d + (if b == 3 { 3 } else { 1 })) % 4)
+        if f.0 != f.1 && b != 2 { return turn_group(mut g, i, (en.d + 2) % 4) }
+        return turn_group(mut g, i, (en.d + (if b == 3 { 3 } else { 1 })) % 4)
     }
     if op == 30 {
         let it = uu(b) % NITEM
@@ -600,6 +868,11 @@ fn act(mut g: Game, op: u64, a: i64, b: i64, c: i64, d: i64, e: i64) -> u64 {
         return t
     }
     if op == 35 { for q in 0u64..5u64 { let f = en.fnet[q]; if f > 0 { g.fnets[f].amt = 0.0; g.fnets[f].fluid = 0 } }; return 1 }
+    if op == 43 {
+        if fits(g, kind, b, c, uu(d) % 4) == 6 { return 0 }
+        g.group = g.group + 1
+        return move_ent(mut g, i, b, c, uu(d) % 4, true)
+    }
     if op == 41 {
         let j = uu(b)
         if j >= g.ents.len() || g.ents[j].kind == 0 { return 0 }

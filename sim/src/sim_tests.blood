@@ -102,7 +102,11 @@ test "a burner drill feeds a furnace feeds a chest, with no hands" {
     let c = add(mut g, b(CHEST_WOOD, 51, 47, 0))
     assert give(mut g, d, COAL, 5) == 5
     assert give(mut g, f, COAL, 5) == 5
-    run(mut g, 3600)
+    run(mut g, 900)
+    // A fire that burns counts as working, and is measured.
+    assert g.ents[d].status == ST_WORK && g.ents[f].status == ST_WORK
+    assert g.ents[d].duty > 0.9 && true_rate(g, d) > 13.0 && true_rate(g, d) < 16.0
+    run(mut g, 2700)
     let n = chest_count(g.chests[g.ents[c].sub], IRON_PLATE)
     let _ = dbg(n)
     assert n >= 10 && n <= 16
@@ -336,4 +340,141 @@ test "every item can ride a belt and hang from an arm on screen" {
         assert v.lists[ITEM_MODEL + it].len() == 24
         assert v.lists.len() == NLIST
     }
+}
+
+/// Power without a power station: a pole, and its network held at full strength by a hidden sun.
+fn plug(mut g: Game, x: i64, y: i64) { let _ = add(mut g, b(SUBSTATION, x, y, 0)); g.bonus[S_SOLAR] = 100000.0; let _ = add(mut g, b(SOLAR, x + 3, y, 0)) }
+
+test "a splitter shares each lane evenly, so a mixed belt stays mixed" {
+    for shut in [false, true] {
+        let g = lab_world(true)
+        for x in 0i64..4i64 { let _ = add(mut g, b(BELT1, 40 + x, 40, 1)) }
+        let _ = add(mut g, b(SPLITTER, 44, 40, 1))
+        let ends: Vec<u64> = []
+        for x in 0i64..5i64 { ends.push(add(mut g, b(BELT1, 45 + x, 40, 1))) }
+        let side: Vec<u64> = []
+        for y in 0i64..5i64 { side.push(add(mut g, b(BELT1, 44, 41 + y, 2))) }
+        settle(mut g)
+        let start = g.ents[who(g, 40, 40) - 1].sub
+        let out: [[u64; 2]; 2] = [[0; 2]; 2]
+        for _t in 0..3600 {
+            let _ = belt_put(mut g.belts[start], 0, IRON_PLATE, 0)
+            let _ = belt_put(mut g.belts[start], 1, COPPER_PLATE, 0)
+            run(mut g, 1)
+            for w in 0u64..2u64 {
+                if shut && w == 1 { continue }
+                let e = g.ents[if w == 0 { ends[4] } else { side[4] }].sub
+                for l in 0u64..2u64 { if g.belts[e].n[l] > 0 && g.belts[e].pos[l * 4] > 200 { let q: u64 = if belt_del(mut g.belts[e], l, 0) == IRON_PLATE { 0 } else { 1 }; out[w][q] = out[w][q] + 1 } }
+            }
+        }
+        let _ = dbg((out[0][0], out[0][1], out[1][0], out[1][1]))
+        if shut { assert out[0][0] > 400 && out[0][1] > 400 }
+        else { for w in 0u64..2u64 { for q in 0u64..2u64 { assert out[w][q] > 200 && out[w][q] < 250 } } }
+    }
+}
+
+test "measured rates agree with what was counted" {
+    // Chest to chest for a minute: the promised speed of an arm is the speed it has.
+    for kind in [INS_BURNER, INS_BASIC, INS_FAST, INS_STACK] {
+        let g = lab_world(true)
+        plug(mut g, 44, 44)
+        let a = add(mut g, b(CHEST_WOOD + 2, 40, 45, 0))
+        let i = add(mut g, b(kind, 41, 45, 1))
+        let c = add(mut g, b(CHEST_WOOD + 2, 42, 45, 0))
+        let _ = give(mut g, a, IRON_PLATE, 4000)
+        run(mut g, 3600)
+        let n = chest_count(g.chests[g.ents[c].sub], IRON_PLATE).to_f64()
+        let full = full_rate(g, i)
+        let _ = dbg((n, full, true_rate(g, i)))
+        assert n > full * 0.95 && n < full * 1.05
+        assert true_rate(g, i) > n * 0.8 && true_rate(g, i) < n * 1.2
+    }
+    // A full brass belt reads as full, and as lanes.
+    let g = lab_world(true)
+    for x in 0i64..8i64 { let _ = add(mut g, b(BELT1, 40 + x, 40, 1)) }
+    settle(mut g)
+    let start = g.ents[who(g, 40, 40) - 1].sub
+    let end = g.ents[who(g, 47, 40) - 1].sub
+    for _t in 0..1800 { let _ = belt_put(mut g.belts[start], 0, COAL, 0); run(mut g, 1); if g.belts[end].n[0] > 0 && g.belts[end].pos[0] > 200 { let _ = belt_del(mut g.belts[end], 0, 0) } }
+    let m = who(g, 43, 40) - 1
+    let q = g.belts[g.ents[m].sub]
+    let _ = dbg((q.flow[0], q.flow[1], use_of(g, m), full_rate(g, m)))
+    assert q.flow[0] > 400.0 && q.flow[0] < 500.0 && q.flow[1] == 0.0
+    assert use_of(g, m) > 0.44 && use_of(g, m) < 0.56
+    // With nobody taking them away, the lane stands still and says so.
+    for _t in 0..1200 { let _ = belt_put(mut g.belts[start], 0, COAL, 0); run(mut g, 1) }
+    assert jammed(g.belts[g.ents[m].sub], 0) == 1 && jammed(g.belts[g.ents[m].sub], 1) == 0
+}
+
+test "power that could be made is told apart from power used" {
+    let g = lab_world(true)
+    let _ = add(mut g, b(SUBSTATION, 60, 60, 0))
+    for y in 0i64..4i64 { for x in 0i64..4i64 { if x != 2 || y != 2 { let _ = add(mut g, b(SOLAR, 54 + x * 3, 54 + y * 3, 0)) } } }
+    g.tick = 12600
+    run(mut g, 130)
+    // Noon is tick 0; half a day later it is dark.
+    assert g.power_cap < 1.0 && g.power_made == 0.0
+    let night = g.power_rated
+    g.tick = 25200
+    run(mut g, 130)
+    let _ = dbg((g.power_cap, g.power_rated, g.power_made))
+    assert g.power_cap > 700.0 && g.power_cap < 901.0
+    assert g.power_rated == night && night > 500.0
+    // Trouble is found and placed: an arm with a load and no pole, a boiler with no coal.
+    let c = add(mut g, b(CHEST_WOOD, 20, 24, 0))
+    let _ = add(mut g, b(INS_BASIC, 21, 24, 1))
+    let _ = add(mut g, b(CHEST_WOOD, 22, 24, 0))
+    let _ = give(mut g, c, COAL, 5)
+    let f = add(mut g, b(FURNACE_STONE, 26, 24, 0))
+    let _ = give(mut g, f, IRON_ORE, 1)
+    run(mut g, 130)
+    assert g.alarms.len() == 2
+    assert g.alarms[0].kind == 2 && g.alarms[0].n == 1 && g.alarms[0].x == 21
+    assert g.alarms[1].kind == 3 && g.alarms[1].arg == FURNACE_STONE
+}
+
+test "undo and redo walk back and forth, and moving keeps everything inside" {
+    let g = lab_world(true)
+    let c = add(mut g, b(CHEST_WOOD, 40, 40, 0))
+    let _ = give(mut g, c, COAL, 33)
+    g.inv[BELT1] = 10
+    g.group = g.group + 1
+    for x in 0i64..6i64 { assert place(mut g, b(BELT1, 42 + x, 40, 1), false, true) == 1 }
+    assert undo_last(mut g) == 6 && who(g, 42, 40) == 0 && g.inv[BELT1] == 10
+    assert redo_last(mut g) == 6 && who(g, 47, 40) > 0 && g.inv[BELT1] == 4
+    assert undo_last(mut g) == 6 && redo_last(mut g) == 6 && redo_last(mut g) == 0
+    let _ = undo_last(mut g)
+    // Something new forgets what was taken back.
+    let _ = add(mut g, b(BELT1, 60, 60, 1))
+    assert redo_last(mut g) == 0
+    g.group = g.group + 1
+    assert move_ent(mut g, c, 50, 50, 0, true) == 1
+    assert who(g, 40, 40) == 0 && who(g, 50, 50) == c + 1 && chest_count(g.chests[g.ents[c].sub], COAL) == 33
+    assert move_ent(mut g, c, 60, 60, 0, true) == 0
+    // A whole row slides one tile along itself and back.
+    for x in 0i64..6i64 { let _ = add(mut g, b(BELT1, 70 + x, 70, 1)) }
+    run(mut g, 1)
+    let _ = belt_put(mut g.belts[g.ents[who(g, 72, 70) - 1].sub], 0, IRON_PLATE, 100)
+    g.group = g.group + 1
+    assert move_area(mut g, 70, 70, 75, 70, 1, 0) == 6
+    assert who(g, 70, 70) == 0 && who(g, 76, 70) > 0 && g.belts[g.ents[who(g, 73, 70) - 1].sub].it[0] == IRON_PLATE
+    assert undo_last(mut g) == 6 && who(g, 70, 70) > 0 && who(g, 76, 70) == 0
+    assert redo_last(mut g) == 6 && who(g, 70, 70) == 0
+    g.group = g.group + 1
+    let t = who(g, 73, 70) - 1
+    assert turn_ent(mut g, t, 2, true) == 1 && undo_last(mut g) == 1 && g.ents[t].d == 1 && redo_last(mut g) == 1 && g.ents[t].d == 2
+}
+
+test "the cursor's answer and the click agree" {
+    let g = lab_world(true)
+    for y in 0i64..5i64 { for x in 0i64..3i64 { g.ore[at(24 + x, 20 + y)] = 4; g.rich[at(24 + x, 20 + y)] = 100 } }
+    g.ground[at(30, 30)] = T_BRINE
+    assert fits(g, DRILL, 25, 21, 0) == 7
+    for k in [DRILL, PUMP, PUMPJACK, BELT1, CHEST_WOOD] { g.inv[k] = 5 }
+    assert fits(g, DRILL, 25, 21, 0) == 0 && fits(g, DRILL, 10, 10, 0) == 2
+    assert fits(g, PUMP, 31, 30, 1) == 0 && fits(g, PUMP, 20, 30, 1) == 3 && fits(g, PUMPJACK, 20, 20, 0) == 5
+    assert fits(g, BELT1, 30, 30, 0) == 8 && fits(g, BELT1, 90, 90, 0) == 6 && fits(g, BELT1, 400, 10, 0) == 6
+    assert act(mut g, 1, BELT1.to_i64(), 90, 90, 0, 0) == 0
+    assert act(mut g, 1, BELT1.to_i64(), 22, 22, 0, 0) == 1
+    assert fits(g, CHEST_WOOD, 22, 22, 0) == 1 && fits(g, BELT1, 22, 22, 1) == 4
 }

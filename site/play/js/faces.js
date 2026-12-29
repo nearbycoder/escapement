@@ -10,7 +10,7 @@ function hand(g, a, l, w, c) { g.save(); g.rotate(a); g.fillStyle = c; g.beginPa
 const ticks = (g, r, n, l, w, c, a = 0, b = TAU) => { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); for (let i = 0; i < n; i++) { const t = a + (b - a) * i / (b - a === TAU ? n : n - 1); g.moveTo(Math.sin(t) * r, -Math.cos(t) * r); g.lineTo(Math.sin(t) * (r - l), -Math.cos(t) * (r - l)); } g.stroke(); };
 
 /* Draws one face, S px across, centred on 0,0. f the complication, rank 0..2, on earned, v 0..1 the count so far, turn 0..1 the hands' first sweep. */
-export function face(g, S, f, { rank = 1, on = false, v = 0, turn = 1, icons: sheet = null } = {}) {
+export function watchFace(g, S, f, { rank = 1, on = false, v = 0, turn = 1, icons: sheet = null } = {}) {
   const R = S / 2, ink = on ? '#22303f' : '#a5987a', blue = on ? '#2c4a73' : '#8d99a8', fine = S > 54; g.save(); g.lineCap = 'butt'; const rim = Math.max(3, S * .085), M = on ? METAL[rank] : PALE;
   g.fillStyle = metal(g, R * .7, M); g.beginPath(); g.arc(0, 0, R - .5, 0, TAU); g.fill(); ring(g, R - .5, 1, on ? '#5b4316' : '#a99a74'); if (on) ring(g, R - rim * .5, rim * .3, '#ffffff2e');
   if (!on) { ring(g, R - rim * .5, rim * .62, '#b8a87f'); if (v > 0) { g.lineCap = 'round'; ring(g, R - rim * .5, rim * .62, '#b03d27', 0, TAU * Math.max(.012, v)); g.lineCap = 'butt'; } }

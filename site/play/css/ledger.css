@@ -70,7 +70,7 @@ table.goods{border-collapse:separate;border-spacing:0;width:100%}
 .goods tr.sel td{background:#fffaf0}
 .goods tr.sel td:first-child{box-shadow:3px 0 0 var(--steel) inset}
 .goods tr.lag td:first-child{box-shadow:3px 0 0 var(--red) inset}
-.who{display:inline-flex;align-items:center;gap:8px}
+.who{display:inline-flex;align-items:center;gap:8px;vertical-align:middle}
 .who .ic{width:29px;height:29px}
 canvas.spark{display:block;width:84px;height:22px}
 .bal{display:inline-flex;align-items:center;justify-content:flex-end;gap:8px}
@@ -106,19 +106,19 @@ canvas.spark{display:block;width:84px;height:22px}
 .ask small{color:var(--ink2);font-size:13px;line-height:1.2}
 .ask:hover{background:#fbf4e4}
 .ask[aria-pressed=true]{background:#fffdf6;box-shadow:0 0 0 1px var(--brass)}
-.chain{padding:3px 8px 10px 3px}
-.link{position:relative;display:grid;grid-template-columns:58px 1fr auto;gap:4px 14px;align-items:center;padding:10px 14px 11px 12px;border-radius:10px;background:#fffaf0;box-shadow:0 0 0 1px #cbb98f}
-.link .medal{width:56px;height:56px}
-.link h3{font-size:19px}
-.link h3 .num{font:400 15px/1 Jost;color:var(--ink2);margin-left:6px}
-.link .say{font-size:17px;font-weight:500;line-height:1.25}
-.link .row{flex-direction:column;align-items:stretch;gap:5px}
-.link .note:empty{display:none}
-.link.root{box-shadow:0 0 0 2px var(--red),0 4px 14px #b03d2726}
-.link.root .say{color:#9b3524}
-.link.root .medal{--k:var(--red)}
-.link.fine .say{color:#2f6b49}
-.link .cause{position:absolute;right:14px;top:-9px;padding:0 9px;border-radius:9px;background:var(--red);color:#fff8ea;font:500 12px/18px Jost}
+.chain{padding:11px 8px 10px 3px}
+.clue{position:relative;display:grid;grid-template-columns:58px 1fr auto;gap:4px 14px;align-items:center;padding:10px 14px 11px 12px;border-radius:10px;background:#fffaf0;box-shadow:0 0 0 1px #cbb98f}
+.clue .medal{width:56px;height:56px}
+.clue h3{font-size:19px}
+.clue h3 .num{font:400 15px/1 Jost;color:var(--ink2);margin-left:6px}
+.clue .say{font-size:17px;font-weight:500;line-height:1.25}
+.clue .row{flex-direction:column;align-items:stretch;gap:5px}
+.clue .note:empty{display:none}
+.clue.root{box-shadow:0 0 0 2px var(--red),0 4px 14px #b03d2726}
+.clue.root .say{color:#9b3524}
+.clue.root .medal{--k:var(--red)}
+.clue.fine .say{color:#2f6b49}
+.clue .cause{position:absolute;right:14px;top:-9px;padding:0 9px;border-radius:9px;background:var(--red);color:#fff8ea;font:500 12px/18px Jost}
 .spent{display:flex;gap:2px;align-items:center;margin:5px 0 4px}
 .spent i{height:6px;border-radius:2px}
 .spent small{flex:none;margin-left:9px;color:var(--ink2);font-size:13px;line-height:1;font-variant-numeric:tabular-nums}
@@ -135,7 +135,9 @@ canvas.spark{display:block;width:84px;height:22px}
 .callout .row{grid-column:1/-1;margin-top:6px}
 
 /* planner */
-.planbar{display:grid;gap:8px}
+.planbar{display:grid;gap:9px}
+.planrow{display:flex;align-items:center;justify-content:space-between;gap:8px 14px}
+.planrow .quick{flex-wrap:nowrap;white-space:nowrap}
 .wants,.quick,.stepper{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .want{position:relative;display:grid;grid-template-columns:38px auto;column-gap:9px;align-items:center;padding:3px 13px 3px 6px;border-radius:9px;background:#fbf4e4;box-shadow:0 0 0 1px #cbb98f}
 .want .ic{width:38px;height:38px;grid-row:span 2}
@@ -170,14 +172,13 @@ canvas.spark{display:block;width:84px;height:22px}
 .drawing.one path{opacity:.25}
 .drawing.one path.lit{opacity:1}
 .drawing.one .pipe.lit{stroke:#b98a35}
-.node{position:absolute;width:92px;display:grid;justify-items:center;text-align:center;line-height:1.15}
-.node .medal{width:52px;height:52px;margin-bottom:3px;transition:transform .15s var(--seat)}
+.node{position:absolute;width:110px;display:grid;justify-items:center;text-align:center;line-height:1.12}
+.node .medal{width:48px;height:48px;margin-bottom:4px;transition:transform .15s var(--seat)}
 .node:hover .medal{transform:scale(1.08)}
-.node b{font-weight:500;font-size:13px;padding:0 3px;border-radius:4px;background:#fffaf0cc}
-.node>.num:not(small){display:flex;align-items:center;font-size:14px;margin:-2px 0 -3px}
-.node strong{font-weight:500}
-.node>.num .ic{width:22px;height:22px}
-.node small{font-size:12px;color:var(--ink2);background:#fffaf0cc;border-radius:4px}
+.node em{position:absolute;right:-11px;bottom:-3px;padding:0 5px;border-radius:8px;background:#fffdf6;box-shadow:0 0 0 1px #b98a35;font:500 13px/16px Jost}
+.node b{font-weight:500;font-size:13.5px;max-width:110px;padding:0 3px;border-radius:4px;background:#fffaf0d9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.node small{font-size:12.5px;padding:0 3px;color:var(--ink2);background:#fffaf0d9;border-radius:4px}
+.node.met em{background:#3f7d58;box-shadow:0 0 0 1px #2c5a3f;color:#fffaf0}
 .node.met .medal,.plans .met .medal{--k:var(--green)}
 .node.raw .medal .ic{width:70%;height:70%}
 .node.locked .medal{outline:2px dashed #b98a35;outline-offset:2px}
@@ -221,11 +222,12 @@ div.way.on{box-shadow:0 0 0 1px #cbb98f}
 .bit{display:inline-flex;align-items:center;font-size:13px;font-variant-numeric:tabular-nums}
 .bit .ic{width:26px;height:26px}
 .way .arrow{width:0;height:0;padding:0;border:5px solid #0000;border-left:7px solid var(--brass);border-right:0}
-.planfoot{display:grid;gap:6px}
-.planfoot .figs{gap:4px 20px}
-.fig.pic{flex-direction:row;align-items:center;gap:6px;min-width:0}
-.fig.pic .ic{width:32px;height:32px}
-.fig.pic b{font-size:17px;display:block;line-height:1.1}
+.takes{display:grid;grid-template-columns:1fr 1fr;gap:5px 8px}
+.take{display:flex;align-items:center;gap:6px;min-width:0}
+.take .ic{width:30px;height:30px}
+.take b{display:block;font-weight:500;line-height:1.15;white-space:nowrap}
+.take small{display:block;color:var(--ink2);font-size:12.5px;line-height:1.1;white-space:nowrap}
+.takes+.verdict{margin-top:9px;font-size:14px;line-height:1.3}
 .planpick{padding:12px 16px}
 .planpick .pick{grid-template-columns:repeat(auto-fill,52px);max-height:none}
 .planpick .pick .slot{width:52px;height:52px}
@@ -261,6 +263,8 @@ button.best:hover:not(:disabled){box-shadow:0 0 0 1px var(--brass),0 2px 8px #1a
 .best.none .ic{opacity:.35;filter:grayscale(.8)}
 .best.none b.num{font:400 14px/1.5 Jost;color:var(--ink2)}
 .best.none .track{visibility:hidden}
+.led .others{grid-template-columns:repeat(auto-fill,52px);max-height:none;gap:5px}
+.led .others .slot{width:52px;height:52px}
 .ships{display:flex;flex-wrap:wrap;gap:8px 12px}
 .ship{display:flex;align-items:center;gap:8px;padding:4px 14px 4px 8px;border-radius:9px;background:#fffaf0;box-shadow:0 0 0 1px #cbb98f}
 .ship b{font:400 17px/1.2 Federo,serif}

@@ -1,10 +1,10 @@
 import { el, fmt } from './util.js';
 import { traceCause, titleOf, inputs, yieldOf, isRaw } from './planner.js';
-import { small } from './graph.js';
+import { small, some } from './graph.js';
 // What is short, and why: from a slow item back through whatever it waits for to the machine that holds everything up.
 const TIME = [['work', 'working', '#3f7d58'], ['wait', 'waiting', '#d99a2b'], ['full', 'output full', '#2c4a73'], ['power', 'short of power', '#d9772b'], ['fuel', 'without fuel', '#c1492f'], ['setup', 'no recipe', '#9b3524'], ['ore', 'bare ground', '#9b3524'], ['wrong', 'wrong fluid', '#9b3524'], ['idle', 'idle', '#a9a28e']];
 const GROUPS = [['working', [1, 7], '#3f7d58'], ['waiting', [2, 8], '#d99a2b'], ['output full', [3], '#2c4a73'], ['in trouble', [4, 5, 6, 9, 10], '#c1492f'], ['idle', [0], '#a9a28e']];
-const many = (n, one, more = one + 's') => `${fmt(n)} ${n === 1 ? one : more}`;
+const many = (n, one, more) => more ? `${fmt(n)} ${n === 1 ? one : more}` : some(n, one);
 
 export const Why = Base => class extends Base {
   constructor(G) { super(G); this.crews = new Map(); this.ents = new Map(); G.on('begin', () => { this.crews.clear(); this.ents.clear(); this.call = null; }); }
@@ -49,7 +49,7 @@ export const Why = Base => class extends Base {
   }
   // One card: what it is, how much of what is asked it makes, how its machines spend their time, and the verdict.
   link(c, i, root) {
-    const G = this.G, e = el('article', 'link' + (root ? ' root' : '') + (c.say === 'enough' ? ' fine' : '')), ring = el('span', 'medal ring'), t = el('div', 'txt'), h = el('h3', '', titleOf(G.d, c.id)), fig = el('span', 'num'), bar = el('div', 'spent'), v = el('p', 'say'), w = el('p', 'note'), act = el('div', 'row'); ring.append(this.ic(c.id)); if (c.id < 200) ring.dataset.i = c.id; h.append(fig); t.append(h, bar, v, w); e.append(ring, t, act); if (root) e.append(el('em', 'cause', 'The cause'));
+    const G = this.G, e = el('article', 'clue' + (root ? ' root' : '') + (c.say === 'enough' ? ' fine' : '')), ring = el('span', 'medal ring'), t = el('div', 'txt'), h = el('h3', '', titleOf(G.d, c.id)), fig = el('span', 'num'), bar = el('div', 'spent'), v = el('p', 'say'), w = el('p', 'note'), act = el('div', 'row'); ring.append(this.ic(c.id)); if (c.id < 200) ring.dataset.i = c.id; h.append(fig); t.append(h, bar, v, w); e.append(ring, t, act); if (root) e.append(el('em', 'cause', 'The cause'));
     if (c.at.length && c.say !== 'waits') act.append(small(c.at.length > 1 ? `Show me ${fmt(c.at.length)}` : 'Show me', () => this.showMe(e.c), root ? 'go' : '')); if (c.say === 'flat' && c.at[0]?.recipe) { const m = c.at[0]; act.append(small(`Take ${fmt(Math.min(c.more, 50))} in hand`, () => { if (this.takeInHand(m.kind, m.recipe)) this.closeAll(); })); } if (c.say === 'none' && !isRaw(c.id)) act.append(small('Plan it', () => this.plan(c.id, Math.ceil(c.want) || 0), 'go')); if (c.say === 'power') act.append(small('Power', () => this.ledPage(1)));
     e.say = q => { e.c = q; const [a, b2] = this.whyWords(q), f = q.n ? ` made ${fmt(q.made)}${q.want > 0 ? ` of ${fmt(q.want)}` : ''} a minute` : q.want > 0 ? ` ${fmt(q.want)} a minute wanted` : ''; if (fig.t !== f) fig.textContent = fig.t = f; if (v.t !== a) v.textContent = v.t = a; if (w.t !== b2) w.textContent = w.t = b2; ring.style.setProperty('--p', q.n ? Math.min(100, q.made / Math.max(1e-9, q.want || q.cap) * 100) : 0);
       const k = q.n ? TIME.map(([n, l, col]) => [n, l, col, q.share[n] || 0]).filter(x => x[3] > .015) : []; bar.hidden = !k.length; const s = k.map(x => x[0] + Math.round(x[3] * 50)).join(); if (bar.t !== s) { bar.t = s; bar.replaceChildren(...k.map(([, l, col, x]) => { const y = el('i'); y.style.cssText = `flex:${x} 0 0;background:${col}`; y.dataset.tip = `${Math.round(x * 100)}% of the time ${l}`; return y; }), el('small', '', `${many(q.n, isRaw(q.id) ? 'drill' : 'machine')}, ${Math.round(q.busy * 100)}% busy`)); } }; e.say(c); return e;

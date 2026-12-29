@@ -37,13 +37,13 @@ export const machinesFor = (d, ri, can) => { const c = d.recipes[ri].cat, all = 
 const crackers = d => d.recipes.map((r, i) => i).filter(i => { const r = d.recipes[i]; return !r.in.length && r.fout.length && r.fin.some(([f]) => !isRaw(FLUID + f)) && !r.fout.some(([f]) => r.fin.some(x => x[0] === f)) && r.fout.length === 1 && d.recipes.some(q => q.fout.length > 1 && q.fout.some(x => x[0] === r.fout[0][0])); });
 
 /* What it takes to make every [id, rate] in `want`.
-   o: known  Set of recipe ids that are researched (all of them when left out)
+   o: known  Set of recipe ids that are researched (all of them if left out)
       bon    bonuses(), can(kind) whether a building can be built
-      alt    {id: recipe} the player's own choice of recipe
-      kind   {recipe: building} and {c123: building} per group, the player's own choice of machine
+      alt    {id: recipe} the recipe the player picked
+      kind   {recipe: building} and {c123: building} per group, the machine the player picked
       crack  false to leave spare residue alone, drill the building that digs
-   Gives rows [{ r, id, rate, kind, n, per, kw, depth, locked, uses, gives }], raw [{ id, rate, kind, n, kw }], spare [[id, rate]],
-   links [[from row or -id, to row, id, rate]], kw of electricity, burn in MJ a minute, and `endless` when a loop eats all it makes. */
+   Gives rows [{ r, id, rate, kind, n, per, kw, depth, locked, uses, gives }], raw [{ id, rate, kind, n, per, kw }], spare [[id, rate]],
+   links [[from row or -id, to row, id, rate]], kw of electricity, burn in MJ a minute, and `endless` if a loop eats all it makes. */
 export function makePlan(d, want, o = {}) {
   const { known, bon, can, alt = {}, kind = {} } = o, asked = new Map(); for (const [id, n] of want) if (id && Number.isFinite(n) && n > 0) asked.set(id, (asked.get(id) || 0) + n);
   const pick = new Map(), order = [], crack = o.crack === false ? [] : crackers(d).filter(i => !known || known.has(i));
@@ -75,7 +75,7 @@ export function makePlan(d, want, o = {}) {
     rows.push({ r, id, rate, kind: k, n: m, per, kw: w, burner: !!d.items[k].burner, depth: depth.get(id) ?? 1, locked: !!known && !known.has(r), cracks: active.includes(r), uses: ins(q).map(([i, c]) => [i, n * c]), gives: outs(q).map(([i]) => [i, n * yieldOf(q, i, bon)]) });
   }
   rows.sort((a, b) => a.depth - b.depth || a.id - b.id);
-  const raw = [], spare = []; for (const [id, r] of pick) if (!r) { const n = (used.get(id) || 0) + (asked.get(id) || 0) - (made.get(id) || 0); if (n <= 1e-9) continue; const k = RAW[id] || (id > 1 && id < 10 ? o.drill || DRILLS.find(x => !can || can(x)) || 119 : 0), m = k ? n / digs(d, k, bon) : 0, w = k ? powerOf(d, k, bon) * m : 0; if (k && d.items[k].burner) burn += w * .06; else kw += w; raw.push({ id, rate: n, kind: k, n: m, kw: w, depth: depth.get(id) ?? 1 }); }
+  const raw = [], spare = []; for (const [id, r] of pick) if (!r) { const n = (used.get(id) || 0) + (asked.get(id) || 0) - (made.get(id) || 0); if (n <= 1e-9) continue; const k = RAW[id] || (id > 1 && id < 10 ? o.drill || DRILLS.find(x => !can || can(x)) || 119 : 0), m = k ? n / digs(d, k, bon) : 0, w = k ? powerOf(d, k, bon) * m : 0; if (k && d.items[k].burner) burn += w * .06; else kw += w; raw.push({ id, rate: n, kind: k, n: m, per: k ? digs(d, k, bon) : 0, kw: w, depth: depth.get(id) ?? 1 }); }
   for (const [id, n] of made) { const left = n - (used.get(id) || 0) - (asked.get(id) || 0); if (left > Math.max(1e-6, n * 1e-7)) spare.push([id, left]); }
   raw.sort((a, b) => a.id - b.id);
   const from = new Map(); rows.forEach((w, i) => w.gives.forEach(([id, n]) => { if (!from.has(id)) from.set(id, []); from.get(id).push([i, n]); })); for (const w of raw) { if (!from.has(w.id)) from.set(w.id, []); from.get(w.id).push([-w.id, w.rate]); }

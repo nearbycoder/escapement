@@ -1,0 +1,15 @@
+// The ledger in the page: every sheet opens and stays truthful, "Why?" reaches a machine, and a machine taken from the plan is set to its recipe.
+import { run } from './lib.mjs'; import assert from 'assert';
+await run(async a => {
+  a.p.setDefaultTimeout(20000); await a.p.waitForFunction(() => ESC.playing && ESC.hud.tick > 120); const wait = ms => a.p.waitForTimeout(ms);
+  for (const [i, sel] of [[0, 'table.goods tbody tr'], [1, '.mrow'], [2, '.ask'], [3, '.feat canvas'], [4, '.best'], [5, '.slot, .node']]) { await a.ev(i => ESC.ui.ledPage(i), i); await a.p.waitForSelector('.ledger ' + sel); }
+  // The newest point of a graph is the last sixty seconds, never an unfinished minute.
+  const end = await a.ev(() => { const u = ESC.ui, s = u.figures(0), r = s.rate.find(q => q[1] > 3), p = u.annals.line(r[0], 10, r, true); return [p[p.length - 1], r[1], p.every((q, i) => !i || q[0] <= p[i - 1][0])]; }); assert.equal(end[0][0], 0); assert.equal(end[0][1], end[1]); assert(end[2], 'a graph runs forward');
+  // Every shortage has a trail, and the trail ends in a verdict with words.
+  const trails = await a.ev(() => { const u = ESC.ui; return u.figures(0).short.map(([i]) => u.trail(i >= 160 ? i + 40 : i)).map(c => c.map(q => [q.id, q.say, u.whyWords(q)[0]])); }); for (const c of trails) { assert(c.length && c[c.length - 1][1] !== 'waits' || c.length > 1, JSON.stringify(c)); for (const q of c) assert(q[2]?.length > 5, JSON.stringify(q)); }
+  // The plan counts what stands: one more of a machine is one fewer to build.
+  const plan = await a.ev(async () => {
+    const G = ESC, u = G.ui; u.setPlan([[24, 60]]); const w = u.sums().rows.find(q => q.id === 24); u.stock.clear(); const before = u.haveFor(w); G.do(90, 1, w.kind, 5); G.refresh(); const [bx, by] = [Math.floor(G.hud.px), Math.floor(G.hud.py)]; let at = null; for (let r = 2; r < 14 && !at; r++) for (let y = -r; y <= r && !at; y++) for (let x = -r; x <= r; x++) if (G.e.json(12, w.kind, (bx + x) | (by + y) << 9)?.code === 0) { at = [bx + x, by + y]; break; } if (!at) return 'no room'; u.closeAll(); u.takeInHand(w.kind, w.r); const held = [G.sel, u.inHand?.recipe]; G.do(1, w.kind, at[0], at[1], 0, 2); await new Promise(k => setTimeout(k, 900)); const t = G.e.json(3, ...at), o = t?.ent ? G.e.json(2, t.ent - 1) : null; u.stock.clear(); return { held, want: [w.kind, w.r], recipe: o?.recipe, n: [before.n, u.haveFor(w).n] };
+  }); assert.deepEqual(plan.held, plan.want, JSON.stringify(plan)); assert.equal(plan.recipe, plan.want[1], 'the recipe is set: ' + JSON.stringify(plan)); assert.equal(plan.n[1], plan.n[0] + 1, 'and it is counted: ' + JSON.stringify(plan));
+  await a.ev(() => { const u = ESC.ui; ESC.clear(); u.scheme.pin = true; u.keepPlan(); }); await a.p.waitForSelector('.pinned .pinhead'); await a.ev(() => { ESC.ui.scheme.pin = false; ESC.ui.keepPlan(); }); await wait(1300); assert.equal(await a.ev(() => document.querySelectorAll('.pinned').length), 0); console.log('ledger checks pass', trails.length, 'shortages traced');
+}, [1440, 900], { path: 'play/?works' });

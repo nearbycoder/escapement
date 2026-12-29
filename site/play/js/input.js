@@ -30,12 +30,22 @@ function tag(t) {
     const [x, y] = lay.centre(k, G.dir), n = G.has(k), q = g ? g.why : G.lastPut && over(k, x, y) ? null : asked, e = g?.path[g.path.length - 1], w = q && (n || G.hud.bp || q.code) ? why(q, k, G.dir, e?.x ?? x, e?.y ?? y) : '', set = G.from?.kind === k && G.from.recipe;
     s = { icon: k, n, text: w || (n ? set ? `Set to make ${G.d.recipes[set].name}` : '' : G.hud.bp ? 'Plan only. Parts to follow.' : 'None left'), tone: w ? q.code === 4 || !q.code ? 'ok' : g && q.end ? 'warn' : 'bad' : n ? 'ok' : G.hud.bp ? 'warn' : 'bad' };
   } else if (carry.inHand()) { const c = carry.inHand(); if (c.bad || !c.one) s = { icon: 0, n: c.one ? undefined : c.n, text: c.bad ? stuck(c) : 'machines in hand', tone: c.bad ? 'bad' : 'ok' }; }
+  else if (G.tool === 'paste') { const b = bill(), q = b.short[0]; s = { icon: q ? q[0] : 0, n: q ? q[1] : b.all, text: q ? (b.short.length > 1 ? `more, and ${b.short.length - 1} other ${b.short.length > 2 ? 'kinds' : 'kind'}` : 'more needed') : 'pieces, all in your pack', tone: q ? 'warn' : 'ok' }; }
   if (note && t < note.till) s = { icon: 0, ...s, text: note.text, tone: note.tone }; else note = null;
   if (s || noted) G.ui.cursor?.(G.inView === false && !g ? null : s); noted = !!s;
 }
 
+// What a print in hand asks for that the pack does not have.
+let billed = null;
+function bill() { const n = G.hud.clip + ':' + G.hudAt; if (billed?.n === n) return billed; const z = G.e.bytes(9), need = new Map(); for (let i = 0; i + 15 < z.length; i += 16) { const k = z[i] | z[i + 1] << 8; need.set(k, (need.get(k) || 0) + 1); } const short = [...need].map(([k, q]) => [k, q - G.has(k)]).filter(q => q[1] > 0).sort((a, b) => b[1] - a[1]); return billed = { n, short, all: z.length / 16 }; }
+function mirror() {
+  const z = G.e.bytes(9), v = new DataView(z.buffer, z.byteOffset); for (let i = 0; i + 15 < z.length; i += 16) { const k = v.getUint16(i, true), d = v.getUint16(i + 6, true), f = G.foot(k, d); v.setUint16(i + 2, G.hud.clipW - v.getUint16(i + 2, true) - f[0], true); v.setUint16(i + 6, d % 2 ? 4 - d : d, true); } G.e.clip(z); G.refresh(); G.emit('turned', { clip: true, mirror: true });
+}
 // What stops a machine in hand from going down here.
-function stuck(c) { if (!c.one) return 'Something is in the way'; const o = c.all[0], d = (o.d + c.turned) % 4, q = lay.fits(o.kind, d, o.x + c.dx, o.y + c.dy); return why(q.code === 7 || !q.code || q.code === 4 ? { code: 1 } : q, o.kind, d, o.x + c.dx, o.y + c.dy) || 'No room here'; }
+function stuck(c) {
+  if (!c.one) return 'Something is in the way'; const o = c.all[0], d = (o.d + c.turned) % 4, x = o.x + c.dx, y = o.y + c.dy, f = G.foot(o.kind, d); for (let j = 0; j < f[1]; j++) for (let i = 0; i < f[0]; i++) { const t = tileAt(x + i, y + j); if (t?.ent && t.ent !== o.id) return `${G.item(t.kind).name} in the way`; }
+  const q = lay.fits(o.kind, d, x, y); return q.code > 1 && q.code !== 4 && q.code !== 7 && why(q, o.kind, d, x, y) || 'No room here';
+}
 
 // ---- Gathering: hold either button (or tap) on a tree, rock, ore or wreck. Out of reach, the diver walks over first.
 const REACH = { wreck: 7 }, STOP = { wreck: 1.5 }, GO = { wreck: 2.6 };
@@ -84,7 +94,7 @@ function prying(t) {
   const w = wipe; if (!w.armed) { if (t - w.t < HOLD) { ring((t - w.t) / HOLD, 'red'); return; } w.armed = true; ring(0); }
   while (w.q.length && t >= w.due) {
     const [e, x, y, k] = w.q.shift(), s = G.item(k); if (tileAt(x, y)?.ent !== e) { w.n++; w.met.delete(e); continue; } if (!G.do(2, x, y, x, y, w.n ? 1 : 0)) { deny(1, 'The Ark stands on it', x, y); continue; }
-    w.n++; w.met.delete(e); forget(); G.refreshSoon = true; G.lastPut = null; w.due = t + (s.w * s.h > 1 ? 80 : 12); if (w.due > t) break;
+    w.n++; w.met.delete(e); forget(); G.refreshSoon = true; G.lastPut = null; w.due = t > 1e11 ? 0 : t + (s.w * s.h > 1 ? 80 : 12);
   }
 }
 
@@ -94,7 +104,7 @@ function cross(p) {
   if (sweep.settings) { if (G.do(41, G.copied - 1, e)) { G.emit('pasted', { ent: e, x, y }); flash('Settings applied', 'ok', 700); } else if (sweep.met.size < 2) deny(1, `Those settings do not suit ${an(G.item(o.kind).name)}`, x, y); return; }
   const it = G.item(o.kind), was = { ...G.inv }; let v = sweep.verb; if (v !== 'fill' && G.do(33, e)) v = 'take'; else if (v !== 'take') v = 'fill'; if (v === 'fill' || it.burner) if (!G.do(32, e) && v === 'fill') v = '';
   G.refresh(); const got = [], gave = []; for (const i of new Set([...Object.keys(was), ...Object.keys(G.inv)])) { const n = (G.inv[i] || 0) - (was[i] || 0); if (n > 0) got.push([+i, n]); else if (n < 0) gave.push([+i, -n]); }
-  if (got.length) G.emit('taken', { ent: e, items: got, x, y, i: sweep.n }); for (const [i, n] of gave) G.emit('fed', { ent: e, item: i, n, x, y, i: sweep.n }); if (got.length || gave.length) { sweep.verb ??= v; sweep.n++; note = null; } else if (sweep.met.size < 2 || !sweep.n) deny(1, idle(o, it), x, y);
+  if (got.length) G.emit('taken', { ent: e, items: got, x, y, i: sweep.n }); for (const [i, n] of gave) G.emit('fed', { ent: e, item: i, n, x, y, i: sweep.n }); if (got.length || gave.length) { sweep.verb ??= v; sweep.n++; note = null; } else if (!sweep.mild && (sweep.met.size < 2 || !sweep.n)) deny(1, idle(o, it), x, y);
 }
 const an = n => (/^[AEIOU]/.test(n) ? 'an ' : 'a ') + n;
 function idle(o, it) { if (it.class === 5) return 'Empty'; if (it.class === 8 || it.class === 9 || it.class === 14) { const r = G.d.recipes[o.recipe]; if (it.class === 8 && !o.recipe && !(it.cats & 2)) return 'Choose what it makes first'; if (r?.in.some(q => !G.has(q[0]))) return `No ${G.item(r.in.find(q => !G.has(q[0]))[0]).name} in your pack`; return o.fuelN || !it.burner ? 'It has all it can hold' : 'Nothing to burn in your pack'; } return 'Nothing to give or take'; }
@@ -132,7 +142,7 @@ function dress(x, y) {
 }
 function release(ev) {
   const b = swap(ev.button); if (ev.button === 1) { G.pan = null; return; }
-  if (sweep) { sweep = null; return; } if (wipe && b === 2) { const w = wipe; wipe = null; ring(0); if (!w.armed) { if (w.hand) G.clear(); else flash('Hold to take apart', 'ok', 900); } return; }
+  if (sweep) { sweep = null; return; } if (wipe && b === 2) { const w = wipe; if (w.armed && w.q.length) { w.due = 0; prying(1e12); } wipe = null; ring(0); if (!w.armed) { if (w.hand) G.clear(); else flash('Hold to take apart', 'ok', 900); } return; }
   if (grip === b) { grip = -1; const w = work; if (w) { if (now() - w.t < 260 && !w.hits && Math.hypot(G.mx - w.mx, G.my - w.my) < 9) w.tap = true; else rest(); } return; }
   if (b !== 0) return; if (lay.drawing()) { lay.finish(); if (!G.has(G.sel) && !G.hud.bp) G.clear(); return; } const g = G.drag; G.drag = null; if (g?.box) box(...g.box);
 }
@@ -159,8 +169,11 @@ function pick() {
   if (G.sel || G.tool || carry.busy()) return G.clear(); const p = pointAt(G.mx, G.my); let k = 0, o = null; if (p.is === 'ent') { o = mid(p.t.ent)[2]; k = o.kind; if (G.item(k).class === 23) return deny(1, 'There is only one'); } else if (p.is === 'ore') { k = p.t.ore === 200 ? 122 : [121, 120, 119].find(i => G.has(i)) || 0; if (!k) return deny(7, 'No drill in your pack'); } else return;
   if (!G.has(k) && !G.hud.bp) return deny(7, `No ${G.item(k).name} in your pack`); G.sel = 0; G.hold(k); if (!o) return; G.dir = o.d; G.smart = false; G.from = { kind: k, ent: p.t.ent, x: o.x, y: o.y, recipe: o.lock ? o.recipe : 0, filter: o.filter, mode: G.item(k).class === 2 ? 0 : o.mode, clock: o.clock };
 }
-const undo = () => { const n = G.do(3); G.lastPut = null; forget(); if (n) { G.refreshSoon = true; G.emit('undone', { n }); } else deny(0, 'Nothing to undo'); };
-const redo = () => { const n = G.do(8); G.lastPut = null; forget(); if (n) { G.refreshSoon = true; G.emit('redone', { n }); } else deny(0, 'Nothing to redo'); };
+// Undo and redo say where, when it happened out of sight.
+let marks = null; for (const k of ['placed', 'removed']) G.on(k, e => marks?.at.push([e.x, e.y]));
+function whereabouts(t) { if (!marks || t - marks.t < 160) return; const m = marks; marks = null; if (!m.at.length) return; const on = m.at.some(q => { const p = G.r.project(q[0], 0, q[1]); return p[0] > 0 && p[1] > 0 && p[0] < innerWidth && p[1] < innerHeight; }); if (on) return; const q = m.at[0], a = Math.atan2(q[0] - G.hud.px, G.hud.py - q[1]); flash(`${m.word} ${Math.round(Math.hypot(q[0] - G.hud.px, q[1] - G.hud.py))} m to the ${['north', 'north east', 'east', 'south east', 'south', 'south west', 'west', 'north west'][(Math.round(a / Math.PI * 4) + 8) % 8]}`, 'ok', 2200); }
+const undo = () => { const n = G.do(3); G.lastPut = null; forget(); if (n) { marks = { t: now(), at: [], word: 'Undone' }; G.refreshSoon = true; G.emit('undone', { n }); } else deny(0, 'Nothing to undo'); };
+const redo = () => { const n = G.do(8); G.lastPut = null; forget(); if (n) { marks = { t: now(), at: [], word: 'Redone' }; G.refreshSoon = true; G.emit('redone', { n }); } else deny(0, 'Nothing to redo'); };
 const paste = () => { if (!G.hud.bp) return say(BP); if (G.hud.clip) { G.clear(); tool('paste'); } else say(`Copy something first with ${G.keyName('copy')}`); };
 const zoom = d => G.cam.zoom(d);
 
@@ -176,10 +189,19 @@ function move(ev, box) { if (carry.busy()) return putBack(); const p = pointAt(G
 
 // ---- Keys
 const held1 = {}, DO = {
-  turn: ev => turn(ev?.shiftKey), pick, undo: ev => ev?.shiftKey ? redo() : undo(), redo, move: ev => move(ev), cut: () => tool('cut'), copy: () => G.hud.bp ? tool('copy') : say(BP), paste, prints: () => G.hud.bp ? G.ui.toggle('prints') : say(BP), info: () => { G.info = !G.info; pref.set('info', G.info); G.emit('ui', { what: 'toggle', name: 'info', on: G.info }); }, near: () => zoom(-1), far: () => zoom(1),
+  turn: ev => turn(ev?.shiftKey), pick, undo: ev => ev?.shiftKey ? redo() : undo(), redo, move: ev => move(ev), copy: () => G.hud.bp ? tool('copy') : say(BP), paste, prints: () => G.hud.bp ? G.ui.toggle('prints') : say(BP), info: () => { G.info = !G.info; pref.set('info', G.info); G.emit('ui', { what: 'toggle', name: 'info', on: G.info }); }, near: () => zoom(-1), far: () => zoom(1),
   escape: () => { if (G.sel || G.tool || carry.busy()) G.clear(); else if (work?.tap) rest(); else if (!G.ui.closeAll()) G.ui.show('menu'); }, look: (ev, on = true) => { G.cam?.look?.(on); },
 };
 for (const k of ['pack', 'tree', 'ledger', 'chart', 'planner', 'help']) DO[k] = () => G.ui.toggle(k);
+// The two holds a trackpad hand needs: F works on whatever is under the pointer, X swept over machines takes them apart. No button to keep down.
+const KEYED = 9;
+DO.sweep = (ev, on) => {
+  if (on && G.tool === 'paste') return mirror();
+  if (!on) { if (grip === KEYED) { grip = -1; if (work) rest(); } if (sweep?.keyed) sweep = null; return; }
+  const p = pointAt(G.mx, G.my); if (G.sel || G.tool || G.inView === false || G.ui.open) return; if (digs(p)) { grip = KEYED; begin(p, KEYED); } else if (p.is === 'ent') { sweep = { met: new Set(), verb: 'take', n: 0, seen: [G.mx, G.my], keyed: true, mild: true }; cross(p); }
+};
+DO.cut = (ev, on) => { if (on === false) { if (wipe?.keyed) { wipe = null; ring(0); G.tool = ''; G.emit('hold', { kind: 0 }); } return; } tool('cut'); };
+const scythe = t => { if (wipe || G.tool !== 'cut' || G.drag || !G.keys.has(G.codeOf('cut')) || t - (held1.cut || t) < 220) return; const p = pointAt(G.mx, G.my); if (p.is !== 'ent' || lay.beyond(p.x, p.y)) return; pry(p); if (wipe) { wipe.t = -1e9; wipe.keyed = true; } };
 // Runs an action by name, as if its key were pressed. Holds take `on`.
 G.act = (name, on, ev) => DO[name]?.(ev, on);
 const WALK = { up: 1, down: 2, left: 4, right: 8 }, ARROW = { ArrowUp: 1, ArrowDown: 2, ArrowLeft: 4, ArrowRight: 8 };
@@ -199,7 +221,7 @@ function key(ev) {
 function keyUp(ev) {
   const c = ev.code, act = G.actionOf(c); G.keys.delete(c); if (/^Alt/.test(c)) { if (G.playing) ev.preventDefault(); if (altOnly && act === 'info' && !G.cine && !G.ui.typing()) DO.info(); altOnly = false; }
   if (/^Meta/.test(c)) { kept = bits(); keepTill = now() + 130; for (const k of G.keys) if (!/^Shift|^Alt/.test(k)) G.keys.delete(k); } // a Mac never says that a letter let go under Cmd came up; keys still down say so again at once
-  if (act === 'look') DO.look(ev, false);
+  if (act === 'look' || act === 'sweep' || act === 'cut') DO[act](ev, false);
 }
 const bits = () => { let b = 0; for (const c of G.keys) b |= WALK[G.actionOf(c)] || ARROW[c] || 0; return b; };
 
@@ -212,9 +234,9 @@ export function held() {
 let asked = null, pinch = 1;
 export function inputFrame(t) {
   const dt = Math.min(.1, (t - (last || t)) / 1000); last = t; springFrame(dt, (G.keys.has(G.codeOf('wind')) || !!G.winding) && !G.ui.typing(), !!G.cine || G.ui.paused()); if (G.cine) { stop(); tag(t); return; } if (!G.r.eye) return;
-  if (wipe) prying(t); if (lay.drawing()) lay.move(t);
+  scythe(t); if (wipe) prying(t); if (lay.drawing()) lay.move(t);
   if (G.keys.has(G.codeOf('sweep')) && t - (G.sweep || 0) > 120) { G.sweep = t; if (G.do(40)) { G.emit('swept', {}); G.refreshSoon = true; } }
-  look(t); tag(t); pointer(); fingers?.fingerFrame?.(t);
+  whereabouts(t); look(t); tag(t); pointer(); fingers?.fingerFrame?.(t);
 }
 // What the pointer is on, for the tooltip and the brackets on the ground.
 function look(t) {

@@ -57,10 +57,10 @@ fn reward(name: str, k: u64, dur_s: f64) -> Option<audio.sfx.Track> {
         }
         // Rubber, paper, oak. An official is satisfied.
         "stamp" => {
-            hit(mut e.track, T0, wood(98.0, 0.16).view_of(), 0.95, 3.0, 0.0)
-            hit(mut e.track, T0 + 0.002, wood(196.0, 0.09).view_of(), 0.52, 1.2, 0.0)
-            grit(mut e.track, T0, Grit { f0: 1500.0, f1: 520.0, q: 0.6, up_ms: 1.0, t60_ms: 75.0, level: 0.30 }, 0.0)
-            hit(mut e.track, T0 + 0.004, enamel(560.0, 0.06).view_of(), 0.20, 0.6, 0.0)
+            hit(mut e.track, T0, wood(98.0, 0.16).view_of(), 0.62, 3.0, 0.0)
+            hit(mut e.track, T0 + 0.002, wood(233.0, 0.09).view_of(), 0.62, 1.2, 0.0)
+            grit(mut e.track, T0, Grit { f0: 1500.0, f1: 520.0, q: 0.6, up_ms: 1.0, t60_ms: 75.0, level: 0.44 }, 0.0)
+            hit(mut e.track, T0 + 0.004, enamel(560.0, 0.06).view_of(), 0.42, 0.6, 0.0)
             grit(mut e.track, T0 + 0.15, Grit { f0: 1300.0, f1: 2100.0, q: 0.9, up_ms: 40.0, t60_ms: 60.0, level: 0.09 }, 0.0)
         }
         // A crown being wound, each click a little tighter.

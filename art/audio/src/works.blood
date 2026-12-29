@@ -16,14 +16,14 @@ pub fn texture(name: str) -> Option<audio.sfx.Track> {
         // Assemblers: a fine gear train under a wooden case.
         "w_gears" => {
             air(mut tr, l, Air { hz: 430.0, q: 0.7, level: 0.05, sway: 0.25, sway_hz: 0.33, flutter: 0.3, flutter_hz: 8.0 }, 1.0)
-            tone(mut tr, l, 146.83, 0.030, 0.3, 0.5, 0.1)
-            tone(mut tr, l, 220.0, 0.016, 0.4, 0.33, 1.7)
+            tone(mut tr, l, 146.83, 0.012, 0.3, 0.5, 0.1)
+            tone(mut tr, l, 220.0, 0.012, 0.4, 0.33, 1.7)
             for i in 0..48u64 {
                 let t = i.to_f64() * 0.125 + between(mut tr, 0.0, 0.004)
                 let v = (if i % 4 == 0 { 1.0 } else if i % 2 == 0 { 0.62 } else { 0.42 }) * between(mut tr, 0.75, 1.0)
                 let f = between(mut tr, 0.96, 1.04)
-                hit(mut tr, t, wood(560.0 * f, 0.030).view_of(), 0.20 * v, 0.5, 0.0)
-                hit(mut tr, t, steel(1450.0 * f, 0.016).view_of(), 0.075 * v, 0.12, 0.0)
+                hit(mut tr, t, wood(560.0 * f, 0.030).view_of(), 0.26 * v, 0.5, 0.0)
+                hit(mut tr, t, steel(1450.0 * f, 0.016).view_of(), 0.13 * v, 0.12, 0.0)
             }
         }
         // Furnaces and boilers: a slow breath with sparks in it.
@@ -81,7 +81,7 @@ pub fn texture(name: str) -> Option<audio.sfx.Track> {
         }
         // Substations and reactors: held power, in fifths on D.
         "w_hum" => {
-            for q in [(73.5f64, 0.075f64), (73.833, 0.045), (110.0, 0.055), (147.0, 0.050), (147.333, 0.030), (220.5, 0.026), (294.0, 0.014), (441.0, 0.007), (735.0, 0.003)] { tone(mut tr, l, q.0, q.1, 0.18, 0.33, q.0) }
+            for q in [(73.5f64, 0.030f64), (73.833, 0.020), (110.0, 0.034), (147.0, 0.050), (147.333, 0.034), (220.5, 0.040), (294.0, 0.034), (294.5, 0.022), (441.0, 0.020), (588.0, 0.011), (735.0, 0.008)] { tone(mut tr, l, q.0, q.1, 0.18, 0.33, q.0) }
             air(mut tr, l, Air { hz: 520.0, q: 0.8, level: 0.020, sway: 0.4, sway_hz: 0.33 }, 11.0)
         }
         // Observatories: the escapement of a very large watch, and a sky of glass going round.
@@ -144,8 +144,8 @@ fn work_stroke(name: str, k: u64, mut tr: audio.sfx.Track) -> bool {
         }
         // The plunger of an assembler coming down on its anvil.
         "t_press" => {
-            hit(mut tr, T0, iron(146.8, 0.09).view_of(), 0.5, 1.4, 0.0)
-            hit(mut tr, T0, enamel(690.0 * v, 0.045).view_of(), 0.20, 0.5, 0.0)
+            hit(mut tr, T0, iron(146.8, 0.09).view_of(), 0.30, 1.4, 0.0)
+            hit(mut tr, T0, enamel(690.0 * v, 0.045).view_of(), 0.34, 0.5, 0.0)
             grit(mut tr, T0 + 0.012, Grit { f0: 1500.0 * v, f1: 620.0, q: 0.7, up_ms: 5.0, t60_ms: 90.0, level: 0.10 }, 0.0)
             hit(mut tr, T0 + 0.078, steel(1300.0 * v, 0.02).view_of(), 0.10, 0.2, 0.0)
         }
@@ -169,9 +169,9 @@ fn work_stroke(name: str, k: u64, mut tr: audio.sfx.Track) -> bool {
         }
         // A tooth of the drill bites.
         "t_drill" => {
-            hit(mut tr, T0, iron(98.0 * v, 0.12).view_of(), 0.5, 1.6, 0.0)
-            hit(mut tr, T0 + 0.004, stone(520.0 * v, 0.05).view_of(), 0.30, 0.5, 0.0)
-            crumbs(mut tr, T0 + 0.01, 8, 0.16, 700.0, 3400.0, 0.20)
+            hit(mut tr, T0, iron(98.0 * v, 0.12).view_of(), 0.26, 1.6, 0.0)
+            hit(mut tr, T0 + 0.004, stone(520.0 * v, 0.05).view_of(), 0.44, 0.5, 0.0)
+            crumbs(mut tr, T0 + 0.01, 8, 0.16, 700.0, 3400.0, 0.30)
         }
         // The metronome: tick, then tock.
         "t_tock" => {

@@ -71,6 +71,14 @@ fn loudest(buf: audio.Buffer) -> audio.LufsStats {
     audio.measure_lufs(window.samples.view_of(), audio.SR)
 }
 
+/// The first take alone. Takes are cut to one loudness, so it stands for all of them.
+fn first(buf: audio.Buffer, slot_s: f64) -> audio.Buffer {
+    let n = std.num.min(audio.ns_to_frame(ns(slot_s), audio.SR), buf.frames())
+    let out = audio.Buffer.silent(audio.SR, n)
+    for i in 0..(n * 2) { out.samples[i] = buf.samples[i] }
+    out
+}
+
 fn bounce(name: str, dir: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { bloodshot.Error } {
     match name {
         "list" => {
@@ -103,7 +111,7 @@ fn bounce(name: str, dir: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.ta
             }
             let .Some(buf) = cue(name) else { return false }
             let spec = cue_spec(name)
-            let m = loudest(buf)
+            let m = loudest(first(buf, spec.dur_s))
             let gain = gain_for(spec.lufs, m.max_momentary_lufs)
             save(dir, name, buf)?
             text("$dir/$name.json", "{ \"file\": \"$name.m4a\", \"kind\": \"cue\", \"takes\": ${spec.takes}, \"slot\": ${spec.dur_s}, \"gain\": ${gain}, \"drift\": ${spec.drift}, \"lufs\": ${m.max_momentary_lufs}, \"peakDb\": ${m.true_peak_dbtp} }")?

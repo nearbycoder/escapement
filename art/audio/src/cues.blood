@@ -25,10 +25,11 @@ fn pawl(mut tr: audio.sfx.Track, t_s: f64, midi: f32, vel: f64) {
 /// A building meeting the ground. `mass` 0 a belt .. 1 a factory hall.
 fn seat(mut tr: audio.sfx.Track, t_s: f64, mass: f64, vel: f64) {
     let low = 146.83 * std.f64.pow(0.375, mass)
-    hit(mut tr, t_s, wood(low * 2.0, 0.07 + 0.10 * mass).view_of(), 0.55 * vel, 1.2 + 1.6 * mass, 0.0)
-    hit(mut tr, t_s, iron(low, 0.13 + 0.42 * mass).view_of(), 0.60 * vel, 2.0 + 2.0 * mass, 0.0)
-    hit(mut tr, t_s + 0.002, enamel(760.0 * std.f64.pow(0.36, mass), 0.055 + 0.13 * mass).view_of(), 0.26 * vel, 0.5, 0.0)
-    grit(mut tr, t_s, Grit { f0: 950.0 - 500.0 * mass, f1: 330.0, q: 0.6, up_ms: 1.0, t60_ms: 60.0 + 260.0 * mass, level: 0.26 * vel }, 0.0)
+    hit(mut tr, t_s, wood(low * 2.0, 0.07 + 0.10 * mass).view_of(), 0.58 * vel, 1.2 + 1.6 * mass, 0.0)
+    hit(mut tr, t_s, wood(low * 4.6, 0.05 + 0.05 * mass).view_of(), 0.40 * vel, 0.8, 0.0)
+    hit(mut tr, t_s, iron(low, 0.13 + 0.42 * mass).view_of(), 0.42 * vel, 2.0 + 2.0 * mass, 0.0)
+    hit(mut tr, t_s + 0.002, enamel(760.0 * std.f64.pow(0.55, mass), 0.055 + 0.13 * mass).view_of(), 0.44 * vel, 0.5, 0.0)
+    grit(mut tr, t_s, Grit { f0: 1500.0 - 500.0 * mass, f1: 420.0, q: 0.6, up_ms: 1.0, t60_ms: 60.0 + 220.0 * mass, level: 0.40 * vel }, 0.0)
 }
 
 /// How one cue is finished, and its place in the game.
@@ -267,33 +268,33 @@ fn by_hand(name: str, k: u64, mut tr: audio.sfx.Track) -> bool {
         "place_m" => {
             seat(mut tr, T0, 0.42, 1.0)
             seat(mut tr, T0 + 0.034, 0.30, 0.45)
-            hit(mut tr, T0 + 0.036, brass(587.33, 0.22).view_of(), 0.12, 0.6, 0.0)
-            crumbs(mut tr, T0 + 0.05, 7, 0.24, 500.0, 2200.0, 0.10)
-            hit(mut tr, T0 + 0.150, steel(1120.0 * v, 0.030).view_of(), 0.22, 0.2, 0.0)
+            hit(mut tr, T0 + 0.036, brass(587.33, 0.22).view_of(), 0.20, 0.6, 0.0)
+            crumbs(mut tr, T0 + 0.05, 9, 0.26, 600.0, 2800.0, 0.17)
+            hit(mut tr, T0 + 0.150, steel(1120.0 * v, 0.030).view_of(), 0.32, 0.2, 0.0)
         }
         // A hall: it comes down one side first, and the ground answers.
         "place_l" => {
             seat(mut tr, T0, 0.74, 0.9)
             seat(mut tr, T0 + 0.062, 0.86, 1.0)
-            hit(mut tr, T0 + 0.064, iron(73.42, 0.70).view_of(), 0.55, 4.0, 0.0)
-            hit(mut tr, T0 + 0.068, brass(293.67, 0.55).view_of(), 0.12, 0.9, 0.0)
-            grit(mut tr, T0 + 0.07, Grit { f0: 900.0, f1: 300.0, q: 0.5, up_ms: 40.0, t60_ms: 620.0, level: 0.16 }, 0.0)
-            crumbs(mut tr, T0 + 0.10, 16, 0.55, 500.0, 2600.0, 0.10)
-            for i in 0..3u64 { hit(mut tr, T0 + 0.36 + 0.105 * i.to_f64(), steel(1050.0 + 60.0 * i.to_f64(), 0.035).view_of(), 0.20 + 0.05 * i.to_f64(), 0.2, -0.3 + 0.3 * i.to_f64()) }
+            hit(mut tr, T0 + 0.064, iron(73.42, 0.70).view_of(), 0.34, 4.0, 0.0)
+            hit(mut tr, T0 + 0.068, brass(293.67, 0.55).view_of(), 0.24, 0.9, 0.0)
+            grit(mut tr, T0 + 0.07, Grit { f0: 1400.0, f1: 420.0, q: 0.5, up_ms: 40.0, t60_ms: 620.0, level: 0.26 }, 0.0)
+            crumbs(mut tr, T0 + 0.10, 18, 0.60, 600.0, 3000.0, 0.18)
+            for i in 0..3u64 { hit(mut tr, T0 + 0.36 + 0.105 * i.to_f64(), steel(1050.0 + 60.0 * i.to_f64(), 0.035).view_of(), 0.32 + 0.06 * i.to_f64(), 0.2, -0.3 + 0.3 * i.to_f64()) }
         }
         // The Cradle, nine tiles across: four corners, then the whole floor of the sea.
         "place_xl" => {
             for i in 0..4u64 {
                 let x = i.to_f64()
                 seat(mut tr, T0 + 0.085 * x, 0.80 + 0.06 * x, 0.6 + 0.12 * x)
-                hit(mut tr, T0 + 0.085 * x, brass(146.83 + 18.0 * x, 0.8).view_of(), 0.10, 1.2, -0.6 + 0.4 * x)
+                hit(mut tr, T0 + 0.085 * x, brass(146.83 + 18.0 * x, 0.8).view_of(), 0.20, 1.2, -0.6 + 0.4 * x)
             }
-            hit(mut tr, T0 + 0.27, iron(41.2, 1.5).view_of(), 0.95, 7.0, 0.0)
-            hit(mut tr, T0 + 0.27, iron(73.42, 1.3).view_of(), 0.60, 4.0, 0.0)
-            hit(mut tr, T0 + 0.28, bell(146.83, 2.2).view_of(), 0.16, 2.0, 0.0)
-            grit(mut tr, T0 + 0.27, Grit { f0: 620.0, f1: 160.0, q: 0.5, up_ms: 60.0, t60_ms: 1600.0, level: 0.34 }, 0.0)
-            crumbs(mut tr, T0 + 0.33, 34, 1.4, 400.0, 2600.0, 0.12)
-            for i in 0..6u64 { hit(mut tr, T0 + 0.95 + 0.13 * i.to_f64(), steel(920.0 + 40.0 * i.to_f64(), 0.05).view_of(), 0.20 + 0.03 * i.to_f64(), 0.25, if i % 2 == 0 { -0.5 } else { 0.5 }) }
+            hit(mut tr, T0 + 0.27, iron(41.2, 1.5).view_of(), 0.52, 7.0, 0.0)
+            hit(mut tr, T0 + 0.27, iron(73.42, 1.3).view_of(), 0.40, 4.0, 0.0)
+            hit(mut tr, T0 + 0.28, bell(146.83, 2.2).view_of(), 0.30, 1.4, 0.0)
+            grit(mut tr, T0 + 0.27, Grit { f0: 1100.0, f1: 260.0, q: 0.5, up_ms: 60.0, t60_ms: 1600.0, level: 0.46 }, 0.0)
+            crumbs(mut tr, T0 + 0.33, 40, 1.5, 600.0, 3200.0, 0.22)
+            for i in 0..6u64 { hit(mut tr, T0 + 0.95 + 0.13 * i.to_f64(), steel(920.0 + 40.0 * i.to_f64(), 0.05).view_of(), 0.36 + 0.04 * i.to_f64(), 0.25, if i % 2 == 0 { -0.5 } else { 0.5 }) }
         }
         // A nut run down and pinched tight.
         "bolt" => {
@@ -404,9 +405,9 @@ fn by_hand(name: str, k: u64, mut tr: audio.sfx.Track) -> bool {
         }
         // A cold chisel in a ship's plate. The whole hull hears it.
         "hull" => {
-            hit(mut tr, T0, iron(116.5 * v, 0.55).view_of(), 0.62, 1.0, 0.0)
-            hit(mut tr, T0, iron(207.65 * w, 0.40).view_of(), 0.34, 0.6, 0.0)
-            hit(mut tr, T0, steel(1350.0 * w, 0.05).view_of(), 0.34, 0.08, 0.0)
+            hit(mut tr, T0, iron(116.5 * v, 0.55).view_of(), 0.42, 1.0, 0.0)
+            hit(mut tr, T0, iron(311.1 * w, 0.40).view_of(), 0.40, 0.6, 0.0)
+            hit(mut tr, T0, steel(1350.0 * w, 0.05).view_of(), 0.55, 0.08, 0.0)
             grit(mut tr, T0, Grit { f0: 2300.0, f1: 1200.0, q: 0.7, up_ms: 0.3, t60_ms: 40.0, level: 0.24 }, 0.0)
             slide(mut tr, T0 + 0.10, 0.52, 92.0 * v, 79.0 * w, 0.35, 0.10, [1.0, 0.7, 0.6, 0.45, 0.35, 0.25, 0.18], 0.0)
         }

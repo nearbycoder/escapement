@@ -95,7 +95,7 @@ function idle(o, it) { if (it.class === 5) return 'Empty'; if (it.class === 8 ||
 
 // ---- Pressing
 function press(ev) {
-  G.snd.wake(); if (!G.playing || G.cine) return; G.ui.typing()?.blur(); G.mx = ev.clientX; G.my = ev.clientY; G.inView = true; forget(); aimMouse(); if (work?.tap) rest(); note = null; const b = swap(ev.button);
+  G.snd.wake(); if (!G.playing || G.cine || !G.r.eye) return; G.ui.typing()?.blur(); G.mx = ev.clientX; G.my = ev.clientY; G.inView = true; forget(); aimMouse(); if (work?.tap) rest(); note = null; const b = swap(ev.button);
   if (ev.button === 1) { ev.preventDefault(); G.pan = [ev.clientX, ev.clientY]; return; } if (b === 2 && !(ev.button === 0 || !ev.ctrlKey)) return handle(ev); if (b === 2) return lift(ev); if (b === 0) handle(ev);
 }
 // The right button: take apart what is there, put away what is in hand, or gather.
@@ -198,7 +198,7 @@ export function held() {
 }
 let asked = null, askedAt = '';
 export function inputFrame(t) {
-  const dt = Math.min(.1, (t - (last || t)) / 1000); last = t; if (G.cine) { stop(); tag(t); return; }
+  const dt = Math.min(.1, (t - (last || t)) / 1000); last = t; if (G.cine) { stop(); tag(t); return; } if (!G.r.eye) return;
   if (wipe) prying(t); if (lay.drawing()) lay.move(t);
   if (G.keys.has(G.codeOf('sweep')) && t - (G.sweep || 0) > 120) { G.sweep = t; if (G.do(40)) { G.emit('swept', {}); G.refreshSoon = true; } }
   look(t); tag(t); pointer();

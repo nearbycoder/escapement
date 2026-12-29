@@ -36,8 +36,8 @@ void place(out vec3 p, out mat3 M){
   p+=iA.xyz;
 }`;
 const VS_MESH = HEAD + PLACE + `
-uniform mat4 uSunVP; uniform float uStill; out vec3 vP; out vec3 vN; out vec4 vCol; out vec4 vMat; out vec2 vUV; flat out vec4 vI; flat out vec2 vJ; out vec3 vS; out vec4 vO; out vec3 vON; flat out vec3 vX; flat out vec3 vY;
-void main(){ vec3 p; mat3 M; place(p,M); vec3 n=M*aN.xyz; vP=p; vN=n; vCol=aCol; vMat=aMat; vUV=aUV; vI=iB; vJ=vec2(iC.y,iC.w); vX=M[0]; vY=M[1];
+uniform mat4 uSunVP; uniform float uStill; flat out float vMove; out vec3 vP; out vec3 vN; out vec4 vCol; out vec4 vMat; out vec2 vUV; flat out vec4 vI; flat out vec2 vJ; out vec3 vS; out vec4 vO; out vec3 vON; flat out vec3 vX; flat out vec3 vY;
+void main(){ vec3 p; mat3 M; place(p,M); vec3 n=M*aN.xyz; vP=p; vMove=uStill<.5||uAnim!=0?1.:0.; vN=n; vCol=aCol; vMat=aMat; vUV=aUV; vI=iB; vJ=vec2(iC.y,iC.w); vX=M[0]; vY=M[1];
   vO=vec4(aPos*iC.z*uMini+vec3(iA.x*.37,iA.x*.11+iA.z*.23,iA.z*.41)*uStill,aPos.y); vON=aN.xyz; vS=(uSunVP*vec4(p+n*.03,1.)).xyz*.5+.5; gl_Position=uVP*vec4(p,1.); }`;
 const VS_SHADOW = HEAD + PLACE + `
 flat out float vF; void main(){ vec3 p; mat3 M; place(p,M); vF=iC.w; gl_Position=uVP*vec4(p,1.); }`;
@@ -46,7 +46,8 @@ const FS_SHADOW = HEAD + `flat in float vF; void main(){ if(vF>.5&&vF<3.5) disca
 const COLOR = `
 vec3 lin(vec3 c){ return c*c*(c*.305306011+.682171111)+c*.012522878; }
 float lum(vec3 c){ return dot(c,vec3(.2126,.7152,.0722)); }
-float ign(vec2 p){ return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715)))); }
+uniform float uStep; // moves the grain along every frame, so that the steady pass can average it away
+float ign(vec2 p){ return fract(52.9829189*fract(dot(p+uStep*5.588238,vec2(.06711056,.00583715)))); }
 vec2 vogel(int i,int n,float r){ float t=float(i)*2.3999632+r; return sqrt((float(i)+.5)/float(n))*vec2(cos(t),sin(t)); }`;
 
 // ---- The sky, with the Moon where the pools can catch it.
@@ -96,7 +97,7 @@ vec3 lamp(vec3 P,vec3 N,vec3 V,float r,out vec3 sp){ vec2 u=(P.xz-uLampRect.xy)*
 float dance(vec2 p,float t){ vec2 q=mod(p*1.7,6.2831853)-250.; vec2 i=q; float c=1.; for(int n=0;n<4;n++){ float k=t*(1.-3.5/float(n+1)); i=q+vec2(cos(k-i.x)+sin(k+i.y),sin(k-i.y)+cos(k+i.x)); c+=1./length(vec2(q.x/(sin(i.x+k)/.005),q.y/(cos(i.y+k)/.005))); } c=1.17-pow(c/4.,1.4); return min(pow(abs(c),8.),3.); }`;
 
 const FS_MESH = `
-in vec3 vP; in vec3 vN; in vec4 vCol; in vec4 vMat; in vec2 vUV; flat in vec4 vI; flat in vec2 vJ; in vec3 vS; in vec4 vO; in vec3 vON; flat in vec3 vX; flat in vec3 vY; out vec4 o;
+in vec3 vP; in vec3 vN; in vec4 vCol; in vec4 vMat; in vec2 vUV; flat in vec4 vI; flat in vec2 vJ; in vec3 vS; in vec4 vO; in vec3 vON; flat in vec3 vX; flat in vec3 vY; flat in float vMove; out vec4 o;
 uniform float uReveal,uSoft,uClass;` + LIGHT + `
 float bayer(vec2 p){ ivec2 q=ivec2(p)&3; int m[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5); return (float(m[q.y*4+q.x])+.5)/16.; }
 void main(){
@@ -161,7 +162,7 @@ void main(){
 #ifdef MIRROR
   o=vec4(min(c,vec3(20.)),1.);
 #else
-  o=vec4(min(c,vec3(20.)),clamp(lum(ambient)/max(lum(c),.001),0.,1.));
+  o=vec4(min(c,vec3(20.)),clamp(lum(ambient)/max(lum(c),.001),0.,1.)*.49+(belt?.51:vMove*.51)); // above a half: this moves by itself
 #endif
 }`;
 
@@ -221,13 +222,13 @@ void main(){
     if(hit>0.){ vec2 q=vW+dn*hit; vec4 rk=texture(uMatA,vec2((q.x+q.y)*.12,hit*.34)); float band=.5+.5*sin(hit*7.+rk.r*5.); vec3 stone=mix(vec3(.20,.135,.10),vec3(.40,.31,.23),band*.6+rk.r*.4)*(1.-rk.b*.6); pit=mix(mist,stone*(uSunCol*.30*cs+amb*.8)*exp(-hit*.30),exp(-hit*.22)); }
     c=mix(c,pit,cut); af=mix(af,1.,cut); }
   if(uGrid>0.){ vec2 q=abs(fract(vW)-.5); float ln=smoothstep(.482,.5,max(q.x,q.y)); float fall=smoothstep(11.,2.,length(vW-uCursor.xy-.5)); c=mix(c,vec3(.03,.05,.08),ln*.6*fall*uGrid); }
-  o=vec4(min(c,vec3(20.)),af);
+  o=vec4(min(c,vec3(20.)),af*.49);
 }`;
 
 const VS_WIRE = HEAD + `layout(location=0) in vec3 a; layout(location=1) in vec3 b; uniform mat4 uVP; out vec3 vN; out float vK;
 vec3 at(float t){ vec3 p=mix(a,b,t); float l=length(b-a); p.y-=(1.-pow(2.*t-1.,2.))*(.12+l*.055); return p; }
 void main(){ int s=gl_VertexID>>1; float t=float(s)/12.; vec3 p=at(t), d=normalize(at(min(t+.02,1.02))-at(t)); vec3 n=normalize(cross(d,vec3(0.,.6,.8))); vK=float(gl_VertexID&1)*2.-1.; p+=n*vK*.026; vN=n; gl_Position=uVP*vec4(p,1.); }`;
-const FS_WIRE = HEAD + `in vec3 vN; in float vK; uniform vec3 uSunCol,uSkyCol,uSunDir; out vec4 o; void main(){ vec3 N=normalize(vN*vK+vec3(0.,.6,.8)*sqrt(max(1.-vK*vK,0.))); vec3 b=vec3(.30,.12,.055); float s=pow(max(dot(N,normalize(uSunDir+vec3(0.,.8,.6))),0.),40.); o=vec4(b*(uSunCol*max(dot(N,uSunDir),0.)+uSkyCol*.6)+uSunCol*vec3(1.,.55,.3)*s*1.1,.3); }`;
+const FS_WIRE = HEAD + `in vec3 vN; in float vK; uniform vec3 uSunCol,uSkyCol,uSunDir; out vec4 o; void main(){ vec3 N=normalize(vN*vK+vec3(0.,.6,.8)*sqrt(max(1.-vK*vK,0.))); vec3 b=vec3(.30,.12,.055); float s=pow(max(dot(N,normalize(uSunDir+vec3(0.,.8,.6))),0.),40.); o=vec4(b*(uSunCol*max(dot(N,uSunDir),0.)+uSkyCol*.6)+uSunCol*vec3(1.,.55,.3)*s*1.1,.15); }`;
 
 // A small, smooth map of how high the things are that block the sun; it decides how soft each shadow is.
 const FS_LOW = HEAD + `in vec2 vT; out vec4 o; uniform sampler2D uShRaw; uniform vec2 uPx; void main(){ vec2 s=vec2(0.); for(int y=0;y<6;y++) for(int x=0;x<6;x++){ float d=textureLod(uShRaw,vT+(vec2(x,y)-2.5)*uPx*.4,0.).r; if(d<.9999) s+=vec2(d,1.); } o=vec4(s/36.,0.,1.); }`;
@@ -245,19 +246,31 @@ void main(){ vec2 vT=snap(vT0); float z=far(vT); if(z>400.){ o=vec4(1.,z,0.,1.);
 const FS_BLUR = HEAD + `in vec2 vT; out vec4 o; uniform sampler2D uSrc; uniform vec2 uPx; void main(){ vec2 c=textureLod(uSrc,vT,0.).rg; float s=0.,w=0.; for(int y=-2;y<2;y++) for(int x=-2;x<2;x++){ vec2 q=textureLod(uSrc,vT+(vec2(x,y)+.5)*uPx,0.).rg; float k=max(0.,1.-abs(q.g-c.g)*2.2)+.001; s+=q.r*k; w+=k; } o=vec4(s/w,c.g,0.,1.); }`;
 // ---- 10 volumetric fog: walk each ray through drifting sea mist, asking the shadow map where the sun gets in.
 const FS_FOG = HEAD + `in vec2 vT; out vec4 o; ` + VIEW + `uniform mat4 uSunVP; uniform vec3 uSunDir,uSunCol,uSkyCol; uniform float uNight,uDrift,uMist; uniform vec4 uLampRect,uSh; uniform sampler2DShadow uShadow; uniform sampler2D uMatA,uLampC,uWater;` + COLOR + `
-void main(){ vec3 d=ray(vT); float z=min(far(vT),240.); const float TOP=5.5; float t0=d.y<-.001?max((TOP-uEye.y)/d.y,0.):0.; if(uEye.y<TOP) t0=0.; if(t0>=z){ o=vec4(0.,0.,0.,1.); return; } float len=length(d), dt=(z-t0)/float(FOG), t=t0+dt*ign(gl_FragCoord.xy+uDrift*0.); vec3 dir=d/len; float mu=dot(dir,uSunDir); float g=.62, ph=.10+.62*(1.-g*g)/pow(1.+g*g-2.*g*mu,1.5)*.22; vec3 s=vec3(0.); float T=1.;
+void main(){ vec3 d=ray(vT); float z=min(far(vT),240.); const float TOP=5.5; float t0=d.y<-.001?max((TOP-uEye.y)/d.y,0.):0.; if(uEye.y<TOP) t0=0.; if(t0>=z){ o=vec4(0.,0.,0.,1.); return; } float len=length(d), dt=(z-t0)/float(FOG), t=t0+dt*ign(gl_FragCoord.xy); vec3 dir=d/len; float mu=dot(dir,uSunDir); float g=.62, ph=.10+.62*(1.-g*g)/pow(1.+g*g-2.*g*mu,1.5)*.22; vec3 s=vec3(0.); float T=1.;
   for(int i=0;i<FOG;i++){ vec3 p=uEye+d*t; float n=textureLod(uMatA,p.xz*.021+vec2(uDrift*.0042,p.y*.03),0.).r*.6+textureLod(uMatA,p.xz*.063-vec2(uDrift*.006,uDrift*.002),1.).r*.4; float wet=textureLod(uWater,p.xz/320.,0.).r; float den=exp(-max(p.y,0.)*.62)*(smoothstep(.40,.72,n)*1.9+.12+wet*.8)*uMist;
     vec3 q=(uSunVP*vec4(p,1.)).xyz*.5+.5; float sh=uSh.w<=0.||q.x<0.||q.y<0.||q.x>1.||q.y>1.?1.:texture(uShadow,vec3(q.xy,q.z-.001)); vec3 l=uSunCol*sh*ph*3.1+uSkyCol*.62+textureLod(uLampC,(p.xz-uLampRect.xy)*uLampRect.zw,0.).rgb*1.1*exp(-p.y*.25); float a=1.-exp(-den*dt*len); s+=T*a*l; T*=1.-a; t+=dt; }
   o=vec4(s,T); }`;
 const FS_COMBINE = HEAD + `in vec2 vT; out vec4 o; ` + VIEW + `uniform sampler2D uScene,uAO,uFog,uMatA,uMatN; uniform vec2 uHalf; uniform vec3 uSunDir,uSunCol,uSkyCol,uGndCol; uniform float uNight,uDrift;` + SKY + `
-void main(){ vec4 c=textureLod(uScene,vT,0.); float z=far(vT); vec3 d=normalize(ray(vT)); vec3 h=normalize(vec3(d.x,.03,d.z));
+void main(){ vec4 c=textureLod(uScene,vT,0.); float mv=step(.5,c.a), z=far(vT); c.a=(c.a-mv*.51)*2.04; vec3 d=normalize(ray(vT)); vec3 h=normalize(vec3(d.x,.03,d.z));
   if(z>700.){ vec3 s=sky(vec3(d.x,max(d.y,0.),d.z)); vec4 m=moon(d); c.rgb=mix(s,m.rgb,m.a); }
   else {
 #if AO > 0
     vec2 q=vT/uHalf-.5, f=fract(q); q=(floor(q)+.5)*uHalf; float s=0.,w=0.; for(int y=0;y<2;y++) for(int x=0;x<2;x++){ vec2 a=textureLod(uAO,q+vec2(x,y)*uHalf,0.).rg; float k=(x==0?1.-f.x:f.x)*(y==0?1.-f.y:f.y)*max(.0,1.-abs(a.g-z)*2.)+.0005; s+=a.r*k; w+=k; } float ao=s/w; c.rgb*=mix(vec3(1.),mix(vec3(ao),vec3(1.),vec3(.10,.05,.02)*(1.-ao)),clamp(c.a*1.0+.34,0.,1.));
 #endif
     float hz=1.-exp(-max(z-95.,0.)*.0075); if(hz>0.) c.rgb=mix(c.rgb,sky(h),hz); }
-  vec4 g=vec4(0.); for(int i=0;i<4;i++) g+=textureLod(uFog,vT+(vec2(i&1,i>>1)*2.-1.)*uHalf*1.0,0.)*.25; o=vec4(c.rgb*g.a+g.rgb,1.); }`;
+  vec4 g=vec4(0.); for(int i=0;i<4;i++) g+=textureLod(uFog,vT+(vec2(i&1,i>>1)*2.-1.)*uHalf*1.0,0.)*.25; o=vec4(c.rgb*g.a+g.rgb,z>700.?0.:mv); }`;
+
+// ---- Steady: the last picture is moved to where the camera is now and averaged in. Grain in shadows, mist and fine brass melts away;
+// whatever no longer fits the colours around it is dropped, so moving things leave no trail.
+const FS_STEADY = HEAD + `in vec2 vT; out vec4 o; ` + VIEW + `uniform sampler2D uSrc,uPast; uniform mat4 uPastVP; uniform float uFresh;` + COLOR + `
+vec3 tame(vec3 c){ return c/(1.+max(c.r,max(c.g,c.b))*.5); } vec3 wild(vec3 c){ return c/max(1.-max(c.r,max(c.g,c.b))*.5,.02); }
+vec3 ycc(vec3 c){ return vec3(dot(c,vec3(.25,.5,.25)),c.r-c.b,-.5*c.r+c.g-.5*c.b); } vec3 rgb(vec3 c){ float t=c.x-c.z*.5; vec3 q; q.g=c.z+t; q.b=t-c.y*.5; q.r=q.b+c.y; return q; }
+vec3 past(vec2 u){ vec2 S=vec2(textureSize(uPast,0)), p=u*S, c=floor(p-.5)+.5, f=p-c; vec2 w0=f*(-.5+f*(1.-.5*f)), w1=1.+f*f*(-2.5+1.5*f), w2=f*(.5+f*(2.-1.5*f)), w3=f*f*(-.5+.5*f), m=w1+w2, a=(c-1.)/S, b=(c+w2/m)/S, d=(c+2.)/S;
+  vec4 r=vec4(textureLod(uPast,vec2(b.x,b.y),0.).rgb,1.)*m.x*m.y+vec4(textureLod(uPast,vec2(b.x,a.y),0.).rgb,1.)*m.x*w0.y+vec4(textureLod(uPast,vec2(a.x,b.y),0.).rgb,1.)*w0.x*m.y+vec4(textureLod(uPast,vec2(d.x,b.y),0.).rgb,1.)*w3.x*m.y+vec4(textureLod(uPast,vec2(b.x,d.y),0.).rgb,1.)*m.x*w3.y; return max(r.rgb/r.a,0.); }
+void main(){ ivec2 i=ivec2(gl_FragCoord.xy), hi=textureSize(uSrc,0)-1; vec4 raw=texelFetch(uSrc,i,0); vec3 c=ycc(tame(raw.rgb)), m=vec3(0.), v=vec3(0.);
+  for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ vec3 q=ycc(tame(texelFetch(uSrc,clamp(i+ivec2(x,y),ivec2(0),hi),0).rgb)); m+=q; v+=q*q; } m/=9.; v=sqrt(max(v/9.-m*m,0.))*1.35+.002;
+  vec4 q=uPastVP*vec4(uEye+ray(vT)*min(far(vT),850.),1.); vec2 u=q.xy/q.w*.5+.5; if(uFresh>.5||q.w<=0.||min(u.x,u.y)<0.||max(u.x,u.y)>1.){ o=raw; return; }
+  vec3 h=ycc(tame(past(u))), d=h-m; vec3 e=abs(d)/v; float k=max(e.x,max(e.y,e.z)); if(k>1.) h=m+d/k; o=vec4(wild(rgb(mix(h,c,max(mix(.09,.34,smoothstep(1.,3.5,k)),raw.a*.6)))),1.); }`;
 
 const VS_QUAD = HEAD + `layout(location=0) in vec4 a; layout(location=1) in vec4 b; uniform mat4 uVP; uniform vec3 uRight,uUp; uniform highp int uKind; uniform vec2 uAtlas; out vec2 q; out vec2 uv; flat out vec4 vB; flat out vec4 vA; out float vZ;
 void main(){ vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.; q=c; vB=b; vA=a; vec3 p=a.xyz;
@@ -285,4 +298,4 @@ vec3 aces(vec3 c){ c=mat3(.59719,.07600,.02840,.35458,.90834,.13383,.04823,.0156
 void main(){ vec3 c=textureLod(uSrc,vT,0.).rgb+textureLod(uBloom,vT,0.).rgb*uGlow; vec2 q=vT-.5; c*=uExp*(1.-dot(q,q)*.42); c=aces(c); float l=lum(c); c=max(mix(vec3(l),c,1.14),0.); c=mix(c,c*vec3(.95,1.0,1.07)+vec3(0.,.003,.008),smoothstep(.45,.0,l)*.6);
   c=mix(c*12.92,1.055*pow(max(c,vec3(.0031308)),vec3(1./2.4))-.055,step(.0031308,c)); c+=(ign(gl_FragCoord.xy)-.5)/255.; o=vec4(c,1.); }`;
 
-export { HEAD, FULL, FS_NOISE, FS_BUMP, VS_MESH, FS_MESH, VS_SHADOW, FS_SHADOW, FS_ENV, VS_LAMP, FS_LAMP, VS_GROUND, FS_GROUND, VS_WIRE, FS_WIRE, FS_AO, FS_LOW, FS_BLUR, FS_FOG, FS_COMBINE, VS_QUAD, FS_QUAD, FS_DOWN, FS_UP, FS_FILM };
+export { HEAD, FULL, FS_NOISE, FS_BUMP, VS_MESH, FS_MESH, VS_SHADOW, FS_SHADOW, FS_ENV, VS_LAMP, FS_LAMP, VS_GROUND, FS_GROUND, VS_WIRE, FS_WIRE, FS_AO, FS_LOW, FS_BLUR, FS_FOG, FS_COMBINE, FS_STEADY, VS_QUAD, FS_QUAD, FS_DOWN, FS_UP, FS_FILM };

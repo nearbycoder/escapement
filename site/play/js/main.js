@@ -1,7 +1,7 @@
 import { Engine } from './engine.js';
 import { Renderer } from './gl.js';
 import { UI } from './ui.js';
-import { $, el, smooth } from './util.js';
+import { $, smooth } from './util.js';
 import { pref, unpack } from './store.js';
 import { unshuffle } from './pack.js';
 import { G, EVENTS, TPS } from './state.js';
@@ -31,7 +31,7 @@ async function boot() {
 // If the simulation ever stops itself, go back to the last good moment instead of losing the factory.
 let bad = 0;
 async function rescue(e) {
-  console.error('The simulation stopped', e); if (bad++ > 3 || !G.good) { G.playing = false; $('hud').hidden = true; G.ui.toast('The factory jammed', 'Reload the page and continue from your last save.', 0, 1); return; }
+  console.error('The simulation stopped', e); if (bad++ > 3 || !G.good) { G.stuck('jam', e); requestAnimationFrame(loop); return; }
   const wasm = await get('escapement.wasm', 'bin'); G.e = await Engine.load(wasm); G.e.start(1); G.e.load(G.good); G.refresh(); tiles(true); G.clear(); G.ui.toast('The factory jammed', 'It was wound back a few seconds.', 0, 1); requestAnimationFrame(loop);
 }
 function loop(t) { try { step(t); } catch (e) { if (e instanceof WebAssembly.RuntimeError) { rescue(e); return; } console.error(e); } requestAnimationFrame(loop); }
@@ -63,4 +63,4 @@ function pace(t) {
 function events() {
   const e = G.e.events(); for (let i = 0; i + 4 < e.length && i < 200 * 5; i += 5) { const [k, x, y, a, b] = e.slice(i, i + 5), name = EVENTS[k]; if (name) G.emit(name, { x, y, a, b, near: Math.max(0, 1 - Math.hypot(x - G.hud.px, y - G.hud.py) / 60) }); }
 }
-wireFx(G); wireSound(G); wireNotices(G); wireCamera(); wireInput(); wireShell(); boot().catch(e => { console.error(e); const m = $('menu'); m.textContent = ''; m.append(el('p', 'plate', 'The game could not start. ' + (e.message || e))); m.firstChild.style.padding = '14px'; });
+wireFx(G); wireSound(G); wireNotices(G); wireCamera(); wireInput(); Promise.resolve(wireShell()).then(boot).catch(e => G.stuck('boot', e));

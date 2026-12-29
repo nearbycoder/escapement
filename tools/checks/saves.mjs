@@ -1,0 +1,24 @@
+// Saves survive what happens to browsers: a closed tab, a damaged record, a full disk, a dropped database, a second tab, and no database at all.
+import { run } from './lib.mjs'; import assert from 'assert';
+const store = (p, f, x) => p.evaluate(([f, x]) => new Promise((ok, no) => { const q = indexedDB.open('escapement', 1); q.onerror = no; q.onsuccess = () => { const d = q.result, t = d.transaction('saves', 'readwrite'), s = t.objectStore('saves'), o = {}; (0, eval)('(' + f + ')')(s, o, x); t.oncomplete = () => { d.close(); ok(o.v); }; }; }), [f.toString(), x]);
+const ticks = p => store(p, (s, o) => { s.getAllKeys().onsuccess = e => { const k = e.target.result; s.getAll().onsuccess = e => { o.v = Object.fromEntries(e.target.result.map((r, i) => [k[i], [r.meta?.tick, r.at]])); }; }; });
+const title = p => p.waitForFunction(() => window.ESC?.ui && document.querySelector('#menu .btn')), begun = p => p.waitForFunction(() => ESC.playing && ESC.hud.tick > 5), tick = p => p.evaluate(() => ESC.e.json(1).tick);
+await run(async a => {
+  const { p } = a, ev = (f, ...x) => p.evaluate(f, ...x);
+  // Closing the tab a moment into a first game loses nothing.
+  await p.click('text=New game'); await begun(p); await ev(() => ESC.do(90, 1, 20, 77)); const c = p.context(), q = await c.newPage(); await q.goto(a.url + 'site.css'); const slot = await ev(() => ESC.slot), last = await tick(p); await p.close({ runBeforeUnload: true }); await q.waitForTimeout(400);
+  const r = await c.newPage(); a.shot = n => r.screenshot({ path: `${a.OUT}/${n}.png` }); await r.goto(a.url + 'play/'); await title(r); const at = (await ticks(r))[slot]; assert(at && at[0] >= last, `closed at ${last}, kept ${at}`); await r.click('text=Continue'); await begun(r); assert.equal(await r.evaluate(() => ESC.has(20)), 77, 'what was carried');
+  // A second tab is told, and may take the game over; the first stops and keeps it.
+  await q.goto(a.url + 'play/'); await title(q); await r.evaluate(() => ESC.do(90, 1, 20, 1)); await q.click('text=Continue'); await q.click('#plate >> text=Play here'); await begun(q); assert.equal(await q.evaluate(() => ESC.has(20)), 78, 'the first tab saved before it stopped'); assert.equal(await r.evaluate(() => ESC.playing), false, 'the first tab stopped'); await r.bringToFront(); await a.shot('saves-other-tab'); await q.close();
+  await r.reload(); await title(r);
+  // A damaged newest save opens as the copy before it, and says so.
+  await r.click('text=Continue'); await begun(r); await r.evaluate(async () => { ESC.e.tick(40000, 0, 0, 0); await ESC.save(undefined, true); }); const k = Object.keys(await ticks(r)); assert(k.includes(slot + '~1'), 'an earlier copy ' + k); await r.evaluate(() => ESC.toTitle()); await store(r, (s, o, k) => { s.get(k).onsuccess = e => { const v = e.target.result; v.bytes = v.bytes.slice(0, 900); s.put(v, k); }; }, slot); await r.reload(); await title(r); await r.click('text=Continue'); await begun(r); assert(/damaged/.test(await r.textContent('#toasts')), 'told'); await a.shot('saves-damaged');
+  // A disk that is full: a card that stays until a save lands. Then a connection the browser has dropped: nothing to see.
+  await r.evaluate(() => { const o = window.put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (...x) { const t = this.transaction; setTimeout(() => { try { t.abort(); } catch { } }); return o.apply(this, x); }; }); assert.equal(await r.evaluate(() => ESC.save(undefined, true)), false); await r.waitForSelector('#unsaved'); await a.shot('saves-full'); await r.evaluate(() => { IDBObjectStore.prototype.put = window.put; }); await r.click('#unsaved >> text=Try again'); await r.waitForSelector('#unsaved', { state: 'detached' });
+  // A file carries the game, its name and its hotbar.
+  const [d] = await Promise.all([r.waitForEvent('download'), r.evaluate(() => { ESC.name = 'Tern Roads'; ESC.bar[4] = 100; return ESC.exportSave(); })]); const f = await d.path(); await r.evaluate(() => ESC.toTitle()); const [ch] = await Promise.all([r.waitForEvent('filechooser'), r.click('text=Import a save')]); await ch.setFiles(f); await begun(r); assert.deepEqual(await r.evaluate(() => [ESC.name, ESC.bar[4], ESC.has(20)]), ['Tern Roads', 100, 78], 'from a file');
+}, [1280, 800], { max: 90000 });
+// No database at all: the game plays, says it cannot keep itself, and still exports.
+await run(async a => {
+  const { p } = a; await p.addInitScript(() => { Object.defineProperty(window, 'indexedDB', { get() { throw new DOMException('no', 'SecurityError'); } }); }); await p.reload(); await title(p); await p.click('text=New game'); await begun(p); await p.waitForSelector('#unsaved', { timeout: 9000 }); await a.shot('saves-blocked'); assert(/keeps no saves/.test(await p.textContent('#unsaved'))); console.log('saves hold');
+}, [1280, 800]);

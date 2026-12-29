@@ -47,6 +47,8 @@ export const saves = {
   async mend() {
     let l = null; try { l = JSON.parse(localStorage.getItem(NAME + '.last')); } catch { /* none */ } if (!l?.key) return; const raw = b64.dec(l.b), have = await this.get(l.key); if (sum(raw) === l.sum && !(have?.at >= l.at)) await job('readwrite', (s, out, t) => lay(s, l.key, { ...wrap(raw, true, l.meta, have?.pic, l.sum), at: l.at, by: '' }, out, t)); try { localStorage.removeItem(NAME + '.last'); } catch { /* none */ }
   },
+  // This tab has read what is there and may write over it.
+  adopt: async key => { mine[key] = (await saves.get(key))?.at; },
   get: async key => held.get(key) || (await job('readonly', (s, out) => { s.get(key).onsuccess = e => { out.value = e.target.result; }; })).value || null,
   // A save unpacked and proved whole, or null.
   async read(key) { const r = await this.get(key); if (!r?.bytes) return null; try { const raw = r.raw ? new Uint8Array(r.bytes) : await unpack(r.bytes); return raw.length > 64 && (r.sum === undefined || sum(raw) === r.sum) ? { key, raw, meta: r.meta, at: r.at, pic: r.pic } : null; } catch { return null; } },
@@ -75,7 +77,7 @@ export const unpack = b => pipe(b, new DecompressionStream('deflate-raw'));
 // One tab at a time may play a game. The lock is the browser's, so it goes when the tab does, however the tab goes.
 const talk = 'BroadcastChannel' in globalThis ? new BroadcastChannel(NAME) : null; let let_go = null, holding = '';
 export const hold = {
-  async take(key, force) { this.free(); if (!navigator.locks) return true; return new Promise(ok => navigator.locks.request(`${NAME}.${key}`, force ? { steal: true } : { ifAvailable: true }, l => { if (!l) { ok(false); return; } holding = key; ok(true); return new Promise(r => { let_go = r; }); }).catch(() => { if (holding === key) { holding = ''; let_go = null; hold.lost?.(key); } })); },
+  async take(key, force) { if (holding === key) return true; this.free(); if (!navigator.locks) return true; return new Promise(ok => navigator.locks.request(`${NAME}.${key}`, force ? { steal: true } : { ifAvailable: true }, l => { if (!l) { ok(false); return; } holding = key; ok(true); return new Promise(r => { let_go = r; }); }).catch(() => { if (holding === key) { holding = ''; let_go = null; hold.lost?.(key); } })); },
   free() { holding = ''; let_go?.(); let_go = null; },
   // Asks the tab that is playing to keep its game and stop; takes the lock by force if it does not answer.
   async ask(key) { talk?.postMessage({ want: key }); for (let i = 0; i < 12; i++) { await new Promise(r => setTimeout(r, 150)); if (await this.take(key)) return true; } return this.take(key, true); },

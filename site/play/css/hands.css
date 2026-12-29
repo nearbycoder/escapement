@@ -5,6 +5,7 @@
 #spring.on small{background:var(--brass);color:#fffaf0}
 #spring.low small{color:var(--red)}
 #spring.on.low small{background:var(--red);color:#fffaf0}
+body::after{content:"";position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,#0000 55%,#1a232c70);opacity:0;transition:opacity .3s}body.wound::after{opacity:1}
 @keyframes unwind{to{transform:rotate(60deg)}}
 @media (prefers-reduced-motion:reduce){#spring.on svg{animation:none}}
 

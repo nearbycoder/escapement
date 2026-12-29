@@ -21,7 +21,7 @@ function begin(seed) { G.e.start(seed); start(null, 'game-' + Date.now().toStrin
 function start(bytes, slot, meta) {
   if (bytes && !G.e.load(bytes)) { G.ui.toast('That save could not be read', 'Your other saves are fine.', 0, 1); return false; }
   G.slot = slot; G.bar = meta?.bar?.slice() || Array(10).fill(0); G.playing = true; G.sel = 0; G.tool = ''; G.acc = 0; G.over = false; G.last = null; G.e.events(); G.refresh(); G.cine = 0; G.ended = !!G.hud.escaped; G.visit = false; G.cradleAt = null; G.boomed = false; G.good = null; G.goodAt = -1e9;
-  G.r.cam.x = G.hud.px; G.r.cam.y = G.hud.py; tiles(true); G.ui.reset(); $('title').classList.add('gone'); $('hud').hidden = false; G.ui.closeAll(); $('view').focus(); G.savedAt = performance.now(); return true;
+  G.r.cam.x = G.hud.px; G.r.cam.y = G.hud.py; G.cam.settle(); tiles(true); G.ui.reset(); $('title').classList.add('gone'); $('hud').hidden = false; G.ui.closeAll(); $('view').focus(); G.savedAt = performance.now(); return true;
 }
 // A finished works anyone can walk around. It is not saved until the visitor saves it.
 G.demo = bytes => { start(bytes, 'works', null); G.visit = true; G.zoom = G.r.cam.dist = 38; G.emit('begin', { fresh: false, visit: true }); };

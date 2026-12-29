@@ -18,17 +18,6 @@
 #load{background:#fffaf0f2;border:1px solid var(--line);border-radius:8px;padding:12px 16px;position:relative;overflow:hidden}
 #load b{position:absolute;left:0;bottom:0;height:4px;width:0;background:var(--steel);transition:width .2s}
 
-/* the launch */
-#cine{position:fixed;inset:0;z-index:40;display:flex;flex-direction:column;justify-content:space-between;pointer-events:none}
-#cine::before,#cine::after{content:"";height:12vh;background:#10161c}
-#cine .say{position:absolute;left:0;right:0;bottom:0;height:12vh;display:grid;place-items:center;text-align:center;font:400 clamp(20px,2.6vw,34px)/1.2 Federo,serif;color:#fff7e4;text-shadow:0 2px 14px #10161ccc}
-#cine .end{position:absolute;inset:0;background:#10161c;color:#f4ecda;display:grid;place-items:center;pointer-events:auto;animation:fade 2.4s}
-@keyframes fade{from{opacity:0}}
-#cine .end div{max-width:640px;text-align:center;padding:20px}
-#cine .end h2{font-size:clamp(40px,6vw,76px);margin-bottom:14px}
-#cine .end p{font-size:19px;color:#cfd3d0;margin-bottom:8px}
-#cine .end .btn{margin:22px 6px 0;color:var(--ink)}
-
 /* what lies over what: world, notices, title, panels, then words */
 #panels{z-index:55}#toasts{z-index:60}#tip{z-index:70}
 body:has(#title:not(.gone)) #panels{padding:40px;justify-content:center}

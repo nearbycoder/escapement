@@ -1,0 +1,15 @@
+/* When a shot has the camera, and when the player looks up */
+#hud,#toasts,#tip{transition:opacity .25s}
+.film #hud,.film #toasts,.film #tip,.film #panels,.looking #hud,.looking #tip{opacity:0;pointer-events:none}
+.film #hud>*,.looking #hud>*,.film #hud *,.looking #hud *{pointer-events:none!important}
+.film #view{cursor:none}
+/* the launch */
+#cine{position:fixed;inset:0;z-index:40;display:flex;flex-direction:column;justify-content:space-between;pointer-events:none}
+#cine::before,#cine::after{content:"";height:12vh;background:#10161c}
+#cine .say{position:absolute;left:0;right:0;bottom:0;height:12vh;display:grid;place-items:center;text-align:center;font:400 clamp(20px,2.6vw,34px)/1.2 Federo,serif;color:#fff7e4;text-shadow:0 2px 14px #10161ccc}
+#cine .end{position:absolute;inset:0;background:#10161c;color:#f4ecda;display:grid;place-items:center;pointer-events:auto;animation:fade 2.4s}
+@keyframes fade{from{opacity:0}}
+#cine .end div{max-width:640px;text-align:center;padding:20px}
+#cine .end h2{font-size:clamp(40px,6vw,76px);margin-bottom:14px}
+#cine .end p{font-size:19px;color:#cfd3d0;margin-bottom:8px}
+#cine .end .btn{margin:22px 6px 0;color:var(--ink)}

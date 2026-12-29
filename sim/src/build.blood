@@ -316,6 +316,12 @@ fn drop_ghosts_at(mut g: Game, b: Ghost) {
     g.ghosts.retain { q => q.x < b.x || q.y < b.y || q.x >= b.x + f.0 || q.y >= b.y + f.1 }
 }
 
+/// Tells the page what went, from the middle of where it stood and which way it faced.
+fn gone(mut g: Game, e: Ent) {
+    let f = foot(g.db.kinds[e.kind], e.d)
+    emit(mut g, EV_REMOVE, e.x.to_f64() + f.0.to_f64() / 2.0, e.y.to_f64() + f.1.to_f64() / 2.0, e.kind, e.d)
+}
+
 /// Removes everything inside a rectangle. Returns how many buildings went.
 pub fn remove_area(mut g: Game, x0: i64, y0: i64, x1: i64, y1: i64, log: bool) -> u64 {
     let n: u64 = 0
@@ -327,7 +333,7 @@ pub fn remove_area(mut g: Game, x0: i64, y0: i64, x1: i64, y1: i64, log: bool) -
             if e.kind == CRADLE && g.stage > 0 { emit(mut g, EV_DENY, x.to_f64(), y.to_f64(), 1, 0); continue }
             if log { remember(mut g, false, ghost_of(e)) }
             remove_ent(mut g, o - 1)
-            if n < 12 { emit(mut g, EV_REMOVE, x.to_f64() + 0.5, y.to_f64() + 0.5, e.kind, 0) }
+            if n < 120 { gone(mut g, e) }
             n = n + 1
         }
     }
@@ -344,7 +350,7 @@ pub fn undo_last(mut g: Game) -> u64 {
         g.undo.truncate(g.undo.len() - 1)
         if u.placed {
             let o = who(g, u.g.x, u.g.y)
-            if o > 0 && g.ents[o - 1].kind == u.g.kind && !(u.g.kind == CRADLE && g.stage > 0) { remove_ent(mut g, o - 1); n = n + 1 }
+            if o > 0 && g.ents[o - 1].kind == u.g.kind && !(u.g.kind == CRADLE && g.stage > 0) { let e = g.ents[o - 1]; remove_ent(mut g, o - 1); gone(mut g, e); n = n + 1 }
         } else if place(mut g, u.g, true, false) > 0 { n = n + 1 }
     }
     n

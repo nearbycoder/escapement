@@ -1,14 +1,14 @@
 import { $ } from './util.js';
 import { pref } from './store.js';
 import { G } from './state.js';
-import { aimMouse, point, tile, forget, digs, route, clear } from './aim.js';
-import * as lay from './lay.js';
+import { aimMouse, pointAt, tileAt, forget, digs, wayTo, walkable } from './aim.js';
+import { lay } from './lay.js';
 import './keys.js';
 export { aimMouse };
 // What hands do. Every press gets its answer in the same frame: something moves, sounds, or says why not beside the pointer.
 const now = () => performance.now(), say = t => G.ui.say(t), swap = b => G.opt('hand', 'right') === 'left' ? (b === 0 ? 2 : b === 2 ? 0 : b) : b;
 const at = () => [G.me?.x ?? G.hud.px, G.me?.z ?? G.hud.py], mid = e => { const o = G.e.json(2, e - 1), f = G.foot(o.kind, o.d); return [o.x + f[0] / 2, o.y + f[1] / 2, o]; };
-let work = null, wipe = null, sweep = null, grip = -1, note = null, noted = '', last = 0, cur = '', seen = '', lifted = null;
+let work = null, wipe = null, sweep = null, grip = -1, note = null, noted = false, last = 0, cur = '', seen = '', lifted = null;
 
 // ---- Words beside the pointer
 const flash = (text, tone = 'bad', ms = 1100) => { note = { text, tone, till: now() + ms }; if (!G.ui.cursor) say(text); };
@@ -17,37 +17,34 @@ const FAR = 'Too far. Walk closer.';
 // Why a piece will not go there, in as few words as will do.
 function why(q, k, d, x, y) {
   const it = G.item(k); if (q.code === 0) return q.dive ? 'Carry on to go under' : ''; if (q.code === 2) return 'Needs ore under it'; if (q.code === 3) return 'Needs the edge of a brine pool'; if (q.code === 5) return 'Needs a black seep'; if (q.code === 6) return FAR; if (q.code === 7) return 'None left'; if (q.code === 8) return 'Not on water'; if (q.code === 9) return 'You are standing there';
-  const f = G.foot(k, d); let over = null; for (let j = 0; j < f[1] && !over; j++) for (let i = 0; i < f[0] && !over; i++) { const t = tile(x + i, y + j); if (t?.wreck) return 'A wreck is in the way'; if (t?.ent) over = t; else if (t?.ground > 3) return 'Not on water'; }
+  const f = G.foot(k, d); let over = null; for (let j = 0; j < f[1] && !over; j++) for (let i = 0; i < f[0] && !over; i++) { const t = tileAt(x + i, y + j); if (t?.wreck) return 'A wreck is in the way'; if (t?.ent) over = t; else if (t?.ground > 3) return 'Not on water'; }
   if (q.code === 4) return !over || over.kind === k ? '' : `Replaces the ${G.item(over.kind).name}`; const what = over ? G.item(over.kind).name : 'Something'; return over?.kind === k ? 'Already here' : `${what} in the way` + (q.tip ? `. ${q.tip}s would pass under` : q.wide ? '. Too wide to pass under' : it.class ? '' : '');
-}
-// What this spot would give: a drill's yield, who a pole or a metronome would reach.
-function worth(q, k) {
-  const c = G.item(k).class; if (c === 6 && q.ore) return { text: `${G.item(q.ore).name}, ${Math.round(q.rich * 100)}% rich, ${Math.round(q.rpm)} a minute` + (q.bare ? `, ${q.bare} bare` : ''), tone: q.rich < .5 ? 'warn' : 'ok' };
-  if (q.reaches !== undefined && (c === 19 || c === 20)) return { text: c === 19 ? (q.reaches ? `Powers ${q.reaches} machine${q.reaches > 1 ? 's' : ''}` : '') : q.reaches ? `Speeds up ${q.reaches} machine${q.reaches > 1 ? 's' : ''}` : 'No machine in reach', tone: q.reaches || c === 19 ? 'ok' : 'warn' }; return null;
 }
 // The tag that rides with the pointer: what is in hand, how many are left, and the reason when it will not fit.
 function tag(t) {
   let s = null; const g = lay.drawing(), k = G.sel;
-  if (k && !G.ui.open) { const [x, y] = lay.centre(k, G.dir), n = G.has(k), q = g ? g.why : G.lastPut && over(k, x, y) ? null : asked, w = q && (n || G.hud.bp || q.code > 0) ? why(q, k, G.dir, g ? g.path[g.path.length - 1].x : x, g ? g.path[g.path.length - 1].y : y) : '', v = q && !w && !g ? worth(q, k) : null; s = { i: k, n, r: G.from?.kind === k ? G.from.recipe : 0, text: w || v?.text || (n ? '' : G.hud.bp ? 'Plan only. Parts to follow' : 'None left'), tone: w && q.code !== 4 && q.code !== 0 ? (g && q.end ? 'warn' : 'bad') : v?.tone || (n ? n < 10 ? 'warn' : 'ok' : G.hud.bp ? 'warn' : 'bad') }; }
-  else if (lifted) s = { i: lifted.k, text: lifted.n > 1 ? `${lifted.n} to set down` : 'Set it down', tone: lifted.bad ? 'bad' : 'ok' };
-  if (note && t < note.till) s = { ...s, text: note.text, tone: note.tone }; else note = null;
-  const sig = s ? [s.i, s.n, s.r, s.text, s.tone].join() : ''; if (sig === noted && !s) return; noted = sig; G.ui.cursor?.(G.inView === false && !g ? null : s);
+  if (k && !G.ui.open) {
+    const [x, y] = lay.centre(k, G.dir), n = G.has(k), q = g ? g.why : G.lastPut && over(k, x, y) ? null : asked, e = g?.path[g.path.length - 1], w = q && (n || G.hud.bp || q.code) ? why(q, k, G.dir, e?.x ?? x, e?.y ?? y) : '', set = G.from?.kind === k && G.from.recipe;
+    s = { icon: k, n, text: w || (n ? set ? `Set to make ${G.d.recipes[set].name}` : '' : G.hud.bp ? 'Plan only. Parts to follow.' : 'None left'), tone: w ? q.code === 4 || !q.code ? 'ok' : g && q.end ? 'warn' : 'bad' : n ? 'ok' : G.hud.bp ? 'warn' : 'bad' };
+  } else if (lifted) s = { icon: lifted.k, n: lifted.n > 1 ? lifted.n : undefined, text: lifted.bad ? 'No room here' : 'Click to set it down', tone: lifted.bad ? 'bad' : 'ok' };
+  if (note && t < note.till) s = { icon: 0, ...s, text: note.text, tone: note.tone }; else note = null;
+  if (s || noted) G.ui.cursor?.(G.inView === false && !g ? null : s); noted = !!s;
 }
 
 // ---- Gathering: hold either button (or tap) on a tree, rock, ore or wreck. Out of reach, the diver walks over first.
 const REACH = { wreck: 7 }, STOP = { wreck: 1.5 }, GO = { wreck: 2.6 };
 function begin(p, b) {
   const [px, py] = at(), w = { is: p.is, x: p.x, y: p.y, cx: p.x + .5, cy: p.y + .5, w: 0, h: 0, ore: p.is === 'ore' ? p.t.ore : 0, b, t: now(), mx: G.mx, my: G.my, walk: false, own: false, path: null, seen: [px, py, now()], hits: 0, stuck: 0, tap: false };
-  if (p.is === 'wreck') { let x0 = p.x, x1 = p.x, y0 = p.y, y1 = p.y; for (let j = -3; j < 4; j++) for (let i = -5; i < 6; i++) if (tile(p.x + i, p.y + j)?.wreck === p.t.wreck) { x0 = Math.min(x0, p.x + i); x1 = Math.max(x1, p.x + i); y0 = Math.min(y0, p.y + j); y1 = Math.max(y1, p.y + j); } w.cx = x0; w.cy = y0; w.w = x1 - x0 + 1; w.h = y1 - y0 + 1; }
+  if (p.is === 'wreck') { let x0 = p.x, x1 = p.x, y0 = p.y, y1 = p.y; for (let j = -3; j < 4; j++) for (let i = -5; i < 6; i++) if (tileAt(p.x + i, p.y + j)?.wreck === p.t.wreck) { x0 = Math.min(x0, p.x + i); x1 = Math.max(x1, p.x + i); y0 = Math.min(y0, p.y + j); y1 = Math.max(y1, p.y + j); } w.cx = x0; w.cy = y0; w.w = x1 - x0 + 1; w.h = y1 - y0 + 1; }
   if (off(w) > 20) { deny(6, FAR, p.x + .5, p.y + .5); return false; } work = w; G.mine = true; return true;
 }
 const off = w => { const [x, y] = at(); return Math.hypot(Math.max(w.cx - x, 0, x - w.cx - w.w), Math.max(w.cy - y, 0, y - w.cy - w.h)); };
 const rest = () => { work = null; G.mine = false; };
-const gone = w => { const t = tile(w.x, w.y); return !t || (w.is === 'ore' ? t.ore !== w.ore || !!t.ent : w.is === 'wreck' ? !!t.open || !t.wreck : !t.deco); };
+const gone = w => { const t = tileAt(w.x, w.y); return !t || (w.is === 'ore' ? t.ore !== w.ore || !!t.ent : w.is === 'wreck' ? !!t.open || !t.wreck : !t.deco); };
 // Finished one and still holding: on to the next of the same sort close by.
 function onward(w) {
   if (w.is === 'ore' || w.is === 'wreck' || grip < 0) { rest(); return; } let best = null, d0 = 4.2; const [px, py] = at();
-  for (let j = -4; j < 5; j++) for (let i = -4; i < 5; i++) { const t = tile(w.x + i, w.y + j); if (!t?.deco || t.ent || (t.deco < 4 ? 'tree' : t.deco < 7 ? 'coral' : 'rock') !== w.is) continue; const d = Math.hypot(i, j) * .6 + Math.hypot(w.x + i + .5 - px, w.y + j + .5 - py) * .4; if (d < d0) { d0 = d; best = { is: w.is, x: w.x + i, y: w.y + j, t }; } }
+  for (let j = -4; j < 5; j++) for (let i = -4; i < 5; i++) { const t = tileAt(w.x + i, w.y + j); if (!t?.deco || t.ent || (t.deco < 4 ? 'tree' : t.deco < 7 ? 'coral' : 'rock') !== w.is) continue; const d = Math.hypot(i, j) * .6 + Math.hypot(w.x + i + .5 - px, w.y + j + .5 - py) * .4; if (d < d0) { d0 = d; best = { is: w.is, x: w.x + i, y: w.y + j, t }; } }
   const b = w.b; rest(); if (best) begin(best, b);
 }
 // One frame of it. Answers with the bits the simulation wants.
@@ -65,22 +62,22 @@ const head = (a, pace) => 32 | (Math.round(a / Math.PI * 128) & 255) << 8 | Math
 // Which way to walk now: straight there if nothing stands between, else along the found way, cutting corners it can see past.
 function steer(w) {
   const [x, y] = at(), t = now(); if (t - w.seen[2] > 500) { if (Math.hypot(x - w.seen[0], y - w.seen[1]) < .25) { if (w.lost) return null; w.lost = true; w.path = null; } w.seen = [x, y, t]; }
-  if (!w.path) { w.path = !w.w && !w.lost && clear(x, y, w.cx, w.cy) ? [[w.cx, w.cy]] : route(x, y, w.cx, w.cy, STOP[w.is] || 1.3, w.w, w.h); if (!w.path) return null; if (!w.path.length) return w.w ? Math.atan2(w.cx + w.w / 2 - x, y - w.cy - w.h / 2) : Math.atan2(w.cx - x, y - w.cy); }
-  let i = 0; while (i < w.path.length - 1 && clear(x, y, ...w.path[i + 1])) i++; if (i) w.path.splice(0, i); const p = w.path[0]; return Math.atan2(p[0] - x, y - p[1]);
+  if (!w.path) { w.path = !w.w && !w.lost && walkable(x, y, w.cx, w.cy) ? [[w.cx, w.cy]] : wayTo(x, y, w.cx, w.cy, STOP[w.is] || 1.3, w.w, w.h); if (!w.path) return null; if (!w.path.length) return w.w ? Math.atan2(w.cx + w.w / 2 - x, y - w.cy - w.h / 2) : Math.atan2(w.cx - x, y - w.cy); }
+  let i = 0; while (i < w.path.length - 1 && walkable(x, y, ...w.path[i + 1])) i++; if (i) w.path.splice(0, i); const p = w.path[0]; return Math.atan2(p[0] - x, y - p[1]);
 }
 // Moving the hand while holding takes the work along, tree to tree or across the ore.
-function regrip() { if (grip < 0 || sweep || wipe || lay.drawing() || (work && Math.hypot(G.mx - work.mx, G.my - work.my) < 9)) return; const p = point(G.mx, G.my); if (!digs(p) || (work && p.x === work.x && p.y === work.y)) { if (work) { work.mx = G.mx; work.my = G.my; } return; } const o = work; if (begin(p, grip) && o) { work.own = o.own; work.stuck = o.stuck; } }
+function regrip() { if (grip < 0 || sweep || wipe || lay.drawing() || (work && Math.hypot(G.mx - work.mx, G.my - work.my) < 9)) return; const p = pointAt(G.mx, G.my); if (!digs(p) || (work && p.x === work.x && p.y === work.y)) { if (work) { work.mx = G.mx; work.my = G.my; } return; } const o = work; if (begin(p, grip) && o) { work.own = o.own; work.stuck = o.stuck; } }
 
 // ---- Taking apart: hold the right button, then sweep. One press is one step for Z.
 function pry(p) { if (lay.beyond(p.x, p.y)) return deny(6, FAR, p.x + .5, p.y + .5); wipe = { t: now(), q: [], met: new Set(), n: 0, due: 0, seen: [G.mx, G.my], armed: false, hand: !!(G.sel || G.tool) }; meet(p); }
 const HOLD = 175;
 function meet(p) { if (p.is !== 'ent') { if (G.hud.ghosts && wipe.armed) G.do(2, p.x, p.y, p.x, p.y, wipe.n ? 1 : 0); return; } if (wipe.met.has(p.t.ent) || lay.beyond(p.x, p.y)) return; wipe.met.add(p.t.ent); wipe.q.push([p.t.ent, p.x, p.y, p.t.kind]); }
 const px = () => $('view').clientHeight / (2 * G.r.cam.dist * Math.tan(G.r.cam.fov / 2)); // how wide a tile looks
-function along(from, f) { const n = Math.min(80, Math.max(1, Math.ceil(Math.hypot(G.mx - from[0], G.my - from[1]) / Math.max(5, px() * .4)))); for (let i = 1; i <= n; i++) f(point(from[0] + (G.mx - from[0]) * i / n, from[1] + (G.my - from[1]) * i / n)); from[0] = G.mx; from[1] = G.my; }
+function along(from, f) { const n = Math.min(80, Math.max(1, Math.ceil(Math.hypot(G.mx - from[0], G.my - from[1]) / Math.max(5, px() * .4)))); for (let i = 1; i <= n; i++) f(pointAt(from[0] + (G.mx - from[0]) * i / n, from[1] + (G.my - from[1]) * i / n)); from[0] = G.mx; from[1] = G.my; }
 function prying(t) {
   const w = wipe; if (!w.armed) { if (t - w.t < HOLD) { ring((t - w.t) / HOLD, 'red'); return; } w.armed = true; ring(0); }
   while (w.q.length && t >= w.due) {
-    const [e, x, y, k] = w.q.shift(), s = G.item(k); if (tile(x, y)?.ent !== e) { w.n++; w.met.delete(e); continue; } if (!G.do(2, x, y, x, y, w.n ? 1 : 0)) { deny(1, 'The Ark stands on it', x, y); continue; }
+    const [e, x, y, k] = w.q.shift(), s = G.item(k); if (tileAt(x, y)?.ent !== e) { w.n++; w.met.delete(e); continue; } if (!G.do(2, x, y, x, y, w.n ? 1 : 0)) { deny(1, 'The Ark stands on it', x, y); continue; }
     w.n++; w.met.delete(e); forget(); G.refreshSoon = true; G.lastPut = null; w.due = t + (s.w * s.h > 1 ? 80 : 12); if (w.due > t) break;
   }
 }
@@ -103,13 +100,13 @@ function press(ev) {
 }
 // The right button: take apart what is there, put away what is in hand, or gather.
 function lift(ev) {
-  const p = point(G.mx, G.my); if (ev.shiftKey) { if (p.is === 'ent') { G.copied = p.t.ent; G.emit('copied', { ent: p.t.ent - 1, kind: p.t.kind }); flash(`${G.item(p.t.kind).name} settings copied. Shift-click others.`, 'ok', 1800); } return; }
+  const p = pointAt(G.mx, G.my); if (ev.shiftKey) { if (p.is === 'ent') { G.copied = p.t.ent; G.emit('copied', { ent: p.t.ent - 1, kind: p.t.kind }); flash(`${G.item(p.t.kind).name} settings copied. Shift-click others.`, 'ok', 1800); } return; }
   if (G.tool || lifted) { G.clear(); return; } if (p.is === 'ent') return pry(p); if (G.sel) { G.clear(); return; } if (digs(p)) { grip = 2; begin(p, 2); return; } if (p.is === 'wreck') flash('Picked clean', 'ok'); else if (G.hud.ghosts) { pry(p); if (wipe) wipe.t = -1e9; }
 }
 function handle(ev) {
   if (lifted) return setDown(); if (G.tool === 'cut' || G.tool === 'copy' || G.tool === 'move') { G.drag = { box: [G.tx, G.ty] }; return; }
   if (G.tool === 'paste') { const n = G.do(6, ...pasteAt()); if (n) { G.refreshSoon = true; forget(); G.emit('stamped', { n }); } else deny(1, 'Nothing fits here'); return; }
-  const p = point(G.mx, G.my); if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey) { G.sel && G.clear(); sweep = { met: new Set(), verb: null, n: 0, seen: [G.mx, G.my] }; cross(p); return; }
+  const p = pointAt(G.mx, G.my); if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey) { G.sel && G.clear(); sweep = { met: new Set(), verb: null, n: 0, seen: [G.mx, G.my] }; cross(p); return; }
   if (ev.shiftKey && !G.sel) { if (!G.copied) { if (p.is === 'ent') flash('Shift-right-click a machine to copy its settings', 'warn', 1800); return; } sweep = { met: new Set(), settings: true, n: 0, seen: [G.mx, G.my] }; cross(p); return; }
   if (G.sel && !G.has(G.sel) && !G.hud.bp) { if (p.is === 'ent' || digs(p)) G.clear(); else return deny(7, `No ${G.item(G.sel).name} in your pack`); }
   if (G.sel) return set(p);
@@ -118,14 +115,14 @@ function handle(ev) {
 function open(p) { if (Math.hypot(p.x - G.hud.px, p.y - G.hud.py) > G.hud.reach + 14) return deny(6, FAR, p.x + .5, p.y + .5); G.ui.building(p.t.ent - 1, p.t.kind); }
 // Puts down what is in hand. A click on something it cannot replace opens that instead.
 function set(p) {
-  const k = G.sel, d = G.dir, [x, y] = lay.centre(k, d), was = tile(x, y), q = lay.fits(k, d, x, y); G.do(7); const r = q.code > 5 && q.code !== 9 ? 0 : lay.put(k, x, y, d), fresh = G.lastPut && over(k, x, y) && now() - (G.lastAt || 0) < 700;
+  const k = G.sel, d = G.dir, [x, y] = lay.centre(k, d), was = tileAt(x, y), q = lay.fits(k, d, x, y); G.do(7); const r = q.code > 5 && q.code !== 9 ? 0 : lay.put(k, x, y, d), fresh = G.lastPut && over(k, x, y) && now() - (G.lastAt || 0) < 700;
   if (r) { G.lastAt = now(); dress(x, y); } else if (fresh && q.code === 1) return; else if (p.is === 'ent' && q.code === 1) return open(p); else deny(q.code || 1, why(q.code ? q : { code: 1 }, k, d, x, y), x + .5, y + .5);
   lay.start(k, d, x, y, { r, was, why: q }); if (G.item(k).class === 23) G.clear();
 }
 // A piece picked up with Q goes down set up like the one it was taken from.
 function dress(x, y) {
-  const f = G.from, t = f && tile(x, y); if (!f || f.kind !== G.sel || !t?.ent || !(f.recipe || f.filter || f.mode || f.clock !== 100)) return; const e = t.ent - 1; if (t.ent === f.ent) return;
-  if (tile(f.x, f.y)?.ent !== f.ent || !G.do(41, f.ent - 1, e)) { if (f.recipe) G.do(20, e, f.recipe); if (f.filter) G.do(21, e, f.filter); if (f.mode) G.do(22, e, f.mode); if (f.clock !== 100) G.do(23, e, f.clock); } G.emit('dressed', { ent: e, recipe: f.recipe }); forget();
+  const f = G.from, t = f && tileAt(x, y); if (!f || f.kind !== G.sel || !t?.ent || !(f.recipe || f.filter || f.mode || f.clock !== 100)) return; const e = t.ent - 1; if (t.ent === f.ent) return;
+  if (tileAt(f.x, f.y)?.ent !== f.ent || !G.do(41, f.ent - 1, e)) { if (f.recipe) G.do(20, e, f.recipe); if (f.filter) G.do(21, e, f.filter); if (f.mode) G.do(22, e, f.mode); if (f.clock !== 100) G.do(23, e, f.clock); } G.emit('dressed', { ent: e, recipe: f.recipe }); forget();
 }
 function release(ev) {
   const b = swap(ev.button); if (ev.button === 1) { G.pan = null; return; }
@@ -149,11 +146,11 @@ const tool = t => { if (lifted) putBack(); G.sel = 0; G.tool = G.tool === t ? ''
 function turn(back) {
   if (lifted) return lifted.turn?.(back); if (G.tool === 'paste') { for (let i = back ? 3 : 1; i; i--) G.do(5); G.refresh(); G.emit('turned', { back, clip: true }); return; } if (lay.bend(back)) { G.emit('turned', { back, held: true }); return; }
   if (G.sel) { G.smart = false; G.lastPut = null; G.dir = (G.dir + (back ? 3 : 1)) % 4; G.emit('turned', { back, held: true, kind: G.sel }); return; }
-  const p = point(G.mx, G.my); if (p.is !== 'ent') return; const [x, y, o] = mid(p.t.ent); if (lay.beyond(x, y)) return deny(6, FAR, x, y); if (G.do(26, p.t.ent - 1, back ? 3 : 1)) { forget(); G.emit('turned', { back, ent: p.t.ent - 1, kind: o.kind, x, y }); } else deny(1, 'That does not turn', x, y);
+  const p = pointAt(G.mx, G.my); if (p.is !== 'ent') return; const [x, y, o] = mid(p.t.ent); if (lay.beyond(x, y)) return deny(6, FAR, x, y); if (G.do(26, p.t.ent - 1, back ? 3 : 1)) { forget(); G.emit('turned', { back, ent: p.t.ent - 1, kind: o.kind, x, y }); } else deny(1, 'That does not turn', x, y);
 }
 // Q takes a copy of what is under the pointer into the hand, settings and all; on ore, the best drill in the pack.
 function pick() {
-  if (G.sel || G.tool || lifted) return G.clear(); const p = point(G.mx, G.my); let k = 0, o = null; if (p.is === 'ent') { o = mid(p.t.ent)[2]; k = o.kind; if (G.item(k).class === 23) return deny(1, 'There is only one'); } else if (p.is === 'ore') { k = p.t.ore === 200 ? 122 : [121, 120, 119].find(i => G.has(i)) || 0; if (!k) return deny(7, 'No drill in your pack'); } else return;
+  if (G.sel || G.tool || lifted) return G.clear(); const p = pointAt(G.mx, G.my); let k = 0, o = null; if (p.is === 'ent') { o = mid(p.t.ent)[2]; k = o.kind; if (G.item(k).class === 23) return deny(1, 'There is only one'); } else if (p.is === 'ore') { k = p.t.ore === 200 ? 122 : [121, 120, 119].find(i => G.has(i)) || 0; if (!k) return deny(7, 'No drill in your pack'); } else return;
   if (!G.has(k) && !G.hud.bp) return deny(7, `No ${G.item(k).name} in your pack`); G.sel = 0; G.hold(k); if (!o) return; G.dir = o.d; G.smart = false; G.from = { kind: k, ent: p.t.ent, x: o.x, y: o.y, recipe: o.lock ? o.recipe : 0, filter: o.filter, mode: G.item(k).class === 2 ? 0 : o.mode, clock: o.clock };
 }
 const undo = () => { const n = G.do(3); G.lastPut = null; forget(); if (n) { G.refreshSoon = true; G.emit('undone', { n }); } else deny(0, 'Nothing to undo'); };
@@ -197,7 +194,7 @@ const bits = () => { let b = 0; for (const c of G.keys) b |= WALK[G.actionOf(c)]
 export function held() {
   forget(); G.ax = G.tx; G.ay = G.ty; if (!G.playing || G.cine || G.ui.typing()) { if (work) rest(); return 0; } let k = bits() || (now() < carry ? carried : 0); if (k & 15) G.offx = G.offy = 0;
   if (G.stick && !(k & 15)) { G.offx = G.offy = 0; k = head(G.stick[0], G.stick[1]); } else if ((k & 15) && G.speed > 1.01) k = head(Math.atan2((k & 8 ? 1 : 0) - (k & 4 ? 1 : 0), (k & 1 ? 1 : 0) - (k & 2 ? 1 : 0)), (k & 5) && (k & 10) && !((k & 3) === 3 || (k & 12) === 12) || true ? 1 : 0) | (k & 15);
-  if (work) k = toil(k); else if (wipe && !wipe.armed && wipe.q[0]) { G.ax = wipe.q[0][1]; G.ay = wipe.q[0][2]; k |= 16; } return k;
+  G.held = k & 47; if (work) k = toil(k); else if (wipe && !wipe.armed && wipe.q[0]) { G.ax = wipe.q[0][1]; G.ay = wipe.q[0][2]; k |= 16; } return k;
 }
 let asked = null, askedAt = '';
 export function inputFrame(t) {
@@ -209,7 +206,7 @@ export function inputFrame(t) {
 // What the pointer is on, for the tooltip and the brackets on the ground.
 function look(t) {
   const busy = G.sel || G.tool || lifted || G.inView === false; if (busy && !work) { G.hit = null; if (G.hover) G.hover = null; return; }
-  const p = G.hit = work ? { is: work.is, x: work.x, y: work.y, t: tile(work.x, work.y) || {} } : point(G.mx, G.my); G.hx = p.x; G.hy = p.y; G.hover = p.t; if (!G.r.area || G.ui.open && !work) return;
+  const p = G.hit = work ? { is: work.is, x: work.x, y: work.y, t: tileAt(work.x, work.y) || {} } : pointAt(G.mx, G.my); G.hx = p.x; G.hy = p.y; G.hover = p.t; if (!G.r.area || G.ui.open && !work) return;
   if (p.is === 'ent') { const [x, y, o] = mid(p.t.ent), f = G.foot(o.kind, o.d); G.r.area(x, y, f[0], f[1], 16, 1, wipe ? 1 : 0); if (G.item(o.kind).class === 4) { const s = G.item(o.kind).size, a = o.d * Math.PI / 2, dx = Math.round(Math.sin(a)) * s, dy = -Math.round(Math.cos(a)) * s; G.r.area(x - dx, y - dy, 1, 1, 14, 1); G.r.area(x + dx, y + dy, 1, 1, 15, 1); } }
   else if (digs(p) && p.is !== 'wreck') G.r.area(p.x + .5, p.y + .5, 1, 1, 16, .8);
 }
@@ -223,7 +220,7 @@ export function brush() {
   return { mode, kind, x, y, x1, y1, grid };
 }
 // Everything let go at once: the window lost focus, a film began.
-export function stop() { grip = -1; wipe = sweep = null; G.pan = null; G.stick = null; ring(0); if (work) rest(); if (lay.drawing()) lay.finish(); G.drag = null; }
+function stop() { grip = -1; wipe = sweep = null; G.pan = null; G.stick = null; ring(0); if (work) rest(); if (lay.drawing()) lay.finish(); G.drag = null; }
 
 // ---- The pointer itself, and the ring that closes round it while a hold counts down
 function ring() { }

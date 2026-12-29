@@ -38,7 +38,7 @@ function loop(t) { try { step(t); } catch (e) { if (e instanceof WebAssembly.Run
 function step(t) {
   if (document.hidden) return; const dt = Math.min(.1, (t - (G.last ?? t)) / 1000), r = G.r, cam = r.cam, keys = held(); G.last = t;
   if (G.playing) {
-    if (!G.ui.paused()) { G.acc += dt * TPS * G.speed; let n = Math.floor(G.acc); G.acc -= n; const cap = 6 * G.speed; if (n > cap) n = cap; const a = performance.now(); if (n) G.e.tick(n, keys, G.tx, G.ty); G.tms = smooth(G.tms || 0, performance.now() - a, 4, dt); }
+    if (!G.ui.paused()) { G.acc += dt * TPS * G.speed; let n = Math.floor(G.acc); G.acc -= n; const cap = 6 * G.speed; if (n > cap) n = cap; const a = performance.now(); if (n) G.e.tick(n, keys, G.ax ?? G.tx, G.ay ?? G.ty); G.tms = smooth(G.tms || 0, performance.now() - a, 4, dt); }
     inputFrame(t);
     if (G.refreshSoon || t - (G.hudAt || 0) > 100) { G.hudAt = t; G.refreshSoon = false; G.refresh(); tiles(); events(); G.ui.tick(t); }
     shellFrame(t);
@@ -48,7 +48,7 @@ function step(t) {
   const me = f.table[ME * 2]; if (f.table[ME * 2 + 1]) { const d = f.data; G.me = { x: d[me], z: d[me + 2], yaw: d[me + 3], walk: d[me + 4], work: d[me + 5], pose: d[me + 6], phase: d[me + 8], aux: d[me + 9] }; }
   if (G.playing || !G.simTime) G.simTime = (G.simTime ?? 0) + (G.ui.paused() ? 0 : dt * G.speed); G.simTime %= 64;
   fxFrame(G, dt, f); soundFrame(G, dt, f);
-  r.frame(f.data, f.n, f.table, LISTS, { time: G.simTime, dt, sun: h.sun, day: h.tick / 25200, stage: h.stage, cx: b.mode ? G.tx : -99, cy: G.ty, grid: b.mode > 0 }); G.rms = smooth(G.rms || 0, performance.now() - a, 4, dt); G.fps = smooth(G.fps || 60, 1 / Math.max(.001, dt), 2, dt);
+  r.frame(f.data, f.n, f.table, LISTS, { time: G.simTime, dt, sun: h.sun, day: h.tick / 25200, stage: h.stage, cx: b.mode || b.grid ? G.tx : -99, cy: G.ty, grid: b.mode > 0 || b.grid }); G.rms = smooth(G.rms || 0, performance.now() - a, 4, dt); G.fps = smooth(G.fps || 60, 1 / Math.max(.001, dt), 2, dt);
   if (G.playing) G.ui.frame(t, G.drag?.box); pace(t);
 }
 // Pictures are set to the best grade first. A machine that cannot hold 42 frames a second for three seconds gets the next one down, and that is remembered.

@@ -19,7 +19,7 @@ function take(x, y) { const t = tileAt(x, y); if (!t?.ent) return; if (G.do(2, x
 
 function start(k, d, x, y, got) {
   const c = cls(k), f = G.foot(k, d), it = G.item(k); if (c === CRADLE) return g = null;
-  g = { k, c, d, run: -1, w: c === POLE ? it.size : f[0], h: c === POLE ? it.size : f[1], line: c === BELT || c === PIPE, tk: c === BELT ? k + 3 : 137, path: [{ x, y, d, own: !!got.r && !got.was?.ent, was: got.was, hole: !got.r }], still: performance.now(), why: got.r ? null : got.why, told: got.r ? 0 : got.why?.code, seen: [G.wx, G.wy] };
+  g = { k, c, d, run: -1, w: c === POLE ? it.size : f[0], h: c === POLE ? it.size : f[1], line: c === BELT || c === PIPE, tk: c === BELT ? k + 3 : 137, path: [{ x, y, d, own: !!got.r && !got.was?.ent, was: got.was, hole: !got.r }], still: performance.now(), rest: performance.now(), mx: 0, my: 0, why: got.r ? null : got.why, told: got.r ? 0 : got.why?.code, seen: [G.wx, G.wy] };
   if (c === TUNNEL && got.r) { const e = tileAt(x, y)?.ent; if (e && G.e.json(2, e - 1).mode) g.path[0].tun = 'out'; } return g;
 }
 const last = () => g.path[g.path.length - 1];
@@ -54,7 +54,7 @@ function reel() {
 }
 
 // Belts and pipes: follow the hand to (wx, wy).
-function follow(wx, wy, t) {
+function follow(wx, wy, t, force) {
   const cx = Math.floor(wx), cy = Math.floor(wy), hit = g.path.findIndex(p => p.x === cx && p.y === cy); if (hit >= 0) { while (g.path.length - 1 > hit) reel(); g.still = t; return; }
   for (let guard = 0; guard < 400; guard++) {
     const p = last(), ax = cx - p.x, ay = cy - p.y; if (!ax && !ay) return;
@@ -66,7 +66,9 @@ function follow(wx, wy, t) {
     if (on < 0 && side < .8) { if (p.in === d && g.path.length > 1) { reel(); if (g.run !== d) return; continue; } }
     const blocked = on > 0 && !step(d, on); if (on > 0 && !blocked) { g.still = t; continue; }
     if (blocked && g.why?.code > 5) return;
-    if (side >= 1.5 || (side >= .95 && (t - g.still > HOLD || on < 0)) || (blocked && side >= .8)) { if (!step(to, Math.abs(wide ? ay : ax))) return; g.run = to; G.dir = to; g.still = t; continue; }
+    // Turn when the hand has plainly gone sideways, or has stopped. While it runs slantwise the line only grows, so a slant ends as one clean corner.
+    const across = Math.abs(wide ? g.my : g.mx) > Math.abs(wide ? g.mx : g.my) * 1.3, idle = force || t - g.rest > HOLD;
+    if ((side >= 1.5 && (across || idle || blocked)) || (side >= .95 && ((idle && t - g.still > HOLD) || force || on < 0)) || (blocked && side >= .8)) { if (!step(to, Math.abs(wide ? ay : ax))) return; g.run = to; G.dir = to; g.still = t; continue; }
     return;
   }
 }
@@ -98,15 +100,15 @@ function burrow(wx, wy, end) {
 
 // The hand moved, or a frame passed. Walks the whole stroke, so a fast hand leaves no gaps.
 function move(t = performance.now()) {
-  if (!g) return; const [x0, y0] = g.seen, n = Math.max(1, Math.ceil(Math.hypot(G.wx - x0, G.wy - y0) / .5)); if (G.wx !== x0 || G.wy !== y0) g.moved = true; g.seen = [G.wx, G.wy];
-  for (let i = 1; i <= Math.min(n, 120); i++) { const x = x0 + (G.wx - x0) * i / n, y = y0 + (G.wy - y0) * i / n; g.line ? follow(x, y, t) : g.c === TUNNEL || g.c === PTUN ? burrow(x, y) : row(x, y); }
+  if (!g) return; const [x0, y0] = g.seen, n = Math.max(1, Math.ceil(Math.hypot(G.wx - x0, G.wy - y0) / .5)); const dx = (G.wx - x0) / n, dy = (G.wy - y0) / n, fade = Math.exp(-Math.hypot(dx, dy) / 1.1); g.seen = [G.wx, G.wy]; if (Math.hypot(dx * n, dy * n) > .06) g.rest = t;
+  for (let i = 1; i <= Math.min(n, 120); i++) { g.mx = g.mx * fade + dx; g.my = g.my * fade + dy; const x = x0 + (G.wx - x0) * i / n, y = y0 + (G.wy - y0) * i / n; g.line ? follow(x, y, t) : g.c === TUNNEL || g.c === PTUN ? burrow(x, y) : row(x, y); }
   if (g.why?.code && !g.why.end && g.why.code !== g.told) { g.told = g.why.code; const p = last(); G.emit('denied', { x: p.x + .5, y: p.y + .5, code: g.why.code, soft: true }); } else if (!g.why) g.told = 0;
 }
 // R in mid-drag: turn the line here and now.
 function bend(back) { if (!g?.line) return false; const p = last(), d = ((g.run < 0 ? G.dir : g.run) + (back ? 3 : 1)) % 4; face(p, d); g.run = d; G.dir = d; g.still = performance.now(); return true; }
 function finish() {
   if (!g) return; if (g.c === TUNNEL || g.c === PTUN) { burrow(G.wx, G.wy, true); const p = last(); if (g.path.length > 2 && p.tun === 'in' && p.own) take(p.x, p.y); }
-  else if (g.line && g.run >= 0) { const p = last(), wide = g.run % 2 === 1, off = Math.abs(wide ? G.wy - p.y - .5 : G.wx - p.x - .5); if (off >= .95 && off < 1.5) { g.still = -1e9; follow(G.wx, G.wy, performance.now()); } }
+  else if (g.line) { g.still = -1e9; follow(G.wx, G.wy, performance.now(), true); }
   const p = last(), f = g.line ? [1, 1] : G.foot(g.k, g.d); if (!p.hole) G.lastPut = { x: p.x, y: p.y, w: f[0], h: f[1] }; g = null;
 }
 const drop = () => { g = null; };

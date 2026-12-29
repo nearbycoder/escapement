@@ -29,7 +29,7 @@ function tag(t) {
   if (k && !G.ui.open) {
     const [x, y] = lay.centre(k, G.dir), n = G.has(k), q = g ? g.why : G.lastPut && over(k, x, y) ? null : asked, e = g?.path[g.path.length - 1], w = q && (n || G.hud.bp || q.code) ? why(q, k, G.dir, e?.x ?? x, e?.y ?? y) : '', set = G.from?.kind === k && G.from.recipe;
     s = { icon: k, n, text: w || (n ? set ? `Set to make ${G.d.recipes[set].name}` : '' : G.hud.bp ? 'Plan only. Parts to follow.' : 'None left'), tone: w ? q.code === 4 || !q.code ? 'ok' : g && q.end ? 'warn' : 'bad' : n ? 'ok' : G.hud.bp ? 'warn' : 'bad' };
-  } else if (carry.now) { const c = carry.now; if (c.bad || !c.one) s = { icon: 0, n: c.one ? undefined : c.n, text: c.bad ? stuck(c) : 'machines in hand', tone: c.bad ? 'bad' : 'ok' }; }
+  } else if (carry.inHand()) { const c = carry.inHand(); if (c.bad || !c.one) s = { icon: 0, n: c.one ? undefined : c.n, text: c.bad ? stuck(c) : 'machines in hand', tone: c.bad ? 'bad' : 'ok' }; }
   if (note && t < note.till) s = { icon: 0, ...s, text: note.text, tone: note.tone }; else note = null;
   if (s || noted) G.ui.cursor?.(G.inView === false && !g ? null : s); noted = !!s;
 }
@@ -168,9 +168,9 @@ const zoom = d => G.cam.zoom(d);
 // G with the pointer on a machine lifts it; G over bare ground asks for a box. A click sets it down, the right button puts it back.
 function pickUp(x0, y0, x1, y1) {
   const n = carry.take(x0, y0, x1, y1); if (n < 1) { deny(n === -2 ? 6 : 1, n === -2 ? FAR : n ? 'The Ark stands on it' : 'Nothing there to move'); return; }
-  G.tool = 'carry'; const c = carry.now; G.emit('lifted', { n: c.n, kind: c.kind, x: c.cx, y: c.cz }); G.emit('hold', { kind: c.kind, move: true });
+  G.tool = 'carry'; const c = carry.inHand(); G.emit('lifted', { n: c.n, kind: c.kind, x: c.cx, y: c.cz }); G.emit('hold', { kind: c.kind, move: true });
 }
-function setDown() { const c = carry.now, n = carry.down(); if (!n) return deny(1, stuck(c)); if (n > 0) G.emit('moved', { n, kind: c.kind, x: c.cx + c.dx, y: c.cz + c.dy }); G.tool = ''; G.emit('hold', { kind: 0 }); G.lastPut = null; }
+function setDown() { const c = carry.inHand(), n = carry.down(); if (!n) return deny(1, stuck(c)); if (n > 0) G.emit('moved', { n, kind: c.kind, x: c.cx + c.dx, y: c.cz + c.dy }); G.tool = ''; G.emit('hold', { kind: 0 }); G.lastPut = null; }
 function putBack() { carry.back(); G.tool = ''; G.emit('hold', { kind: 0 }); }
 function move(ev, box) { if (carry.busy()) return putBack(); const p = pointAt(G.mx, G.my); G.sel = 0; if (work) rest(); if (p.is === 'ent' && !box && G.tool !== 'move') { const [x, y] = mid(p.t.ent); return pickUp(Math.floor(x), Math.floor(y), Math.floor(x), Math.floor(y)); } tool('move'); }
 

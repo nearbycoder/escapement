@@ -18,7 +18,7 @@ function make() {
   const probe = document.createElement('i'), pick = k => css[k] = css[k].find(v => { probe.style.cursor = ''; probe.style.cursor = v; return probe.style.cursor; }) || 'auto'; Object.keys(css).forEach(pick);
   document.head.append(Object.assign(document.createElement('style'), { textContent: `html{cursor:${css.arrow}}button:not(:disabled),select,[role=button],input[type=range],input[type=checkbox]{cursor:${css.hand}}` }));
 }
-export function wear(k, el) { if (!css) make(); if (k === on) return; on = k; el.style.cursor = css[k] || ''; }
+export function wear(k, node) { if (!css) make(); if (k === on) return; on = k; node.style.cursor = css[k] || ''; }
 
 // 0 hides it. Tone: 'red' takes apart, 'brass' for everything else.
 let hoop = null, was = 0; const LONG = 2 * Math.PI * 17;

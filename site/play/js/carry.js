@@ -60,4 +60,4 @@ export function carryFrame(f) {
   if (c.home) return; G.r.area(c.cx, c.cz, c.w, c.h, 16, .45); G.r.area(c.cx + tx, c.cz + tz, q[0], q[1], 16, 1, c.bad ? 1 : 0); if (!c.bad) G.r.area(c.cx + tx, c.cz + tz, q[0], q[1], 9, .35);
 }
 G.on('begin', () => { c = null; });
-export const carry = { take, turn, down, back, busy, get now() { return busy() ? c : null; } };
+export const carry = { take, turn, down, back, busy, inHand: () => busy() ? c : null };

@@ -94,6 +94,7 @@ function show() {
   const ran = (h.tick - g.tick) / 60, m = made(), more = Object.entries(m).map(([i, n]) => [+i, n - (g.made[i] || 0)]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]); const e = { seconds: (Date.now() - g.at) / 1000, ran, made: more, ...Object.fromEntries(Object.values(LOUD).map(k => [k, g[k]])) }; if (ran > 1) G.emit('returned', e); if (ran >= 60) recap.away(e);
 }
 export function wireShell() {
+  setTimeout(putBy, 9000);
   document.addEventListener('visibilitychange', () => { G.emit('hidden', { on: document.hidden }); document.hidden ? hide() : show(); }); addEventListener('pagehide', () => G.saveNow());
   addEventListener('beforeunload', e => { if (G.playing && !G.visit && trouble) e.preventDefault(); });
   addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); }); addEventListener('drop', e => { const f = e.dataTransfer?.files[0]; if (f) { e.preventDefault(); takeFile(f); } });
@@ -101,6 +102,10 @@ export function wireShell() {
   wirePlates(); return wireTitle();
 }
 // The story of a game, [tick, event, which], kept with it.
+// What has already been fetched is put by for a day without a network.
+async function putBy() {
+  if (!navigator.serviceWorker || !window.caches || !(location.protocol === 'https:' || G.opt('offline', false))) return; try { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; const box = await caches.open('escapement'), all = new Set([location.origin + location.pathname, ...performance.getEntriesByType('resource').map(r => r.name.split('?')[0]), ...['works.esc', 'js/survey.js'].map(f => new URL(f, location.href).href)]); for (const u of all) if (u.startsWith(location.origin) && !/\.mp4$|sw\.js$/.test(u) && !await box.match(u)) await box.add(u).catch(() => { }); G.put = true; } catch { /* a page that needs the network is no worse than before */ }
+}
 function note(k, a) { if (G.playing && !G.visit && [5, 6, 7, 8, 17, 18].includes(k) && G.log.length < 600) G.log.push([G.hud.tick, k, a]); }
 // Once a frame while playing: keep a save, and a copy in memory to fall back on.
 export function shellFrame(t) { if (!G.cine && (t - G.savedAt > EVERY() || soon && t - G.savedAt > 10000)) G.save(undefined, true); if (t - (G.goodAt ?? -1e9) > 15000) { G.goodAt = t; G.good = G.e.bytes(8); } }

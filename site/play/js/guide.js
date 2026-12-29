@@ -51,7 +51,7 @@ export function find(text) { const w = plain(text).map(root).filter(Boolean); if
 
 // Text with keys and things in it.
 function write(ui, text) { const p = el('p'), hold = () => `Hold the ${G.opt('hand', 'right')} mouse button`; for (const s of text.split(/(\{[^}]+\})/)) { const k = /^\{(#?)(.+)\}$/.exec(s); if (!k) { p.append(s); continue; } if (k[2] === 'hold') p.append(hold()); else if (k[1]) { const b = el('span', 'thing'), i = +k[2]; b.append(ui.ic(i), G.item(i).name); b.dataset.i = i; p.append(b); } else p.append(el('kbd', '', G.keyName(k[2]))); } return p; }
-const PICTURES = new Set([]);
+const PICTURES = new Set('begin gather craft place smelt belts arms cross stuck lights ratio fill jewels steam poles low pipes study ark oil wrecks prints drones lose saves keys'.split(' '));
 let last = 'begin';
 export function guide(ui, o, at) {
   o.classList.add('guide'); const side = el('div', 'ask'), list = el('div', 'list'), out = el('article'), s = el('input'); s.type = 'search'; s.placeholder = 'Ask about anything'; s.setAttribute('aria-label', 'Search the guide'); side.append(s, list); o.append(side, out);

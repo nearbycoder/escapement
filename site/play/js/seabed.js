@@ -1,12 +1,11 @@
 import { el } from './util.js';
-import { get } from './load.js';
 import { christen } from './shell.js';
 import { G } from './state.js';
 // ---- Choosing where to land. Three seabeds at a time, each drawn from the real one, with what lies near the wreck.
 const INKS = { 0: [232, 224, 205], 1: [219, 203, 171], 2: [190, 178, 157], 3: [212, 170, 152], 4: [74, 138, 140], 5: [58, 62, 70], 7: [150, 122, 86], 10: [146, 139, 126], 11: [40, 41, 46], 12: [66, 104, 156], 13: [206, 100, 54], 14: [168, 146, 204], 15: [160, 58, 38], 16: [102, 48, 84], 17: [104, 176, 54], 18: [232, 238, 255], 19: [20, 17, 24], 40: [184, 172, 150] };
 const ORES = [[12, 'Iron'], [13, 'Copper'], [11, 'Coal'], [10, 'Stone'], [14, 'Quartz'], [19, 'Crude'], [15, 'Bauxite']], N = 320; let boat = null, jobs = new Map();
 function survey(seed) {
-  return new Promise(async (ok, no) => { try { if (!boat) { boat = new Worker(new URL('./survey.js', import.meta.url), { type: 'module' }); boat.onmessage = ({ data }) => { jobs.get(data.seed)?.(data); jobs.delete(data.seed); }; boat.onerror = v => { v.preventDefault?.(); no(v); }; } jobs.set(seed, ok); boat.postMessage({ wasm: await get('escapement.wasm', 'bin'), seed }); } catch (x) { no(x); } });
+  return new Promise((ok, no) => { try { if (!boat) { boat = new Worker(new URL('./survey.js', import.meta.url), { type: 'module' }); boat.onmessage = ({ data }) => { jobs.get(data.seed)?.(data); jobs.delete(data.seed); }; boat.onerror = v => { v.preventDefault?.(); no(v); }; } jobs.set(seed, ok); boat.postMessage({ wasm: G.wasm, seed }); } catch (x) { no(x); } });
 }
 // The ground around the landing, lit from the upper left as if each patch stood a little proud.
 function draw(c, map) {

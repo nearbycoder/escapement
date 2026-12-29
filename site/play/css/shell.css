@@ -210,7 +210,8 @@ input[type=text].name:focus{background:#fffaf0;border-color:#bba06a}
 #lens .gap{width:1px;height:26px;background:#cdb888}
 @keyframes flash{0%{opacity:.95}100%{opacity:0}}
 @keyframes deal{from{transform:translateY(26px) rotate(-.6deg)}}
-.lensed :is(#hud,#toasts,#tip){opacity:0;pointer-events:none}
+.lensed :is(#hud,#tip){opacity:0;pointer-events:none}
+.page .note.warn{color:var(--red)}
 .lensed #hud *{pointer-events:none!important}
 
 /* ---- notices about the game itself */

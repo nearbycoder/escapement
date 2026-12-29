@@ -22,7 +22,7 @@ async function boot() {
   const bar = document.querySelector('#load b'), say = document.querySelector('#load span'); const p = {}; const on = k => v => { p[k] = v; bar.style.width = (100 * (p.w * .12 + p.m * .88 || 0)) + '%'; }; p.w = p.m = 0;
   const [wasm, mj, mb, ij, ii, det, ...gr] = await Promise.all([get('escapement.wasm', 'bin', on('w')), get(ASSETS + 'models.json', 'json'), get(ASSETS + 'models.z', 'bin', on('m')), get(ASSETS + 'icons.json', 'json'), image(ASSETS + 'icons.webp'), image(ASSETS + 'ground_detail_n.webp'), ...['salt', 'sand', 'silt', 'reef'].map(k => image(`${ASSETS}ground_${k}.webp`))]);
   say.textContent = 'Setting the hands';
-  G.e = await Engine.load(wasm); G.e.start(1); G.d = G.e.json(0);
+  G.wasm = wasm; G.e = await Engine.load(wasm); G.e.start(1); G.d = G.e.json(0);
   G.gfx = pref.get('gfx', 'auto'); G.r = new Renderer($('view'), G.gfx === 'auto' ? pref.get('gfxAuto', 'high') : G.gfx); G.r.scale = pref.get('scale', 1); G.r.shadows = pref.get('shadows', true); G.r.patterns = pref.get('patterns', false);
   const miss = G.r.loadModels(mj, unshuffle(await unpack(new Uint8Array(mb)), mj.vertexBytes).buffer, G.d.models, G.d.itemModel, G.d.items.map(i => !i.key ? '' : i.id < 100 ? 'item_' + i.key : /^belt/.test(i.key) ? 'belt_straight' : /^tunnel/.test(i.key) ? 'tunnel_in' : i.key === 'pipe' ? 'pipe_x' : i.key === 'inserter_fast' ? 'inserter' : i.key), G.d.items.map(i => [i.w, i.h])); if (miss.length) console.warn('models missing', miss);
   G.r.setGround(gr, det); atlas(ij, ii);
@@ -34,7 +34,7 @@ async function boot() {
 let bad = 0;
 async function rescue(e) {
   console.error('The simulation stopped', e); if (bad++ > 3 || !G.good) { G.stuck('jam', e); requestAnimationFrame(loop); return; }
-  const wasm = await get('escapement.wasm', 'bin'); G.e = await Engine.load(wasm); G.e.start(1); G.e.load(G.good); G.refresh(); tiles(true); G.clear(); G.ui.toast('The factory jammed', 'It was wound back a few seconds.', 0, 1); requestAnimationFrame(loop);
+  G.e = await Engine.load(G.wasm); G.e.start(1); G.e.load(G.good); G.refresh(); tiles(true); G.clear(); G.ui.toast('The factory jammed', 'It was wound back a few seconds.', 0, 1); requestAnimationFrame(loop);
 }
 function loop(t) { try { step(t); } catch (e) { if (e instanceof WebAssembly.RuntimeError) { rescue(e); return; } console.error(e); } requestAnimationFrame(loop); }
 function step(t) {

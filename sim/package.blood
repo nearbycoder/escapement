@@ -1,0 +1,7 @@
+/// The whole game: world, belts, machines, power, fluids, research, rendering lists and saves.
+/// It has no capabilities: no files, network, clock or randomness beyond the seed the page passes in.
+Package {
+    name: "esc"
+    caps: []
+    ffi: Ffi { symbols: ["es_*"] }
+}

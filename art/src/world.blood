@@ -1,0 +1,314 @@
+/// The drained sea: player, kelp trees, coral, rocks, ore, wrecks and meteors.
+namespace bloodshot.escapement
+
+priv const BLEACHED: Ink = Ink { rgb: 0x9C8361, rough: 190u8 }
+
+pub fn player(mut m: Model) {
+    // Faces -Z. Backpack to the south so the camera reads the direction.
+    m.ink(ENAMEL)
+    m.lathe(at(0.0, 0.24, 0.0), [pt(0.0, 0.0), pt(0.12, 0.01), pt(0.155, 0.07), pt(0.150, 0.20), pt(0.105, 0.28), pt(0.0, 0.29)], 12)
+    m.ink(BRASS)
+    m.band(at(0.0, 0.30, 0.0), 0.145, 0.165, 0.035, 12)
+    m.band(at(0.0, 0.485, 0.0), 0.08, 0.135, 0.045, 12)
+    m.ball(at(0.0, 0.64, 0.0), 0.145, 14)
+    m.ink(BRASS_LO)
+    m.puck(bloodshot.Transform3D.align_y(v(0.0, 0.64, -0.118), v(0.0, 0.0, -1.0)), 0.088, 0.07, 12)
+    m.ink(SEAGLASS)
+    m.puck(bloodshot.Transform3D.align_y(v(0.0, 0.64, -0.150), v(0.0, 0.0, -1.0)), 0.068, 0.02, 12)
+    m.ink(BRASS_LO)
+    m.puck(bloodshot.Transform3D.align_y(v(0.132, 0.65, 0.0), v(1.0, 0.0, 0.0)), 0.05, 0.05, 8)
+    m.puck(bloodshot.Transform3D.align_y(v(-0.132, 0.65, 0.0), v(1.0, 0.0, 0.0)), 0.05, 0.05, 8)
+    m.puck(at(0.0, 0.79, 0.0), 0.035, 0.035, 8)
+    // Wind-up key pack.
+    m.ink(RED)
+    m.box(0.0, 0.30, 0.165, 0.20, 0.20, 0.11, 0.03)
+    m.ink(COPPER)
+    m.hose([v(0.07, 0.48, 0.17), v(0.12, 0.58, 0.16), v(0.10, 0.66, 0.10)], 0.018, 5)
+    // Arms with brass gauntlets.
+    for i in 0..2 {
+        let s: f32 = if i == 0 { -1.0 } else { 1.0 }
+        m.ink(ENAMEL_LO)
+        m.limb([v(0.13 * s, 0.45, 0.0), v(0.205 * s, 0.37, -0.02), v(0.20 * s, 0.29, -0.09)], [0.05, 0.048, 0.042], 7)
+        m.ink(BRASS)
+        m.ball(at(0.20 * s, 0.275, -0.105), 0.05, 6)
+    }
+    m.spin(0.0, 0.40, 0.23, v(0.0, 0.0, 1.0), 1.5)
+    m.ink(GOLD)
+    m.box_at(at(0.0, 0.40, 0.235), 0.02, 0.02, 0.05, 0.0)
+    m.box_at(at(0.045, 0.40, 0.262), 0.07, 0.055, 0.018, 0.0)
+    m.box_at(at(-0.045, 0.40, 0.262), 0.07, 0.055, 0.018, 0.0)
+    for i in 0..2 {
+        let s: f32 = if i == 0 { -1.0 } else { 1.0 }
+        let _ = m.moving(.Swing { pivot: v(0.07 * s, 0.27, 0.0), axis: v(1.0, 0.0, 0.0), rate: 1.0, amp: 0.6 * s })
+        m.ink(ENAMEL)
+        m.tube(v(0.07 * s, 0.28, 0.0), v(0.075 * s, 0.07, 0.0), 0.062, 0.055, 8, false)
+        m.ink(DARK)
+        m.box(0.078 * s, 0.0, -0.025, 0.115, 0.075, 0.18, 0.025)
+        m.ink(BRASS)
+        m.box(0.078 * s, 0.022, -0.105, 0.10, 0.04, 0.04, 0.0)
+    }
+    m.fixed()
+}
+
+/// Bleached trunk with a few boughs, each ending in a coral fan.
+priv fn Model.fan(mut m: Model, root: bloodshot.V3, size: f32, yaw: f32, c: Ink, seed: u64) {
+    // A lobed sheet made of tapering fingers in one plane.
+    let ax = v(cosf(yaw), 0.0, sinf(yaw))
+    m.ink(c)
+    for i in 0..5 {
+        let a = (i.to_f32() - 2.0) * 0.46 + spread(seed, i, -0.08, 0.08)
+        let l = size * (1.0 - 0.10 * std.f32.abs(i.to_f32() - 2.0)) * spread(seed + 3, i, 0.85, 1.1)
+        let d = ax.mul(sinf(a)).add(v(0.0, cosf(a), 0.0))
+        let e = root.add(d.mul(l))
+        let mid = root.add(d.mul(l * 0.55)).add(v(0.0, 0.02, 0.0))
+        m.limb([root, mid, e], [0.035 * size + 0.01, 0.055 * size + 0.01, 0.03 * size + 0.012], 5)
+        let s = mid.add(ax.mul(0.22 * size * (if i % 2 == 0 { 1.0 } else { -1.0 }))).add(v(0.0, 0.26 * size, 0.0))
+        m.limb([mid, s], [0.04 * size, 0.022 * size + 0.006], 4)
+    }
+}
+pub fn tree(mut m: Model, k: u64) {
+    let h = [1.55f32, 2.2f32, 1.15f32]
+    let lean = [0.18f32, -0.12f32, 0.30f32]
+    let t = h[k]
+    let s = lean[k]
+    m.ink(BLEACHED)
+    m.limb([v(0.0, -0.02, 0.0), v(0.03 * s, 0.10, 0.0), v(s * 0.25, t * 0.38, 0.05), v(s * 0.9, t * 0.70, -0.03), v(s * 1.15, t * 0.92, 0.0)], [0.20, 0.13, 0.10, 0.075, 0.045], 8)
+    m.ink(ink(0x7D674B, 0u8, 195u8))
+    for i in 0..4 {
+        let a = TAU * i.to_f32() / 4.0 + 0.4 + k.to_f32()
+        m.limb([v(0.05 * cosf(a), 0.10, 0.05 * sinf(a)), v(0.20 * cosf(a), 0.035, 0.20 * sinf(a)), v(0.34 * cosf(a), -0.02, 0.34 * sinf(a))], [0.06, 0.045, 0.015], 5)
+    }
+    let tops = [3u64, 4u64, 3u64]
+    for i in 0..tops[k] {
+        let f = 0.52 + 0.40 * i.to_f32() / tops[k].to_f32()
+        let y = t * f
+        let x = s * (0.25 + (f - 0.38) * 1.6)
+        let a = 2.4 * i.to_f32() + 0.7 * k.to_f32()
+        let e = v(x + 0.34 * cosf(a), y + 0.18, 0.34 * sinf(a))
+        m.ink(BLEACHED)
+        m.limb([v(x, y - 0.03, 0.0), v(x + 0.18 * cosf(a), y + 0.05, 0.18 * sinf(a)), e], [0.05, 0.04, 0.028], 5)
+        m.fan(e, 0.42 + 0.05 * k.to_f32(), a * 1.3, if (i + k) % 3 == 0 { CORAL_HI } else if (i + k) % 3 == 1 { CORAL } else { CORAL_LO }, 10 * k + i)
+    }
+    m.fan(v(s * 1.15, t * 0.90, 0.0), 0.46, 0.5 + k.to_f32(), CORAL, 77 + k)
+}
+
+pub fn coral(mut m: Model, k: u64) {
+    match k {
+        0 => {
+            m.ink(SALT)
+            m.rock(at(0.0, 0.04, 0.0), v(0.30, 0.12, 0.26), 3, 0.3, 1u32)
+            m.fan(v(-0.05, 0.10, 0.0), 0.50, 0.35, CORAL, 5)
+            m.fan(v(0.14, 0.08, 0.10), 0.32, 1.7, CORAL_HI, 6)
+            m.fan(v(-0.16, 0.08, 0.10), 0.26, -0.8, CORAL_LO, 7)
+        }
+        1 => {
+            // Brain coral mounds.
+            m.ink(CORAL)
+            for i in 0..3 {
+                let x = [-0.10f32, 0.22f32, 0.10f32]
+                let z = [0.0f32, 0.10f32, -0.22f32]
+                let r = [0.30f32, 0.18f32, 0.15f32]
+                m.ink(if i == 0 { CORAL } else if i == 1 { CORAL_HI } else { SEAGLASS })
+                let q = bloodshot.Mesh3D.lathe_scalloped([pt(r[i], 0.0), pt(r[i] * 1.02, r[i] * 0.3), pt(r[i] * 0.8, r[i] * 0.72), pt(r[i] * 0.4, r[i] * 0.95), pt(0.0, r[i])], [0.05, 0.10, 0.12, 0.10, 0.0], bloodshot.ScallopOptions { segments: 28, flutes: 9, shape_power: 0.8, crease_deg: 60.0, arclen_uv: true, arclen_skip_caps: false })
+                m.add(q, at(x[i], -0.01, z[i]))
+            }
+        }
+        _ => {
+            // Tube sponges.
+            for i in 0..6 {
+                let a = TAU * i.to_f32() / 6.0
+                let d = if i == 0 { 0.0f32 } else { 0.17f32 }
+                let h = spread(4, i, 0.25, 0.55)
+                let x = d * cosf(a)
+                let z = d * sinf(a)
+                m.ink(if i % 3 == 0 { CORAL_HI } else if i % 3 == 1 { CORAL } else { CORAL_LO })
+                let q = bloodshot.Transform3D.align_y(v(x, -0.01, z), v(x * 0.8, 1.0, z * 0.8))
+                m.lathe(q, [pt(0.055, 0.0), pt(0.065, h * 0.5), pt(0.085, h), pt(0.055, h), pt(0.045, h * 0.8)], 8)
+                m.ink(RUST_LO)
+                m.lathe(q, [pt(0.052, h * 0.86), pt(0.0, h * 0.86)], 8)
+            }
+        }
+    }
+}
+
+pub fn boulder(mut m: Model, k: u64) {
+    match k {
+        0 => {
+            m.ink(STONE)
+            m.rock(at(-0.06, 0.16, 0.0), v(0.36, 0.28, 0.32), 21, 0.32, 2u32)
+            m.ink(SALT)
+            m.rock(at(0.26, 0.07, 0.18), v(0.17, 0.13, 0.15), 22, 0.32, 1u32)
+        }
+        1 => {
+            m.ink(STONE_LO)
+            m.rock(at(0.0, 0.24, 0.0), v(0.50, 0.42, 0.44), 31, 0.35, 2u32)
+            m.ink(STONE)
+            m.rock(at(-0.36, 0.10, 0.30), v(0.22, 0.17, 0.2), 32, 0.32, 1u32)
+            m.ink(CORAL)
+            m.rock(at(0.20, 0.62, 0.06), v(0.12, 0.05, 0.10), 33, 0.4, 1u32)
+        }
+        _ => {
+            m.ink(SALT)
+            m.rock(at(0.0, 0.09, 0.0), v(0.26, 0.15, 0.22), 41, 0.34, 1u32)
+            m.ink(STONE)
+            m.rock(at(0.20, 0.05, -0.12), v(0.13, 0.09, 0.12), 42, 0.34, 1u32)
+            m.rock(at(-0.19, 0.04, 0.15), v(0.10, 0.07, 0.10), 43, 0.34, 1u32)
+        }
+    }
+}
+
+pub fn ore(mut m: Model, k: u64) {
+    let n = 9 + k * 2
+    for i in 0..n {
+        let a = 2.39996 * i.to_f32() + 1.3 * k.to_f32()
+        let r = 0.36 * std.f32.sqrt((i.to_f32() + 0.3) / n.to_f32())
+        let s = spread(k + 60, i, 0.075, 0.135) * (1.15 - r)
+        let shade = [0xF2F2F2u32, 0xD8D8D8u32, 0xFFFFFFu32]
+        m.ink(Ink { rgb: shade[(i + k) % 3], metal: 70u8, rough: 110u8, tint: 255u8 })
+        m.rock(at(r * cosf(a), s * 0.45, r * sinf(a)), v(s, s * 0.85, s * 0.92), 100 * k + i, 0.42, if i % 3 == 0 { 1u32 } else { 0u32 })
+    }
+}
+
+pub fn seep(mut m: Model) {
+    let rim: Vec<bloodshot.Point2> = []
+    let pool: Vec<bloodshot.Point2> = []
+    let n: u64 = 18
+    for i in 0..n {
+        let a = TAU * i.to_f32() / n.to_f32()
+        let r = 0.385 + 0.045 * sinf(3.0 * a + 0.6) + 0.02 * sinf(5.0 * a)
+        rim.push(bloodshot.pt2((r + 0.05) * cosf(a), (r + 0.05) * sinf(a)))
+        pool.push(bloodshot.pt2(r * cosf(a), r * sinf(a)))
+    }
+    let none: Vec<Vec<bloodshot.Point2>> = []
+    m.ink(ink(0x4A4038, 0u8, 220u8))
+    m.plate(at(0.0, 0.0, 0.0), rim, [pool.clone()], 0.055, 0.0)
+    m.ink(ink(0x17161A, 40u8, 14u8))
+    m.plate(at(0.0, -0.02, 0.0), pool, none, 0.05, 0.0)
+    m.ink(STONE_LO)
+    for i in 0..7 {
+        let a = TAU * i.to_f32() / 7.0 + 0.3
+        m.rock(at(0.42 * cosf(a), 0.03, 0.42 * sinf(a)), v(spread(7, i, 0.05, 0.085), 0.055, 0.06), 200 + i, 0.3, 0u32)
+    }
+    let _ = m.moving(.Bob { axis: v(0.0, 1.0, 0.0), rate: 0.7, amp: 0.03 })
+    m.ink(ink(0x24222A, 60u8, 12u8))
+    m.dome(at(0.10, 0.0, -0.05), 0.075, 0.05, 8, 0.0)
+    m.dome(at(-0.14, -0.005, 0.10), 0.05, 0.04, 8, 0.0)
+    m.fixed()
+}
+
+/// Curved, plated hull panel standing on its keel edge.
+priv fn Model.shell(mut m: Model, x0: f32, x1: f32, bays: u64, r: f32, a0: f32, a1: f32, seed: u64, holes: u64) {
+    let rows: u64 = 4
+    for i in 0..bays {
+        for j in 0..rows {
+            if holes > 0 && chance(seed + i * 7, j) < holes.to_f32() * 0.1 { continue }
+            let xa = x0 + (x1 - x0) * i.to_f32() / bays.to_f32()
+            let xb = x0 + (x1 - x0) * (i + 1).to_f32() / bays.to_f32()
+            let b0 = a0 + (a1 - a0) * j.to_f32() / rows.to_f32()
+            let b1 = a0 + (a1 - a0) * (j + 1).to_f32() / rows.to_f32()
+            let ra = r * (1.0 - 0.55 * maxf(0.0, (std.f32.abs(xa) / maxf(x1, -x0)) - 0.45))
+            let rb = r * (1.0 - 0.55 * maxf(0.0, (std.f32.abs(xb) / maxf(x1, -x0)) - 0.45))
+            let q = bloodshot.Mesh3D {}
+            let p = [v(xa, r - ra * cosf(b0), ra * sinf(b0)), v(xb, r - rb * cosf(b0), rb * sinf(b0)), v(xb, r - rb * cosf(b1), rb * sinf(b1)), v(xa, r - ra * cosf(b1), ra * sinf(b1))]
+            let n = p[1].sub(p[0]).cross(p[3].sub(p[0])).unit()
+            for s in 0..2 {
+                let up = if s == 0 { n } else { n.mul(-1.0) }
+                let o = q.positions.len()
+                for c in 0..4 { q.vertex(p[c].add(up.mul(0.02 + 0.006 * ((i + j) % 2).to_f32())), up, 0.0, 0.0) }
+                oriented(mut q, o, o + 1, o + 2)
+                oriented(mut q, o, o + 2, o + 3)
+            }
+            m.ink([RUST, RUST_HI, RUST_LO, ink(0x7F5A48, 30u8, 205u8)][(chance(seed + 90 + i, j) * 3.99).to_u64()])
+            m.add(q, bloodshot.Transform3D {})
+        }
+        // Ribs show where plates are gone.
+        let xm = x0 + (x1 - x0) * i.to_f32() / bays.to_f32()
+        let rr = r * (1.0 - 0.55 * maxf(0.0, (std.f32.abs(xm) / maxf(x1, -x0)) - 0.45)) - 0.05
+        let path: Vec<bloodshot.V3> = []
+        for k in 0..6 {
+            let a = a0 + (a1 - a0) * k.to_f32() / 5.0
+            path.push(v(xm, r - rr * cosf(a), rr * sinf(a)))
+        }
+        m.ink(RUST_LO)
+        m.hose(path, 0.05, 4)
+    }
+}
+
+
+
+pub fn wreck(mut m: Model, k: u64) {
+    match k {
+        0 => {
+            // Bow half lying on its side, open to the sky.
+            m.shell(-2.4, 2.4, 8, 1.35, -1.25, 1.15, 5, 2)
+            m.ink(RUST_LO)
+            m.beam(v(-2.4, 0.06, 0.0), v(2.3, 0.06, 0.0), 0.22, 0.16, 0.03)
+            m.ink(KELP)
+            m.box(-0.4, 0.22, 0.0, 2.6, 0.06, 0.9, 0.0)
+            m.ink(IRON)
+            m.tube(v(0.9, 0.2, 0.1), v(1.5, 2.1, 0.55), 0.10, 0.06, 8, true)
+            m.ink(SALT)
+            m.rock(at(-1.6, 0.05, 0.9), v(0.7, 0.18, 0.5), 12, 0.3, 1u32)
+            m.rock(at(1.2, 0.03, -1.0), v(0.8, 0.14, 0.45), 13, 0.3, 1u32)
+        }
+        1 => {
+            // Deckhouse with a leaning funnel.
+            m.ink(RUST)
+            m.box_at(at(-0.7, 0.50, 0.0).yaw(0.06).pitch(-0.05), 2.6, 1.10, 1.9, 0.05)
+            m.ink(ENAMEL_LO)
+            m.box_at(at(-0.95, 1.36, -0.05).yaw(0.06).pitch(-0.05), 1.5, 0.72, 1.4, 0.05)
+            m.ink(RUST_LO)
+            m.box_at(at(-0.95, 1.75, -0.05).yaw(0.06).pitch(-0.05), 1.7, 0.08, 1.6, 0.02)
+            m.ink(BLACK)
+            for i in 0..4 { m.box_at(at(-1.42 + 0.34 * i.to_f32(), 1.42, 0.69).yaw(0.06).pitch(-0.05), 0.22, 0.26, 0.04, 0.0) }
+            for i in 0..5 { m.puck(lay_z(-1.7 + 0.5 * i.to_f32(), 0.62, 0.95).yaw(0.0), 0.12, 0.10, 10) }
+            m.ink(RED_LO)
+            m.lathe(bloodshot.Transform3D.align_y(v(1.0, 0.2, 0.1), v(0.42, 1.0, 0.1)), [pt(0.46, 0.0), pt(0.44, 1.7), pt(0.50, 1.75), pt(0.38, 1.75), pt(0.36, 1.3)], 14)
+            m.ink(SALT)
+            m.band(bloodshot.Transform3D.align_y(v(1.0, 0.2, 0.1), v(0.42, 1.0, 0.1)).compose(at(0.0, 1.1, 0.0)), 0.40, 0.475, 0.26, 14)
+            m.ink(RUST_HI)
+            m.shell(-1.8, 2.2, 5, 1.0, 0.35, 1.2, 15, 4)
+            m.ink(SALT)
+            m.rock(at(0.6, 0.02, 1.0), v(1.1, 0.16, 0.4), 14, 0.3, 1u32)
+        }
+        _ => {
+            // Stern: propeller, rudder and torn ribs.
+            m.shell(-2.3, 1.7, 6, 1.15, -1.0, 1.35, 25, 3)
+            m.ink(RUST_LO)
+            m.beam(v(-2.3, 0.08, 0.0), v(2.0, 0.08, 0.0), 0.2, 0.18, 0.03)
+            m.ink(BRASS_LO)
+            m.puck(lay_x(2.10, 0.72, 0.0), 0.16, 0.34, 10)
+            for i in 0..4 {
+                let a = PI * 0.5 * i.to_f32() + 0.35
+                let q = bloodshot.Transform3D.compose(at(2.10, 0.72, 0.0), bloodshot.Transform3D {}.rotated_about(v(1.0, 0.0, 0.0), a)).compose(at(0.0, 0.38, 0.0).yaw(0.6))
+                m.box_at(q, 0.05, 0.58, 0.32, 0.02)
+            }
+            m.ink(RED_LO)
+            m.box_at(at(2.42, 0.72, 0.0).yaw(0.25), 0.36, 1.35, 0.08, 0.02)
+            m.ink(CORAL)
+            m.rock(at(-0.9, 0.10, 0.7), v(0.30, 0.16, 0.24), 16, 0.4, 1u32)
+            m.fan(v(-1.5, 0.05, 0.9), 0.5, 0.4, CORAL_HI, 21)
+        }
+    }
+}
+
+pub fn meteor(mut m: Model) {
+    m.ink(ink(0x8C8F9A, 0u8, 190u8))
+    m.rock(at(0.0, 0.27, 0.0), v(0.29, 0.27, 0.28), 51, 0.42, 2u32)
+    m.ink(Ink { rgb: 0xAFC4FF, rough: 60u8, glow: 210u8 })
+    m.prism(at(0.12, 0.38, 0.12).pitch(0.6).yaw(-0.6), [pt(0.06, 0.0), pt(0.07, 0.12), pt(0.0, 0.22)], 5)
+    m.prism(at(-0.14, 0.36, 0.08).pitch(0.5).yaw(0.9), [pt(0.05, 0.0), pt(0.055, 0.10), pt(0.0, 0.18)], 5)
+    m.prism(at(0.0, 0.44, -0.08).pitch(-0.3), [pt(0.045, 0.0), pt(0.05, 0.10), pt(0.0, 0.17)], 5)
+    m.spin(0.0, 0.0, 0.0, v(0.0, 1.0, 0.0), 0.5)
+    for i in 0..4 {
+        let a = TAU * i.to_f32() / 4.0
+        m.rock(at(0.36 * cosf(a), 0.30 + 0.08 * sinf(2.0 * a + 0.6), 0.36 * sinf(a)), v(0.035, 0.03, 0.035), 60 + i, 0.3, 0u32)
+    }
+    m.fixed()
+}
+
+pub fn ghost_arrow(mut m: Model) {
+    m.ink(Ink { rgb: 0xFFFFFF, rough: 140u8, glow: 120u8, tint: 255u8 })
+    let none: Vec<Vec<bloodshot.Point2>> = []
+    m.plate(at(0.0, 0.01, 0.0), [bloodshot.pt2(-0.30, -0.24), bloodshot.pt2(0.0, 0.06), bloodshot.pt2(0.30, -0.24), bloodshot.pt2(0.30, 0.0), bloodshot.pt2(0.0, 0.30), bloodshot.pt2(-0.30, 0.0)], none, 0.025, 0.0)
+}

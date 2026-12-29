@@ -1,0 +1,125 @@
+/// Seamless seabed: five quiet colour maps and one shared normal map.
+namespace bloodshot.escapement
+
+const SIDE: u32 = 512u32
+
+@derive(Copy)
+pub struct Soil { pub kind: u64 }
+priv struct Relief { h: bloodshot.Field2D }
+
+priv fn seed(k: u32) -> bloodshot.Noise { bloodshot.Noise { seed: k } }
+priv fn fbm(k: u32, u: f32, w: f32, p: u32, q: u32, oct: u32) -> f32 {
+    seed(k).fbm2_tile(u, w, bloodshot.TileNoiseOptions { period_x: p, period_y: q, octaves: oct, gain: 0.55 }) - 0.5
+}
+priv fn step3(a: f32, b: f32, x: f32) -> f32 {
+    let t = std.f32.clamp((x - a) / (b - a), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+priv fn mix(a: bloodshot.V3, b: bloodshot.V3, t: f32) -> bloodshot.V3 { a.lerp(b, std.f32.clamp(t, 0.0, 1.0)) }
+priv fn srgb(c: u32) -> bloodshot.V3 { linear(ink(c, 0u8, 0u8)) }
+
+impl bloodshot.PixelKernel<bloodshot.Rgba2D> for Soil {
+    fn eval(s: Soil, x: u32, y: u32) -> bloodshot.Rgba2D {
+        let u = (x.to_f32() + 0.5) / SIDE.to_f32()
+        let w = (y.to_f32() + 0.5) / SIDE.to_f32()
+        // Wander the lookups so that nothing lines up with the grid.
+        let du = 0.09 * fbm(91u32, u, w, 4u32, 4u32, 4u32)
+        let dw = 0.09 * fbm(92u32, u, w, 4u32, 4u32, 4u32)
+        let a = u + du
+        let b = w + dw
+        let turn = 0.30 * fbm(93u32, u, w, 3u32, 3u32, 3u32)
+        let broad = fbm(3u32, a + turn, b - turn, 4u32, 4u32, 5u32)
+        let fine = fbm(7u32, u, w, 48u32, 48u32, 3u32)
+        let dust = seed(9u32).value2_tile(u, w, 256u32, 256u32) - 0.5
+        let c = if s.kind == 0 {
+            // Salt flat: polygon plates with slightly raised, whiter seams.
+            let (_, gap) = seed(11u32).worley2_tile(a, b, 6u32, 6u32)
+            let (_, small) = seed(12u32).worley2_tile(a, b, 17u32, 17u32)
+            let seam = 1.0 - step3(0.01, 0.12, gap)
+            let hair = 1.0 - step3(0.0, 0.07, small)
+            let base = mix(srgb(0xE4DDCE), srgb(0xEFE9DC), 0.5 + 1.1 * broad)
+            mix(mix(base, srgb(0xF7F3EA), 0.42 * seam), srgb(0xD3CABA), 0.22 * hair * (1.0 - seam)).mul(1.0 + 0.05 * fine + 0.035 * dust)
+        } else if s.kind == 1 {
+            // Sand: soft current ripples.
+            let bend = 1.6 * fbm(21u32, u, w, 3u32, 3u32, 3u32)
+            let wave = 0.5 + 0.5 * sinf(TAU * (13.0 * w + 2.0 * u + bend))
+            let calm = step3(-0.12, 0.16, broad)
+            let base = mix(srgb(0xD9C8A6), srgb(0xE3D5B8), 0.5 + 1.0 * broad)
+            mix(base, srgb(0xEDE2C9), 0.42 * wave * wave * (0.35 + 0.65 * calm)).mul(1.0 + 0.09 * fine + 0.09 * dust)
+        } else if s.kind == 2 {
+            // Silt: dried grey-green mud, shallow cracks.
+            let (_, gap) = seed(31u32).worley2_tile(a, b, 10u32, 10u32)
+            let crack = 1.0 - step3(0.015, 0.075, gap)
+            let base = mix(srgb(0xB3AD98), srgb(0xC3BCA6), 0.5 + 1.1 * broad)
+            mix(base, srgb(0x928C7A), 0.36 * crack).mul(1.0 + 0.07 * fine + 0.03 * dust)
+        } else if s.kind == 3 {
+            // Reef: crushed coral, faded pink with pale and teal grains.
+            let (near, _) = seed(41u32).worley2_tile(a, b, 34u32, 34u32)
+            let pick = seed(43u32).value2_tile(a, b, 34u32, 34u32)
+            let grain = 1.0 - step3(0.16, 0.36, near)
+            let base = mix(srgb(0xD8B7A6), srgb(0xE2C8B8), 0.5 + 1.1 * broad)
+            let bit = if pick > 0.72 { srgb(0xF0E4D8) } else if pick < 0.20 { srgb(0xA9BDB2) } else { srgb(0xD79F8D) }
+            mix(base, bit, 0.42 * grain).mul(1.0 + 0.08 * fine + 0.05 * dust)
+        } else {
+            // Concrete: two by two tile slabs per repeat of eight, brushed and stained.
+            let fx = u * 4.0 - std.f32.floor(u * 4.0)
+            let fy = w * 4.0 - std.f32.floor(w * 4.0)
+            let edge = minf(minf(fx, 1.0 - fx), minf(fy, 1.0 - fy))
+            let joint = 1.0 - step3(0.008, 0.020, edge)
+            let worn = 1.0 - step3(0.02, 0.07, edge)
+            let ci = (u * 4.0).to_u64() % 4
+            let cj = (w * 4.0).to_u64() % 4
+            let lot = spread(ci + 4 * cj, 77, -0.02, 0.02)
+            let (pit, _) = seed(51u32).worley2_tile(u, w, 40u32, 40u32)
+            let hole = (1.0 - step3(0.05, 0.12, pit)) * step3(0.55, 0.7, seed(53u32).value2_tile(u, w, 40u32, 40u32))
+            let base = mix(srgb(0xB3AC9E), srgb(0xC0B9AB), 0.5 + 1.0 * broad).mul(1.0 + lot)
+            mix(mix(mix(base, srgb(0xCBC4B6), 0.4 * worn), srgb(0x8F897D), 0.75 * joint), srgb(0x9C9588), 0.5 * hole).mul(1.0 + 0.05 * fine + 0.045 * dust)
+        }
+        bloodshot.Rgba2D { r: minf(1.0, c.x), g: minf(1.0, c.y), b: minf(1.0, c.z), a: 1.0 }
+    }
+}
+
+priv struct Bumps { kind: u64 }
+impl bloodshot.PixelKernel<f32> for Bumps {
+    fn eval(s: Bumps, x: u32, y: u32) -> f32 {
+        let u = (x.to_f32() + 0.5) / SIDE.to_f32()
+        let w = (y.to_f32() + 0.5) / SIDE.to_f32()
+        let (near, _) = seed(61u32).worley2_tile(u, w, 26u32, 26u32)
+        let grit = 1.0 - step3(0.0, 0.42, near)
+        let keep = step3(0.45, 0.75, seed(63u32).value2_tile(u, w, 26u32, 26u32))
+        3.6 * fbm(65u32, u, w, 6u32, 6u32, 6u32) + 0.6 * grit * keep + 0.5 * fbm(67u32, u, w, 90u32, 90u32, 2u32)
+    }
+}
+
+/// Six PNGs named after their published files.
+pub fn write_ground(dir: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { bloodshot.Error } {
+    let names = ["salt", "sand", "silt", "reef", "concrete"]
+    for k in 0..5 {
+        let c = bloodshot.Color2D.bake_par(SIDE, SIDE, Soil { kind: k })
+        bloodshot.save_rgba_png("$dir/ground_${names[k]}.png", SIDE, SIDE, c.to_srgb_rgba8())?
+    }
+    bloodshot.save_rgba_png("$dir/ground_detail_n.png", SIDE, SIDE, relief_map(1.7).to_linear_rgba8())?
+    std.sys.Stdio.eprintln("ground: 6 maps")
+}
+
+/// The shared normal map as a picture: tangent space, +X right, +Y up the image.
+pub fn relief_map(steep: f32) -> bloodshot.Color2D needs { std.tasks.Tasks } {
+    let h = bloodshot.Field2D.bake_par(SIDE, SIDE, Bumps { kind: 0 })
+    let n = SIDE.to_u64()
+    let out = bloodshot.Color2D.zeros(SIDE, SIDE)
+    for y in 0..n {
+        for x in 0..n {
+            let l = h.data[y * n + (x + n - 1) % n]
+            let r = h.data[y * n + (x + 1) % n]
+            let t = h.data[((y + n - 1) % n) * n + x]
+            let b = h.data[((y + 1) % n) * n + x]
+            let q = v((l - r) * steep, (b - t) * steep, 1.0).unit()
+            let o = y * n + x
+            out.r[o] = q.x * 0.5 + 0.5
+            out.g[o] = q.y * 0.5 + 0.5
+            out.b[o] = q.z * 0.5 + 0.5
+            out.a[o] = 1.0
+        }
+    }
+    out
+}

@@ -1,0 +1,739 @@
+/// Placing, removing, copying and undoing buildings, and rebuilding the belt, power and fluid networks after a change.
+namespace esc
+
+/// Footprint after rotation.
+@inline pub fn foot(k: Kind, d: u64) -> (i64, i64) { if d % 2 == 0 { (k.w, k.h) } else { (k.h, k.w) } }
+
+/// Maps a point in the north-facing footprint to the rotated one. Works for points just outside too.
+pub fn spin(k: Kind, d: u64, px: i64, py: i64) -> (i64, i64) {
+    if d == 0 { (px, py) }
+    else if d == 1 { (k.h - 1 - py, px) }
+    else if d == 2 { (k.w - 1 - px, k.h - 1 - py) }
+    else { (py, k.w - 1 - px) }
+}
+/// The tile a machine drops things on: just past the middle of its front edge.
+pub fn front(db: Db, e: Ent) -> (i64, i64) {
+    let k = db.kinds[e.kind]
+    let p = spin(k, e.d, (k.w - 1) / 2, -1)
+    (e.x + p.0, e.y + p.1)
+}
+
+/// The building on a tile, as index + 1, or 0.
+@inline pub fn who(g: Game, x: i64, y: i64) -> u64 {
+    if !inside(x, y) { return 0 }
+    let o = g.occ[at(x, y)]
+    if o >= 1000000 { 0 } else { o }
+}
+
+fn water_at(g: Game, x: i64, y: i64) -> bool { inside(x, y) && g.ground[at(x, y)] == T_BRINE }
+
+/// 0 when free. 1 blocked, 2 water, 3 needs something special underneath, 4 replaces what is there.
+pub fn can_place(g: Game, kind: u64, x: i64, y: i64, d: u64) -> u64 {
+    let k = g.db.kinds[kind]
+    if k.class == C_NONE { return 1 }
+    let f = foot(k, d)
+    let over: u64 = 0
+    let ore = false
+    let seep = false
+    for j in 0i64..f.1 {
+        for i in 0i64..f.0 {
+            if !inside(x + i, y + j) { return 1 }
+            let t = at(x + i, y + j)
+            let o = g.occ[t]
+            if o >= 1000000 { return 1 }
+            if o > 0 { if over != 0 && over != o { return 1 }; over = o }
+            if g.ground[t] == T_WALL { return 1 }
+            if g.ground[t] == T_BRINE { return 2 }
+            if g.ore[t] == SEEP { seep = true }
+        }
+    }
+    if over > 0 {
+        let e = g.ents[over - 1]
+        let ek = g.db.kinds[e.kind]
+        let same = ek.class == k.class && ek.w == k.w && ek.h == k.h && e.x == x && e.y == y
+        if !same || k.class == C_CRADLE { return 1 }
+        if k.class == C_CRAFT && (k.cats & ek.cats) != ek.cats { return 1 }
+        if e.kind == kind && (e.d == d || k.class == C_POLE || k.class == C_CHEST || k.class == C_SOLAR) { return 1 }
+        return 4
+    }
+    if k.class == C_PUMPJACK && !seep { return 3 }
+    if k.class == C_PUMP {
+        if !(water_at(g, x - dx(d), y - dy(d))) { return 3 }
+    }
+    if k.class == C_DRILL {
+        for j in (0 - k.size.to_i64())..(f.1 + k.size.to_i64()) {
+            for i in (0 - k.size.to_i64())..(f.0 + k.size.to_i64()) {
+                if inside(x + i, y + j) {
+                    let o = g.ore[at(x + i, y + j)]
+                    if o > 0 && o != SEEP { ore = true }
+                }
+            }
+        }
+        if !ore { return 3 }
+    }
+    if k.class == C_CRADLE && g.cradle != 0 { return 1 }
+    0
+}
+
+/// Turns a pump to face away from the water when the asked direction does not work.
+pub fn settle_dir(g: Game, kind: u64, x: i64, y: i64, d: u64) -> u64 {
+    if g.db.kinds[kind].class != C_PUMP { return d }
+    for q in 0u64..4u64 { let e = (d + q) % 4; if can_place(g, kind, x, y, e) == 0 { return e } }
+    d
+}
+
+/// `mode` 2 asks the game to work out which end of a tunnel this is: an exit when an open entrance waits behind it.
+pub fn settle_end(g: Game, b0: Ghost) -> Ghost {
+    let b = b0
+    let c = g.db.kinds[b.kind].class
+    if c == C_TUNNEL && b.mode == 2 {
+        b.mode = 0
+        for s in 1i64..=g.db.kinds[b.kind].size.to_i64() {
+            let o = who(g, b.x - dx(b.d) * s, b.y - dy(b.d) * s)
+            if o == 0 || g.ents[o - 1].kind != b.kind || g.ents[o - 1].d != b.d { continue }
+            if g.ents[o - 1].mode == 0 && g.ents[o - 1].pair == 0 { b.mode = 1 }
+            break
+        }
+    } else if c == C_PTUN && b.mode == 2 {
+        b.mode = 0
+        for s in 1i64..=10i64 {
+            let o = who(g, b.x - dx(b.d) * s, b.y - dy(b.d) * s)
+            if o == 0 || g.ents[o - 1].kind != b.kind { continue }
+            if g.ents[o - 1].d == b.d && g.ents[o - 1].pair == 0 { b.d = (b.d + 2) % 4 }
+            break
+        }
+    }
+    b
+}
+
+fn mark_dirty(mut g: Game, class: u64, fluid: bool) {
+    if class == C_BELT || class == C_TUNNEL || class == C_SPLIT { g.dirty_belt = true }
+    if class == C_POLE { g.dirty_power = true }
+    if class == C_PIPE || class == C_PTUN || class == C_TANK || fluid { g.dirty_fluid = true }
+    if class == C_BEACON { g.dirty_mods = true }
+}
+
+/// Fluid connections of a building, in its north-facing footprint: x, y, outward direction, slot.
+/// Slots 0 and 1 are inputs, 2 to 4 are outputs.
+pub fn ports(kind: u64) -> Vec<(i64, i64, u64, u64)> {
+    if kind == CHEM_PLANT || kind == LIQUEFIER { [(0, 2, 2, 0), (2, 2, 2, 1), (0, 0, 0, 2), (2, 0, 0, 3)] }
+    else if kind == REFINERY { [(1, 4, 2, 0), (3, 4, 2, 1), (0, 0, 0, 2), (2, 0, 0, 3), (4, 0, 0, 4)] }
+    else if kind == ASM2 || kind == ASM3 { [(1, 2, 2, 0)] }
+    else if kind == PUMP { [(0, 0, 0, 2)] }
+    else if kind == PUMPJACK { [(1, 0, 0, 2)] }
+    else if kind == BOILER { [(0, 1, 3, 0), (2, 1, 1, 0), (1, 0, 0, 2)] }
+    else if kind == ENGINE { [(1, 0, 0, 0), (1, 4, 2, 0)] }
+    else if kind == REACTOR { [(2, 4, 2, 0), (2, 0, 0, 0)] }
+    else if kind == TANK { [(1, 0, 0, 0), (2, 1, 1, 0), (1, 2, 2, 0), (0, 1, 3, 0)] }
+    else { [] }
+}
+
+/// Builds without charging for it. The caller has already checked `can_place`.
+pub fn put(mut g: Game, b: Ghost) -> u64 {
+    let class = g.db.kinds[b.kind].class
+    let f = foot(g.db.kinds[b.kind], b.d)
+    // Clear plants and rocks, keeping what they give.
+    for j in 0i64..f.1 {
+        for i in 0i64..f.0 {
+            let t = at(b.x + i, b.y + j)
+            if g.deco[t] != 0 { harvest(mut g, b.x + i, b.y + j, true) }
+        }
+    }
+    let e = blank_ent()
+    e.kind = b.kind
+    e.x = b.x
+    e.y = b.y
+    e.d = b.d
+    e.recipe = if b.recipe < g.db.recipes.len() && g.known[b.recipe] { b.recipe } else { 0 }
+    e.lock = e.recipe != 0
+    e.filter = b.filter
+    e.mode = b.mode
+    e.clock = if b.clock >= 25 && b.clock <= 100 + g.bonus[S_CLOCK].to_u64() { b.clock } else { 100 }
+    let id: u64 = 0
+    if g.free.len() > 0 { id = g.free[g.free.len() - 1]; g.free.truncate(g.free.len() - 1); g.ents[id] = e }
+    else { id = g.ents.len(); g.ents.push(e) }
+    if class == C_BELT || class == C_TUNNEL || class == C_SPLIT {
+        let nb = blank_belt()
+        nb.ent = id
+        nb.spd = g.db.kinds[b.kind].speed.to_i64()
+        if g.bfree.len() > 0 { let s = g.bfree[g.bfree.len() - 1]; g.bfree.truncate(g.bfree.len() - 1); g.belts[s] = nb; g.ents[id].sub = s }
+        else { g.ents[id].sub = g.belts.len(); g.belts.push(nb) }
+    }
+    if class == C_CHEST {
+        let n = g.db.kinds[b.kind].size
+        let c = Chest { id: zeros(n), n: zeros(n) }
+        if g.cfree.len() > 0 { let s = g.cfree[g.cfree.len() - 1]; g.cfree.truncate(g.cfree.len() - 1); g.chests[s] = move c; g.ents[id].sub = s }
+        else { g.ents[id].sub = g.chests.len(); g.chests.push(move c) }
+    }
+    for j in 0i64..f.1 { for i in 0i64..f.0 { g.occ[at(b.x + i, b.y + j)] = id + 1 } }
+    g.nent = g.nent + 1
+    if class == C_CRADLE { g.cradle = id + 1 }
+    mark_dirty(mut g, class, ports(b.kind).len() > 0)
+    attach_power(mut g, id)
+    refresh_boost(mut g, id)
+    refresh_mods(mut g, id)
+    id
+}
+
+/// Empties a building into the player's hands.
+fn spill(mut g: Game, i: u64) {
+    let e = g.ents[i]
+    let class = g.db.kinds[e.kind].class
+    if e.busy && class == C_CRAFT {
+        let r = g.db.recipes[e.recipe]
+        for q in 0u64..r.nin { inv_force(mut g, r.in_id[q], r.in_n[q]) }
+    }
+    if e.recipe != 0 && class == C_CRAFT {
+        let r = g.db.recipes[e.recipe]
+        for q in 0u64..r.nin { inv_force(mut g, r.in_id[q], e.inp[q]) }
+        for q in 0u64..r.nout { inv_force(mut g, r.out_id[q], e.out[q]) }
+    } else if class == C_LAB {
+        for q in 0u64..7u64 { inv_force(mut g, DIAL0 + q, e.inp[q]) }
+    } else if class == C_PORT {
+        inv_force(mut g, DRONE, e.inp[0])
+    } else if class == C_REACTOR {
+        inv_force(mut g, FUEL_ROD, e.inp[0])
+    } else if class == C_CATCHER || class == C_DRILL {
+        inv_force(mut g, if class == C_CATCHER { MOONSHARD } else { e.held }, if class == C_CATCHER { e.out[0] } else { e.held_n })
+    }
+    if class == C_INS && e.held_n > 0 { inv_force(mut g, e.held, e.held_n) }
+    if e.fuel_n > 0 { inv_force(mut g, e.fuel, e.fuel_n) }
+    for q in 0u64..4u64 { if e.jw[q] > 0 { inv_force(mut g, e.jw[q], 1) } }
+    if class == C_BELT || class == C_TUNNEL || class == C_SPLIT {
+        let b = g.belts[e.sub]
+        for q in 0u64..b.n[0] { inv_force(mut g, b.it[q], 1) }
+        for q in 0u64..b.n[1] { inv_force(mut g, b.it[4 + q], 1) }
+    }
+    if class == C_CHEST {
+        for q in 0u64..g.chests[e.sub].id.len() {
+            let id = g.chests[e.sub].id[q]
+            let n = g.chests[e.sub].n[q]
+            inv_force(mut g, id, n)
+        }
+    }
+}
+
+pub fn ghost_of(e: Ent) -> Ghost { Ghost { kind: e.kind, x: e.x, y: e.y, d: e.d, recipe: e.recipe, filter: e.filter, mode: e.mode, clock: e.clock } }
+
+/// Takes a building off the map. Its contents and itself go to the inventory.
+pub fn remove_ent(mut g: Game, i: u64) {
+    let e = g.ents[i]
+    if e.kind == 0 { return }
+    let class = g.db.kinds[e.kind].class
+    spill(mut g, i)
+    inv_force(mut g, e.kind, 1)
+    let f = foot(g.db.kinds[e.kind], e.d)
+    for y in 0i64..f.1 { for x in 0i64..f.0 { g.occ[at(e.x + x, e.y + y)] = 0 } }
+    if class == C_BELT || class == C_TUNNEL || class == C_SPLIT { g.belts[e.sub] = blank_belt(); g.bfree.push(e.sub) }
+    if class == C_CHEST { g.chests[e.sub] = Chest { id: [], n: [] }; g.cfree.push(e.sub) }
+    if class == C_CRADLE { g.cradle = 0 }
+    g.ents[i] = blank_ent()
+    g.free.push(i)
+    g.nent = g.nent - 1
+    mark_dirty(mut g, class, ports(e.kind).len() > 0)
+}
+
+fn remember(mut g: Game, placed: bool, b: Ghost) {
+    if g.undo.len() >= 4000 { let keep: Vec<Undo> = g.undo.slice(1000, g.undo.len()); g.undo = move keep }
+    g.undo.push(Undo { group: g.group, placed, g: b })
+}
+
+/// The player places one building. Returns 1 built, 2 left as a ghost, 0 refused.
+pub fn place(mut g: Game, b0: Ghost, ghost_ok: bool, log: bool) -> u64 {
+    let b = b0
+    if b.kind < B0 || b.kind >= NITEM || g.db.kinds[b.kind].class == C_NONE { return 0 }
+    b.d = settle_dir(g, b.kind, b.x, b.y, b.d % 4)
+    b = settle_end(g, b)
+    let c = can_place(g, b.kind, b.x, b.y, b.d)
+    if c != 0 && c != 4 { return 0 }
+    if g.inv[b.kind] == 0 {
+        // Turning something already there costs nothing.
+        let o = who(g, b.x, b.y)
+        if c == 4 && o > 0 && g.ents[o - 1].kind == b.kind { return turn_to(mut g, o - 1, b.d) }
+        if ghost_ok && g.bonus[S_BLUEPRINT] > 0.0 { add_ghost(mut g, b); return 2 }
+        return 0
+    }
+    if c == 4 {
+        let o = who(g, b.x, b.y) - 1
+        if g.ents[o].kind == b.kind { return turn_to(mut g, o, b.d) }
+        if log { remember(mut g, false, ghost_of(g.ents[o])) }
+        swap_kind(mut g, o, b)
+    } else {
+        let _ = put(mut g, b)
+    }
+    g.inv[b.kind] = g.inv[b.kind] - 1
+    g.placed[b.kind] = g.placed[b.kind] + 1
+    if log { remember(mut g, true, b) }
+    drop_ghosts_at(mut g, b)
+    let f = foot(g.db.kinds[b.kind], b.d)
+    emit(mut g, EV_PLACE, b.x.to_f64() + f.0.to_f64() / 2.0, b.y.to_f64() + f.1.to_f64() / 2.0, b.kind, 0)
+    1
+}
+
+fn turn_to(mut g: Game, i: u64, d: u64) -> u64 {
+    if g.ents[i].d == d { return 0 }
+    g.ents[i].d = d
+    let k = g.ents[i].kind
+    let class = g.db.kinds[k].class
+    mark_dirty(mut g, class, ports(k).len() > 0)
+    1
+}
+
+/// Replaces a building with a better one of the same shape, keeping recipe, contents and jewels.
+fn swap_kind(mut g: Game, i: u64, b: Ghost) {
+    let old = g.ents[i].kind
+    let class = g.db.kinds[b.kind].class
+    g.ents[i].kind = b.kind
+    g.ents[i].d = if class == C_CRAFT || class == C_CHEST { g.ents[i].d } else { b.d }
+    inv_force(mut g, old, 1)
+    if class == C_BELT || class == C_TUNNEL || class == C_SPLIT { g.belts[g.ents[i].sub].spd = g.db.kinds[b.kind].speed.to_i64() }
+    if class == C_CHEST {
+        let s = g.ents[i].sub
+        let n = g.db.kinds[b.kind].size
+        let c = Chest { id: zeros(n), n: zeros(n) }
+        for q in 0u64..g.chests[s].id.len() {
+            let id = g.chests[s].id[q]
+            let cnt = g.chests[s].n[q]
+            if id == 0 { continue }
+            if q < n { c.id[q] = id; c.n[q] = cnt } else { inv_force(mut g, id, cnt) }
+        }
+        g.chests[s] = move c
+    }
+    let sl = g.db.kinds[b.kind].slots
+    for q in 0u64..4u64 { if q >= sl && g.ents[i].jw[q] > 0 { let j = g.ents[i].jw[q]; inv_force(mut g, j, 1); g.ents[i].jw[q] = 0 } }
+    mark_dirty(mut g, class, ports(b.kind).len() > 0)
+    attach_power(mut g, i)
+    refresh_mods(mut g, i)
+}
+
+fn add_ghost(mut g: Game, b: Ghost) {
+    for q in g.ghosts { if q.x == b.x && q.y == b.y { return } }
+    if g.ghosts.len() < 6000 { g.ghosts.push(b) }
+}
+fn drop_ghosts_at(mut g: Game, b: Ghost) {
+    if g.ghosts.is_empty() { return }
+    let f = foot(g.db.kinds[b.kind], b.d)
+    g.ghosts.retain { q => q.x < b.x || q.y < b.y || q.x >= b.x + f.0 || q.y >= b.y + f.1 }
+}
+
+/// Removes everything inside a rectangle. Returns how many buildings went.
+pub fn remove_area(mut g: Game, x0: i64, y0: i64, x1: i64, y1: i64, log: bool) -> u64 {
+    let n: u64 = 0
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let o = who(g, x, y)
+            if o == 0 { continue }
+            let e = g.ents[o - 1]
+            if e.kind == CRADLE && g.stage > 0 { emit(mut g, EV_DENY, x.to_f64(), y.to_f64(), 1, 0); continue }
+            if log { remember(mut g, false, ghost_of(e)) }
+            remove_ent(mut g, o - 1)
+            if n < 12 { emit(mut g, EV_REMOVE, x.to_f64() + 0.5, y.to_f64() + 0.5, e.kind, 0) }
+            n = n + 1
+        }
+    }
+    g.ghosts.retain { q => q.x < x0 || q.y < y0 || q.x > x1 || q.y > y1 }
+    n
+}
+
+pub fn undo_last(mut g: Game) -> u64 {
+    if g.undo.is_empty() { return 0 }
+    let grp = g.undo[g.undo.len() - 1].group
+    let n: u64 = 0
+    while !g.undo.is_empty() && g.undo[g.undo.len() - 1].group == grp {
+        let u = g.undo[g.undo.len() - 1]
+        g.undo.truncate(g.undo.len() - 1)
+        if u.placed {
+            let o = who(g, u.g.x, u.g.y)
+            if o > 0 && g.ents[o - 1].kind == u.g.kind && !(u.g.kind == CRADLE && g.stage > 0) { remove_ent(mut g, o - 1); n = n + 1 }
+        } else if place(mut g, u.g, true, false) > 0 { n = n + 1 }
+    }
+    n
+}
+
+/// Copies a rectangle into the clipboard, relative to its top-left building.
+pub fn copy_area(mut g: Game, x0: i64, y0: i64, x1: i64, y1: i64) -> u64 {
+    g.clip.clear()
+    let lx = 9999i64
+    let ly = 9999i64
+    let hx = 0i64
+    let hy = 0i64
+    for i in 0u64..g.ents.len() {
+        let e = g.ents[i]
+        if e.kind == 0 || e.kind == CRADLE { continue }
+        let f = foot(g.db.kinds[e.kind], e.d)
+        if e.x > x1 || e.y > y1 || e.x + f.0 <= x0 || e.y + f.1 <= y0 { continue }
+        g.clip.push(ghost_of(e))
+        lx = std.num.min(lx, e.x)
+        ly = std.num.min(ly, e.y)
+        hx = std.num.max(hx, e.x + f.0)
+        hy = std.num.max(hy, e.y + f.1)
+    }
+    for q in mut g.clip { q.x = q.x - lx; q.y = q.y - ly }
+    if g.clip.is_empty() { g.clip_w = 0; g.clip_h = 0 } else { g.clip_w = hx - lx; g.clip_h = hy - ly }
+    g.clip.len()
+}
+pub fn rotate_clip(mut g: Game) {
+    let h = g.clip_h
+    for i in 0u64..g.clip.len() {
+        let q = g.clip[i]
+        let f = foot(g.db.kinds[q.kind], q.d)
+        g.clip[i].x = h - q.y - f.1
+        g.clip[i].y = q.x
+        g.clip[i].d = (q.d + 1) % 4
+    }
+    g.clip_h = g.clip_w
+    g.clip_w = h
+}
+pub fn paste(mut g: Game, x: i64, y: i64) -> u64 {
+    let n: u64 = 0
+    for i in 0u64..g.clip.len() {
+        let q = g.clip[i]
+        q.x = q.x + x
+        q.y = q.y + y
+        if place(mut g, q, true, true) > 0 { n = n + 1 }
+    }
+    n
+}
+
+// ---- Belts
+
+/// Does the belt-like building at index `i` push items out in direction `d` from its tile?
+fn feeds(g: Game, i: u64, d: u64) -> bool {
+    let e = g.ents[i]
+    let c = g.db.kinds[e.kind].class
+    if c == C_BELT { e.d == d } else if c == C_TUNNEL { e.mode == 1 && e.d == d } else { false }
+}
+fn beltlike(c: u64) -> bool { c == C_BELT || c == C_TUNNEL || c == C_SPLIT }
+
+/// Works out where a belt tile hands its items on: ent + 1 and how they join.
+fn link(g: Game, i: u64, d: u64) -> (u64, u64) {
+    let e = g.ents[i]
+    let o = who(g, e.x + dx(d), e.y + dy(d))
+    if o == 0 { return (0, 0) }
+    let t = g.ents[o - 1]
+    let c = g.db.kinds[t.kind].class
+    if c == C_SPLIT { return (o, 0) }
+    if c != C_BELT && c != C_TUNNEL { return (0, 0) }
+    if t.d == d { return if c == C_TUNNEL && t.mode == 1 { (0, 0) } else { (o, 0) } }
+    if (t.d + 2) % 4 == d { return (0, 0) }
+    if c == C_BELT && g.belts[t.sub].shape != 0 { return (o, 0) }
+    // Perpendicular: join the lane on the side we come from.
+    if (d + 2) % 4 == (t.d + 3) % 4 { (o, 1) } else { (o, 2) }
+}
+
+pub fn rebuild_belts(mut g: Game) {
+    g.dirty_belt = false
+    // Pair tunnels: a tunnel whose entrance has no partner yet looks ahead for one facing the same way.
+    for i in 0u64..g.ents.len() { if g.ents[i].kind != 0 && g.db.kinds[g.ents[i].kind].class == C_TUNNEL { g.ents[i].pair = 0 } }
+    for i in 0u64..g.ents.len() {
+        let e = g.ents[i]
+        if e.kind == 0 || g.db.kinds[e.kind].class != C_TUNNEL || e.mode == 1 { continue }
+        let reach = g.db.kinds[e.kind].size.to_i64()
+        for s in 1i64..=reach {
+            let o = who(g, e.x + dx(e.d) * s, e.y + dy(e.d) * s)
+            if o == 0 { continue }
+            let t = g.ents[o - 1]
+            if t.kind != e.kind || t.d != e.d { continue }
+            if t.mode == 1 && t.pair == 0 { g.ents[i].pair = o; g.ents[o - 1].pair = i + 1 }
+            break
+        }
+    }
+    for b in 0u64..g.belts.len() {
+        let i = g.belts[b].ent
+        if g.ents.len() == 0 || g.ents[i].kind == 0 || g.ents[i].sub != b || !beltlike(g.db.kinds[g.ents[i].kind].class) { continue }
+        let e = g.ents[i]
+        g.belts[b].shape = 0
+        if g.db.kinds[e.kind].class != C_BELT { continue }
+        let back = who(g, e.x - dx(e.d), e.y - dy(e.d))
+        let straight = back > 0 && (feeds(g, back - 1, e.d) || g.db.kinds[g.ents[back - 1].kind].class == C_SPLIT)
+        let ld = (e.d + 1) % 4   // a feeder on the left travels right
+        let rd = (e.d + 3) % 4
+        let l = who(g, e.x - dx(ld), e.y - dy(ld))
+        let r = who(g, e.x - dx(rd), e.y - dy(rd))
+        let lf = l > 0 && feeds(g, l - 1, ld)
+        let rf = r > 0 && feeds(g, r - 1, rd)
+        if !straight && lf != rf { g.belts[b].shape = if rf { 1 } else { 2 } }
+    }
+    for b in 0u64..g.belts.len() {
+        let i = g.belts[b].ent
+        if g.ents.len() == 0 || g.ents[i].kind == 0 || g.ents[i].sub != b || !beltlike(g.db.kinds[g.ents[i].kind].class) { continue }
+        let e = g.ents[i]
+        let c = g.db.kinds[e.kind].class
+        if c == C_TUNNEL && e.mode == 0 { g.belts[b].nxt = e.pair; g.belts[b].join = 0 }
+        else { let q = link(g, i, e.d); g.belts[b].nxt = q.0; g.belts[b].join = q.1 }
+    }
+    // Downstream first, so a full belt moves as one.
+    g.border.clear()
+    let mark = nots(g.belts.len())
+    let path: Vec<u64> = []
+    for b in 0u64..g.belts.len() {
+        let i = g.belts[b].ent
+        if mark[b] || g.ents.len() == 0 || g.ents[i].kind == 0 || g.ents[i].sub != b || !beltlike(g.db.kinds[g.ents[i].kind].class) { continue }
+        path.clear()
+        let c = b
+        while !mark[c] {
+            mark[c] = true
+            path.push(c)
+            let n = g.belts[c].nxt
+            if n == 0 { break }
+            c = g.ents[n - 1].sub
+        }
+        let q = path.len()
+        while q > 0 { q = q - 1; g.border.push(path[q]) }
+    }
+}
+
+// ---- Power
+
+fn pole_covers(g: Game, p: Ent, e: Ent) -> bool {
+    let k = g.db.kinds[p.kind]
+    let r = k.speed
+    let f = foot(g.db.kinds[e.kind], e.d)
+    let cx = p.x.to_f64() + k.w.to_f64() / 2.0
+    let cy = p.y.to_f64() + k.h.to_f64() / 2.0
+    let rr = r + k.w.to_f64() / 2.0
+    e.x.to_f64() < cx + rr && e.y.to_f64() < cy + rr && (e.x + f.0).to_f64() > cx - rr && (e.y + f.1).to_f64() > cy - rr
+}
+
+pub fn uses_power(k: Kind) -> bool {
+    (k.kw > 0.0 && !k.burner) || k.class == C_ENGINE || k.class == C_SOLAR || k.class == C_ACCU || k.class == C_REACTOR
+}
+
+/// Connects one new building to the nearest pole that covers it.
+fn attach_power(mut g: Game, i: u64) {
+    let e = g.ents[i]
+    if !uses_power(g.db.kinds[e.kind]) { return }
+    g.ents[i].pnet = 0
+    let f = foot(g.db.kinds[e.kind], e.d)
+    for y in (e.y - 10)..(e.y + f.1 + 10) {
+        for x in (e.x - 10)..(e.x + f.0 + 10) {
+            let o = who(g, x, y)
+            if o == 0 || g.db.kinds[g.ents[o - 1].kind].class != C_POLE { continue }
+            if pole_covers(g, g.ents[o - 1], e) { g.ents[i].pnet = g.ents[o - 1].pnet; return }
+        }
+    }
+}
+
+fn root(mut p: Vec<u64>, i: u64) -> u64 {
+    let r = i
+    while p[r] != r { p[r] = p[p[r]]; r = p[r] }
+    r
+}
+fn unite(mut p: Vec<u64>, a: u64, b: u64) {
+    let x = root(mut p, a)
+    let y = root(mut p, b)
+    if x != y { p[y] = x }
+}
+
+pub fn rebuild_power(mut g: Game) {
+    g.dirty_power = false
+    let poles: Vec<u64> = []
+    for i in 0u64..g.ents.len() {
+        if g.ents[i].kind != 0 && g.db.kinds[g.ents[i].kind].class == C_POLE { poles.push(i) }
+    }
+    let par: Vec<u64> = [i for i in 0..poles.len()]
+    g.wires.clear()
+    // Shortest links first, and skip links between poles that already share a neighbour: tidy wires.
+    let links: Vec<(u64, u64, u64)> = []
+    for a in 0u64..poles.len() {
+        let p = g.ents[poles[a]]
+        let pk = g.db.kinds[p.kind].size.to_i64()
+        for b in (a + 1)..poles.len() {
+            let q = g.ents[poles[b]]
+            let r = std.num.min(pk, g.db.kinds[q.kind].size.to_i64())
+            let ex = q.x - p.x
+            let ey = q.y - p.y
+            if ex > r || ex < 0 - r || ey > r || ey < 0 - r { continue }
+            let d2 = ex * ex + ey * ey
+            if d2 <= r * r { links.push((d2.to_u64(), a, b)) }
+        }
+    }
+    links.sort_by { (a: (u64, u64, u64), b: (u64, u64, u64)) -> std.Ordering => a.0.cmp(b.0) }
+    for l in links {
+        if root(mut par, l.1) == root(mut par, l.2) { continue }
+        unite(mut par, l.1, l.2)
+        g.wires.push(Wire { a: poles[l.1], b: poles[l.2] })
+    }
+    let old: Vec<PNet> = g.pnets.clone()
+    let was: Vec<u64> = [g.ents[i].pnet for i in poles]
+    g.pnets.clear()
+    g.pnets.push(PNet { demand: 0.0, want: 0.0, avail: 0.0, made: 0.0, sat: 0.0, load: 0.0, store: 0.0, cap: 0.0, solar: 0.0 })
+    let idx = zeros(poles.len())
+    for a in 0u64..poles.len() {
+        let r = root(mut par, a)
+        if idx[r] == 0 {
+            idx[r] = g.pnets.len()
+            let sat = if was[a] > 0 && was[a] < old.len() { old[was[a]].sat } else { 1.0f64 }
+            g.pnets.push(PNet { demand: 0.0, want: 0.0, avail: 0.0, made: 0.0, sat, load: 0.0, store: 0.0, cap: 0.0, solar: 0.0 })
+        }
+        g.ents[poles[a]].pnet = idx[r]
+    }
+    for i in 0u64..g.ents.len() {
+        if g.ents[i].kind != 0 && uses_power(g.db.kinds[g.ents[i].kind]) { attach_power(mut g, i) }
+    }
+}
+
+// ---- Fluids
+
+/// Every pipe, tunnel, tank and machine fitting is a node; touching nodes share one network.
+pub fn rebuild_fluids(mut g: Game) {
+    g.dirty_fluid = false
+    let n = g.ents.len()
+    let par: Vec<u64> = [i for i in 0..(n * 5)]
+    let used = nots(n * 5)
+    // Remember what each node held, so splitting or joining a network keeps its contents.
+    let amt = zerof(n * 5)
+    let flu = zeros(n * 5)
+    let caps = zerof(n * 5)
+    for i in 0u64..n {
+        let e = g.ents[i]
+        if e.kind == 0 { continue }
+        let c = g.db.kinds[e.kind].class
+        if c == C_PIPE || c == C_PTUN { used[i * 5] = true; caps[i * 5] = 100.0 }
+        else { for p in ports(e.kind) { used[i * 5 + p.3] = true; caps[i * 5 + p.3] = if c == C_TANK { 25000.0 } else { 50.0 } } }
+        for s in 0u64..5u64 {
+            let f = e.fnet[s]
+            if used[i * 5 + s] && f > 0 && f < g.fnets.len() && g.fnets[f].cap > 0.0 {
+                amt[i * 5 + s] = g.fnets[f].amt * caps[i * 5 + s] / g.fnets[f].cap
+                flu[i * 5 + s] = g.fnets[f].fluid
+            }
+        }
+        if c == C_PTUN { g.ents[i].pair = 0 }
+    }
+    for i in 0u64..n {
+        let e = g.ents[i]
+        if e.kind == 0 { continue }
+        let c = g.db.kinds[e.kind].class
+        if c == C_PIPE {
+            for d in 0u64..4u64 { join_at(g, mut par, i * 5, e.x + dx(d), e.y + dy(d), d) }
+        } else if c == C_PTUN {
+            // The mouth is behind; the partner is ahead, facing back.
+            let back = (e.d + 2) % 4
+            join_at(g, mut par, i * 5, e.x + dx(back), e.y + dy(back), back)
+            if e.pair == 0 {
+                for s in 1i64..=10i64 {
+                    let o = who(g, e.x + dx(e.d) * s, e.y + dy(e.d) * s)
+                    if o == 0 || g.ents[o - 1].kind != e.kind { continue }
+                    if g.ents[o - 1].d == back && g.ents[o - 1].pair == 0 {
+                        unite(mut par, i * 5, (o - 1) * 5)
+                        g.ents[i].pair = o
+                        g.ents[o - 1].pair = i + 1
+                    }
+                    break
+                }
+            }
+        } else {
+            let k = g.db.kinds[e.kind]
+            for p in ports(e.kind) {
+                let q = spin(k, e.d, p.0, p.1)
+                let d = (p.2 + e.d) % 4
+                join_at(g, mut par, i * 5 + p.3, e.x + q.0 + dx(d), e.y + q.1 + dy(d), d)
+            }
+        }
+    }
+    g.fnets.clear()
+    g.fnets.push(FNet { fluid: 0, amt: 0.0, cap: 0.0, flow: 0.0 })
+    let idx = zeros(n * 5)
+    for a in 0u64..(n * 5) {
+        if !used[a] { continue }
+        let r = root(mut par, a)
+        if idx[r] == 0 { idx[r] = g.fnets.len(); g.fnets.push(FNet { fluid: 0, amt: 0.0, cap: 0.0, flow: 0.0 }) }
+        let f = idx[r]
+        g.fnets[f].cap = g.fnets[f].cap + caps[a]
+        if amt[a] > 0.001 {
+            if g.fnets[f].fluid == 0 || g.fnets[f].fluid == flu[a] { g.fnets[f].fluid = flu[a]; g.fnets[f].amt = g.fnets[f].amt + amt[a] }
+            else if amt[a] > g.fnets[f].amt { g.fnets[f].fluid = flu[a]; g.fnets[f].amt = amt[a] }
+        }
+        g.ents[a / 5].fnet[a % 5] = f
+    }
+}
+
+/// Unites node `a`, which opens toward tile (x, y) while travelling in direction `d`, with whatever opens back at it.
+fn join_at(g: Game, mut par: Vec<u64>, a: u64, x: i64, y: i64, d: u64) {
+    let o = who(g, x, y)
+    if o == 0 { return }
+    let t = g.ents[o - 1]
+    let c = g.db.kinds[t.kind].class
+    if c == C_PIPE { unite(mut par, a, (o - 1) * 5); return }
+    if c == C_PTUN { if t.d == d { unite(mut par, a, (o - 1) * 5) }; return }
+    let k = g.db.kinds[t.kind]
+    for p in ports(t.kind) {
+        let q = spin(k, t.d, p.0, p.1)
+        if t.x + q.0 == x && t.y + q.1 == y && (p.2 + t.d) % 4 == (d + 2) % 4 { unite(mut par, a, (o - 1) * 5 + p.3) }
+    }
+}
+
+// ---- Speed, power and yield modifiers
+
+pub fn jewel_fx(j: u64) -> (f64, f64, f64) {
+    if j == RUBY { (0.25, 0.4, 0.0) } else if j == RUBY2 { (0.5, 0.7, 0.0) }
+    else if j == SAPPHIRE { (0.0, -0.3, 0.0) } else if j == SAPPHIRE2 { (0.0, -0.5, 0.0) }
+    else if j == EMERALD { (-0.05, 0.4, 0.05) } else if j == EMERALD2 { (-0.1, 0.8, 0.1) }
+    else { (0.0, 0.0, 0.0) }
+}
+
+fn refresh_boost(mut g: Game, i: u64) {
+    let e = g.ents[i]
+    let c = g.db.kinds[e.kind].class
+    if c != C_CRAFT && c != C_DRILL && c != C_LAB && c != C_PUMPJACK && c != C_CATCHER { return }
+    let f = foot(g.db.kinds[e.kind], e.d)
+    let seen: Vec<u64> = []
+    let b = 0.0f64
+    let js = 0.0f64
+    let jp = 0.0f64
+    let je = 0.0f64
+    for y in (e.y - 4)..(e.y + f.1 + 4) {
+        for x in (e.x - 4)..(e.x + f.0 + 4) {
+            let o = who(g, x, y)
+            if o == 0 || g.ents[o - 1].kind != METRONOME || seen.contains(o) || seen.len() >= 8 { continue }
+            seen.push(o)
+            b = b + 0.3 * (1.0 + g.bonus[S_BEACON] / 100.0)
+            for q in 0u64..2u64 {
+                let fx = jewel_fx(g.ents[o - 1].jw[q])
+                js = js + fx.0 * 0.5
+                je = je + fx.1 * 0.5
+                jp = jp + fx.2 * 0.5
+            }
+        }
+    }
+    g.ents[i].boost = b
+    g.ents[i].bjs = js
+    g.ents[i].bje = je
+    g.ents[i].bjp = jp
+}
+
+/// Caches speed, power draw and free-output fraction for one building.
+pub fn refresh_mods(mut g: Game, i: u64) {
+    let e = g.ents[i]
+    let k = g.db.kinds[e.kind]
+    let jm = 1.0 + g.bonus[S_JEWEL] / 100.0
+    let s = 1.0 + e.boost + e.bjs * jm
+    let p = 1.0 + e.bje
+    let y = e.bjp * jm
+    for q in 0u64..4u64 {
+        let fx = jewel_fx(e.jw[q])
+        s = s + fx.0 * jm
+        p = p + fx.1
+        y = y + fx.2 * jm
+    }
+    let c = e.clock.to_f64() / 100.0
+    let thrift = 1.0 - g.bonus[S_THRIFT] / 100.0
+    let b = 1.0f64
+    if k.class == C_DRILL || k.class == C_PUMPJACK { b = 1.0 + g.bonus[S_MINE] / 100.0 }
+    else if k.class == C_LAB { b = 1.0 + g.bonus[S_LAB] / 100.0 }
+    else if k.class == C_CATCHER { b = 1.0 + g.bonus[S_MOON] / 100.0 }
+    else if k.class == C_CRAFT {
+        b = if (k.cats & R_FURN) != 0 { 1.0 + g.bonus[S_FURN] / 100.0 }
+            else if (k.cats & R_ASM) != 0 { 1.0 + g.bonus[S_ASM] / 100.0 }
+            else if (k.cats & (R_CHEM | R_REFINE)) != 0 { 1.0 + g.bonus[S_CHEM] / 100.0 }
+            else { 1.0 + g.bonus[S_FINE] / 100.0 }
+    }
+    g.ents[i].sp = k.speed * std.f64.max(s, 0.1) * c * b
+    g.ents[i].pr = y
+    let load = std.f64.pow(c, 1.6)
+    g.ents[i].pw = if k.burner { k.kw * load } else { k.kw * std.f64.max(p, 0.2) * thrift * load }
+}
+pub fn refresh_all(mut g: Game) {
+    g.dirty_mods = false
+    for i in 0u64..g.ents.len() { if g.ents[i].kind != 0 { refresh_boost(mut g, i); refresh_mods(mut g, i) } }
+}

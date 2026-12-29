@@ -1,0 +1,252 @@
+/// Game state. One `Ent` per building, belts keep their items in a parallel table.
+namespace esc
+
+@derive(Copy)
+pub struct Ent {
+    kind: u64, x: i64, y: i64, d: u64, status: u64
+    recipe: u64, lock: bool, busy: bool, prog: f64, bar: f64
+    inp: [u64; 7], out: [u64; 3], fin: [f64; 2], fout: [f64; 3]
+    fuel: u64, fuel_n: u64, heat: f64
+    clock: u64, jw: [u64; 4]
+    aux: f64, held: u64, held_n: u64, filter: u64, mode: u64
+    pnet: u64, fnet: [u64; 5]
+    phase: f64, made: u64, sub: u64, pair: u64
+    boost: f64, bjs: f64, bjp: f64, bje: f64   // what nearby metronomes add: speed, speed from jewels, free output, power
+    sp: f64, pw: f64, pr: f64                  // cached speed, draw in kW, free output fraction
+    seek: u64                                  // drill cursor
+}
+
+/// Items on one tile. Lane 0 is left of travel, lane 1 right. Index 0 in each lane is the front item.
+@derive(Copy)
+pub struct Belt {
+    it: [u64; 8], pos: [i64; 8], n: [u64; 2]
+    spd: i64
+    nxt: u64       // ent + 1, or 0
+    join: u64      // 0 append, 1 side-load lane 0, 2 side-load lane 1
+    shape: u64     // 0 straight, 1 fed from the right, 2 fed from the left
+    rr: u64
+    ent: u64
+}
+
+pub struct Chest { id: Vec<u64>, n: Vec<u64> }
+
+@derive(Copy) pub struct PNet { demand: f64, want: f64, avail: f64, made: f64, sat: f64, load: f64, store: f64, cap: f64, solar: f64 }
+@derive(Copy) pub struct FNet { fluid: u64, amt: f64, cap: f64, flow: f64 }
+@derive(Copy) pub struct Wreck { x: i64, y: i64, d: u64, model: u64, open: bool, seen: bool }
+@derive(Copy) pub struct Shard { x: f64, y: f64, n: u64, t: f64 }
+@derive(Copy) pub struct Flight { port: u64, item: u64, n: u64, sx: f64, sy: f64, dst: u64, dstkind: u64, tx: f64, ty: f64, px: f64, py: f64, leg: u64, x: f64, y: f64 }
+@derive(Copy) pub struct Ghost { kind: u64, x: i64, y: i64, d: u64, recipe: u64, filter: u64, mode: u64, clock: u64 }
+@derive(Copy) pub struct Job { recipe: u64, left: u64, busy: bool, prog: f64 }
+@derive(Copy) pub struct Event { k: u64, x: f64, y: f64, a: u64, b: u64 }
+@derive(Copy) pub struct Undo { group: u64, placed: bool, g: Ghost }
+@derive(Copy) pub struct Wire { a: u64, b: u64 }
+
+// Events the page turns into sound, particles and messages.
+pub const EV_PLACE: u64 = 1
+pub const EV_REMOVE: u64 = 2
+pub const EV_MINE: u64 = 3
+pub const EV_CRAFT: u64 = 4
+pub const EV_RESEARCH: u64 = 5
+pub const EV_STAGE: u64 = 6
+pub const EV_GOAL: u64 = 7
+pub const EV_FEAT: u64 = 8
+pub const EV_METEOR: u64 = 9
+pub const EV_LAND: u64 = 10
+pub const EV_PICKUP: u64 = 11
+pub const EV_WRECK: u64 = 12
+pub const EV_FULL: u64 = 13
+pub const EV_LAUNCH: u64 = 14
+pub const EV_DENY: u64 = 15
+pub const EV_CRAFT_FAIL: u64 = 16
+pub const EV_ESCAPED: u64 = 17
+pub const EV_ALT: u64 = 18
+
+pub struct Game {
+    db: Db
+    seed: u64, rng: u64, tick: u64
+    // World
+    ground: Vec<u8>, ore: Vec<u8>, rich: Vec<u8>, deco: Vec<u8>, dhp: Vec<u8>, seen: Vec<u8>
+    occ: Vec<u64>
+    wrecks: Vec<Wreck>, shards: Vec<Shard>, next_fall: f64
+    spawn_x: f64, spawn_y: f64
+    // Buildings
+    ents: Vec<Ent>, free: Vec<u64>, nent: u64
+    belts: Vec<Belt>, bfree: Vec<u64>, border: Vec<u64>
+    chests: Vec<Chest>, cfree: Vec<u64>
+    ghosts: Vec<Ghost>, clip: Vec<Ghost>, clip_w: i64, clip_h: i64
+    undo: Vec<Undo>, group: u64
+    pnets: Vec<PNet>, fnets: Vec<FNet>, wires: Vec<Wire>
+    flights: Vec<Flight>, deliveries: u64
+    dirty_belt: bool, dirty_power: bool, dirty_fluid: bool, dirty_mods: bool
+    world_rev: u64       // bumps when ground decoration changes, so the page rebuilds its static lists
+    // Player
+    px: f64, py: f64, vx: f64, vy: f64, face: f64, stride: f64, walked: f64
+    inv: Vec<u64>, jobs: Vec<Job>
+    mine_t: f64, mine_x: i64, mine_y: i64, mining: bool
+    // Knowledge
+    known: Vec<bool>, done: Vec<u64>, tprog: Vec<f64>, queue: Vec<u64>
+    bonus: Vec<f64>, prod: Vec<f64>, ndone: u64, spent_core: u64, offer: Vec<u64>
+    // Ark
+    stage: u64, ark: Vec<u64>, launch_t: f64, escaped: bool, escaped_at: u64, cradle: u64
+    // Progress
+    goal: u64, feats: Vec<bool>, opened: u64
+    made: Vec<u64>, used: Vec<u64>, placed: Vec<u64>
+    hist: Vec<u64>, uhist: Vec<u64>, sec: u64       // 60 one-second buckets per item
+    mhist: Vec<u64>, minute: u64                     // 120 one-minute buckets per item
+    phist: Vec<f64>                                  // power: demand, made per minute-second bucket
+    power_made: f64, power_want: f64
+    events: Vec<Event>
+}
+
+pub fn zeros(n: u64) -> Vec<u64> { [0u64 for _i in 0..n] }
+pub fn zerof(n: u64) -> Vec<f64> { [0.0f64 for _i in 0..n] }
+pub fn zerob(n: u64) -> Vec<u8> { [0u8 for _i in 0..n] }
+pub fn nots(n: u64) -> Vec<bool> { [false for _i in 0..n] }
+
+pub fn blank_ent() -> Ent {
+    Ent {
+        kind: 0, x: 0, y: 0, d: 0, status: 0, recipe: 0, lock: false, busy: false, prog: 0.0, bar: 0.0
+        inp: [0; 7], out: [0; 3], fin: [0.0; 2], fout: [0.0; 3], fuel: 0, fuel_n: 0, heat: 0.0
+        clock: 100, jw: [0; 4], aux: 0.0, held: 0, held_n: 0, filter: 0, mode: 0, pnet: 0, fnet: [0; 5]
+        phase: 0.0, made: 0, sub: 0, pair: 0, boost: 0.0, bjs: 0.0, bjp: 0.0, bje: 0.0, sp: 1.0, pw: 0.0, pr: 0.0, seek: 0
+    }
+}
+pub fn blank_belt() -> Belt {
+    Belt { it: [0; 8], pos: [0; 8], n: [0; 2], spd: 8, nxt: 0, join: 0, shape: 0, rr: 0, ent: 0 }
+}
+
+pub fn new_game(seed: u64) -> Game {
+    let d = load_db()
+    let nr = d.recipes.len()
+    let nt = d.techs.len()
+    let nf = d.feats.len()
+    let n = (W * H).to_u64()
+    let g = Game {
+        db: move d, seed, rng: seed.wrapping_mul(0x9E3779B97F4A7C15) ^ 0xD1B54A32D192ED03, tick: 0
+        ground: zerob(n), ore: zerob(n), rich: zerob(n), deco: zerob(n), dhp: zerob(n), seen: zerob(1600), occ: zeros(n)
+        wrecks: [], shards: [], next_fall: 480.0, spawn_x: 160.5, spawn_y: 160.5
+        ents: [], free: [], nent: 0, belts: [], bfree: [], border: [], chests: [], cfree: []
+        ghosts: [], clip: [], clip_w: 0, clip_h: 0, undo: [], group: 0
+        pnets: [], fnets: [], wires: [], flights: [], deliveries: 0
+        dirty_belt: false, dirty_power: false, dirty_fluid: false, dirty_mods: false, world_rev: 1
+        px: 160.5, py: 160.5, vx: 0.0, vy: 0.0, face: 3.14159, stride: 0.0, walked: 0.0
+        inv: zeros(NITEM), jobs: [], mine_t: 0.0, mine_x: 0, mine_y: 0, mining: false
+        known: nots(nr), done: zeros(nt), tprog: zerof(nt), queue: [], bonus: zerof(NSTAT), prod: zerof(NITEM), ndone: 0
+        spent_core: 0, offer: [], stage: 0, ark: zeros(8), launch_t: 0.0, escaped: false, escaped_at: 0, cradle: 0
+        goal: 0, feats: nots(nf), opened: 0
+        made: zeros(NITEM), used: zeros(NITEM), placed: zeros(NITEM)
+        hist: zeros(NITEM * 60), uhist: zeros(NITEM * 60), sec: 0, mhist: zeros(NITEM * 120), minute: 0, phist: zerof(240)
+        power_made: 0.0, power_want: 0.0, events: []
+    }
+    for i in 0u64..nr { if g.db.recipes[i].start { g.known[i] = true } }
+    generate(mut g)
+    g
+}
+
+@overflow(wrap)
+pub fn rand(mut g: Game) -> u64 {
+    let x = g.rng
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    g.rng = x
+    x >> 11
+}
+pub fn rnd(mut g: Game) -> f64 { (rand(mut g) % 1000000).to_f64() / 1000000.0 }
+
+pub fn emit(mut g: Game, k: u64, x: f64, y: f64, a: u64, b: u64) {
+    if g.events.len() < 200 { g.events.push(Event { k, x, y, a, b }) }
+}
+
+pub fn note_made(mut g: Game, item: u64, n: u64) {
+    g.made[item] = g.made[item] + n
+    let i = item * 60 + g.sec
+    g.hist[i] = g.hist[i] + n
+    let m = item * 120 + g.minute
+    g.mhist[m] = g.mhist[m] + n
+}
+pub fn note_used(mut g: Game, item: u64, n: u64) {
+    g.used[item] = g.used[item] + n
+    let i = item * 60 + g.sec
+    g.uhist[i] = g.uhist[i] + n
+}
+pub fn rate(g: Game, item: u64) -> u64 {
+    let t: u64 = 0
+    for i in 0u64..60u64 { t = t + g.hist[item * 60 + i] }
+    t
+}
+pub fn urate(g: Game, item: u64) -> u64 {
+    let t: u64 = 0
+    for i in 0u64..60u64 { t = t + g.uhist[item * 60 + i] }
+    t
+}
+
+// Inventory. A flat count per item; the limit is how many stacks those counts would fill.
+pub fn inv_slots(g: Game) -> u64 { 40 + g.bonus[S_INV].to_u64() }
+pub fn inv_used(g: Game) -> u64 {
+    let t: u64 = 0
+    for i in 1u64..NITEM { if g.inv[i] > 0 { t = t + (g.inv[i] + g.db.items[i].stack - 1) / g.db.items[i].stack } }
+    t
+}
+/// Adds up to `n` and returns how many fitted.
+pub fn inv_add(mut g: Game, item: u64, n: u64) -> u64 {
+    if item == 0 || n == 0 { return 0 }
+    let st = g.db.items[item].stack
+    let have = g.inv[item]
+    let mine = (have + st - 1) / st
+    let used = inv_used(g)
+    let cap = inv_slots(g)
+    let open: u64 = if cap > used { cap - used } else { 0 }
+    let room = (mine + open) * st - have
+    let k = std.num.min(n, room)
+    g.inv[item] = have + k
+    k
+}
+/// Gives items back even when full: refunds must never be lost.
+pub fn inv_force(mut g: Game, item: u64, n: u64) { if item > 0 { g.inv[item] = g.inv[item] + n } }
+
+pub fn chest_count(c: Chest, item: u64) -> u64 {
+    let t: u64 = 0
+    for i in 0u64..c.id.len() { if c.id[i] == item { t = t + c.n[i] } }
+    t
+}
+pub fn chest_room(c: Chest, item: u64, stack: u64) -> u64 {
+    let t: u64 = 0
+    for i in 0u64..c.id.len() {
+        if c.id[i] == 0 { t = t + stack } else if c.id[i] == item && c.n[i] < stack { t = t + stack - c.n[i] }
+    }
+    t
+}
+pub fn chest_add(mut c: Chest, item: u64, n: u64, stack: u64) -> u64 {
+    let left = n
+    for i in 0u64..c.id.len() {
+        if left > 0 && c.id[i] == item && c.n[i] < stack {
+            let k = std.num.min(left, stack - c.n[i])
+            c.n[i] = c.n[i] + k
+            left = left - k
+        }
+    }
+    for i in 0u64..c.id.len() {
+        if left > 0 && c.id[i] == 0 {
+            let k = std.num.min(left, stack)
+            c.id[i] = item
+            c.n[i] = k
+            left = left - k
+        }
+    }
+    n - left
+}
+pub fn chest_take(mut c: Chest, item: u64, n: u64) -> u64 {
+    let left = n
+    let i = c.id.len()
+    while i > 0 && left > 0 {
+        i = i - 1
+        if c.id[i] == item {
+            let k = std.num.min(left, c.n[i])
+            c.n[i] = c.n[i] - k
+            left = left - k
+            if c.n[i] == 0 { c.id[i] = 0 }
+        }
+    }
+    n - left
+}

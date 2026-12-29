@@ -1,0 +1,614 @@
+/// The exported functions. The page holds one opaque handle and passes buffers it allocated.
+/// Text goes out as JSON; frames go out as floats.
+namespace esc
+
+pub struct Session { g: Game, v: View, out: std.bytes.Bytes, sig: u64 }
+
+fn num(mut b: std.bytes.Bytes, x: f64) {
+    let v = std.f64.clamp(x, -1.0e14, 1.0e14)
+    if v < 0.0 { b.push_byte(45u8); v = 0.0 - v }
+    let n = (v * 100.0 + 0.5).to_u64()
+    b.push_u64(n / 100)
+    let r = n % 100
+    if r > 0 { b.push_byte(46u8); b.push_byte((48 + r / 10).to_u8()); if r % 10 > 0 { b.push_byte((48 + r % 10).to_u8()) } }
+}
+fn key(mut b: std.bytes.Bytes, k: str) { b.push_byte(34u8); b.push_str(k); b.push_str("\":") }
+fn text(mut b: std.bytes.Bytes, k: str, v: str) { key(mut b, k); b.push_byte(34u8); b.push_str(v); b.push_str("\",") }
+fn nat(mut b: std.bytes.Bytes, k: str, v: u64) { key(mut b, k); b.push_u64(v); b.push_byte(44u8) }
+fn real(mut b: std.bytes.Bytes, k: str, v: f64) { key(mut b, k); num(mut b, v); b.push_byte(44u8) }
+/// Drops a trailing comma, then closes.
+fn close(mut b: std.bytes.Bytes, c: u8) {
+    let n = b.len()
+    if n > 0 && b.byte(n - 1) == 44u8 { b.truncate(n - 1) }
+    b.push_byte(c)
+}
+fn list(mut b: std.bytes.Bytes, k: str, v: Vec<u64>) {
+    key(mut b, k)
+    b.push_byte(91u8)
+    for x in v { b.push_u64(x); b.push_byte(44u8) }
+    close(mut b, 93u8)
+    b.push_byte(44u8)
+}
+fn sep(mut b: std.bytes.Bytes) { b.push_byte(44u8) }
+
+fn goals_json(mut b: std.bytes.Bytes, k: str, v: Vec<Goal>) {
+    key(mut b, k)
+    b.push_byte(91u8)
+    for q in v {
+        b.push_byte(123u8)
+        text(mut b, "name", q.name); text(mut b, "hint", q.hint); nat(mut b, "what", q.what); nat(mut b, "arg", q.arg); nat(mut b, "n", q.n); nat(mut b, "reward", q.reward); nat(mut b, "rn", q.rn)
+        close(mut b, 125u8); sep(mut b)
+    }
+    close(mut b, 93u8)
+    sep(mut b)
+}
+
+/// All definitions: the page has no tables of its own.
+fn data_json(g: Game, mut b: std.bytes.Bytes) {
+    b.push_byte(123u8)
+    key(mut b, "items"); b.push_byte(91u8)
+    for i in 0u64..NITEM {
+        let t = g.db.items[i]
+        let k = g.db.kinds[i]
+        b.push_byte(123u8)
+        nat(mut b, "id", i); text(mut b, "key", t.key); text(mut b, "name", t.name); text(mut b, "desc", t.desc)
+        nat(mut b, "stack", t.stack); real(mut b, "fuel", t.fuel); nat(mut b, "group", t.group)
+        nat(mut b, "class", k.class); nat(mut b, "w", k.w.to_u64()); nat(mut b, "h", k.h.to_u64()); real(mut b, "kw", k.kw); real(mut b, "speed", k.speed)
+        nat(mut b, "cats", k.cats); nat(mut b, "slots", k.slots); nat(mut b, "size", k.size); nat(mut b, "burner", if k.burner { 1 } else { 0 })
+        close(mut b, 125u8); sep(mut b)
+    }
+    close(mut b, 93u8); sep(mut b)
+    key(mut b, "recipes"); b.push_byte(91u8)
+    for r in g.db.recipes {
+        b.push_byte(123u8)
+        text(mut b, "key", g.db.rtext[r.id].key); text(mut b, "name", g.db.rtext[r.id].name); nat(mut b, "cat", r.cat); real(mut b, "secs", r.secs); nat(mut b, "alt", if r.alt { 1 } else { 0 })
+        key(mut b, "in"); b.push_byte(91u8); for i in 0u64..r.nin { b.push_byte(91u8); b.push_u64(r.in_id[i]); sep(mut b); b.push_u64(r.in_n[i]); b.push_str("],") }; close(mut b, 93u8); sep(mut b)
+        key(mut b, "out"); b.push_byte(91u8); for i in 0u64..r.nout { b.push_byte(91u8); b.push_u64(r.out_id[i]); sep(mut b); b.push_u64(r.out_n[i]); b.push_str("],") }; close(mut b, 93u8); sep(mut b)
+        key(mut b, "fin"); b.push_byte(91u8); for i in 0u64..r.nfin { b.push_byte(91u8); b.push_u64(r.fin_id[i]); sep(mut b); num(mut b, r.fin_n[i]); b.push_str("],") }; close(mut b, 93u8); sep(mut b)
+        key(mut b, "fout"); b.push_byte(91u8); for i in 0u64..r.nfout { b.push_byte(91u8); b.push_u64(r.fout_id[i]); sep(mut b); num(mut b, r.fout_n[i]); b.push_str("],") }; close(mut b, 93u8); sep(mut b)
+        close(mut b, 125u8); sep(mut b)
+    }
+    close(mut b, 93u8); sep(mut b)
+    key(mut b, "techs"); b.push_byte(91u8)
+    for t in g.db.techs {
+        b.push_byte(123u8)
+        text(mut b, "key", t.key); text(mut b, "name", t.name); text(mut b, "desc", t.desc); text(mut b, "icon", t.icon)
+        nat(mut b, "branch", t.branch); nat(mut b, "era", t.era); nat(mut b, "units", t.units); real(mut b, "secs", t.secs); nat(mut b, "repeat", if t.repeat { 1 } else { 0 })
+        list(mut b, "pre", t.prereq); list(mut b, "unlocks", t.unlocks); list(mut b, "stat", t.stat)
+        key(mut b, "amount"); b.push_byte(91u8); for a in t.amount { num(mut b, a); sep(mut b) }; close(mut b, 93u8); sep(mut b)
+        close(mut b, 125u8); sep(mut b)
+    }
+    close(mut b, 93u8); sep(mut b)
+    key(mut b, "stages"); b.push_byte(91u8)
+    for s in g.db.stages { b.push_byte(123u8); text(mut b, "name", s.name); text(mut b, "desc", s.desc); list(mut b, "item", s.item); list(mut b, "n", s.n); close(mut b, 125u8); sep(mut b) }
+    close(mut b, 93u8); sep(mut b)
+    goals_json(mut b, "goals", g.db.goals)
+    goals_json(mut b, "feats", g.db.feats)
+    key(mut b, "fluids"); b.push_byte(91u8)
+    for i in 0u64..10u64 { b.push_str("[\""); b.push_str(FLUID_KEYS[i]); b.push_str("\",\""); b.push_str(g.db.fluids[i]); b.push_str("\"],") }
+    close(mut b, 93u8); sep(mut b)
+    key(mut b, "branches"); b.push_byte(91u8)
+    for n in BRANCHES { b.push_byte(34u8); b.push_str(n); b.push_str("\",") }
+    close(mut b, 93u8); sep(mut b)
+    key(mut b, "models"); b.push_byte(91u8)
+    for n in MODELS { b.push_byte(34u8); b.push_str(n); b.push_str("\",") }
+    close(mut b, 93u8); sep(mut b)
+    nat(mut b, "itemModel", ITEM_MODEL); nat(mut b, "lists", NLIST); nat(mut b, "w", W.to_u64()); nat(mut b, "h", H.to_u64())
+    close(mut b, 125u8)
+}
+
+/// What the interface needs several times a second.
+fn hud_json(g: Game, mut b: std.bytes.Bytes) {
+    b.push_byte(123u8)
+    nat(mut b, "tick", g.tick); real(mut b, "px", g.px); real(mut b, "py", g.py); real(mut b, "sun", daylight(g))
+    nat(mut b, "slots", inv_slots(g)); nat(mut b, "used", inv_used(g)); real(mut b, "reach", reach(g))
+    key(mut b, "inv"); b.push_byte(91u8)
+    for i in 1u64..NITEM { if g.inv[i] > 0 { b.push_byte(91u8); b.push_u64(i); sep(mut b); b.push_u64(g.inv[i]); b.push_str("],") } }
+    close(mut b, 93u8); sep(mut b)
+    key(mut b, "jobs"); b.push_byte(91u8)
+    for j in g.jobs { b.push_byte(91u8); b.push_u64(j.recipe); sep(mut b); b.push_u64(j.left); sep(mut b); num(mut b, j.prog); b.push_str("],") }
+    close(mut b, 93u8); sep(mut b)
+    nat(mut b, "goal", g.goal)
+    nat(mut b, "goalv", if g.goal < g.db.goals.len() { measure(g, g.db.goals[g.goal]) } else { 0 })
+    list(mut b, "queue", g.queue)
+    real(mut b, "tp", if g.queue.len() > 0 { g.tprog[g.queue[0]] } else { 0.0 })
+    nat(mut b, "tc", if g.queue.len() > 0 { tech_cost(g, g.queue[0]) } else { 0 })
+    let labs: u64 = 0
+    let busy: u64 = 0
+    let frac = 0.0f64
+    for e in g.ents { if e.kind == LAB { labs = labs + 1; if e.status == ST_WORK || e.status == ST_LOWPOWER { busy = busy + 1 }; if e.busy { frac = frac + e.prog } } }
+    nat(mut b, "labs", labs); nat(mut b, "labsOn", busy); real(mut b, "tfrac", frac)
+    real(mut b, "made", g.power_made); real(mut b, "want", g.power_want)
+    nat(mut b, "stage", g.stage); nat(mut b, "cradle", g.cradle)
+    if g.stage < 6 {
+        list(mut b, "ark", g.ark)
+        let need: Vec<u64> = []
+        for j in 0u64..g.db.stages[g.stage].item.len() { need.push(ark_need(g, j)) }
+        list(mut b, "arkNeed", need)
+    }
+    real(mut b, "launch", g.launch_t); nat(mut b, "escaped", if g.escaped { 1 } else { 0 }); nat(mut b, "escapedAt", g.escaped_at)
+    list(mut b, "offer", g.offer)
+    nat(mut b, "ghosts", g.ghosts.len()); nat(mut b, "built", g.nent); nat(mut b, "ndone", g.ndone); nat(mut b, "clip", g.clip.len()); nat(mut b, "clipW", g.clip_w.to_u64()); nat(mut b, "clipH", g.clip_h.to_u64())
+    nat(mut b, "bp", g.bonus[S_BLUEPRINT].to_u64()); nat(mut b, "clock", 100 + g.bonus[S_CLOCK].to_u64()); nat(mut b, "oracle", g.bonus[S_ORACLE].to_u64()); nat(mut b, "magnet", g.bonus[S_MAGNET].to_u64())
+    real(mut b, "mine", g.mine_t); nat(mut b, "mining", if g.mining { 1 } else { 0 }); real(mut b, "fall", g.next_fall); nat(mut b, "rev", g.world_rev)
+    nat(mut b, "wrecks", g.opened)
+    close(mut b, 125u8)
+}
+
+/// One building, for its panel.
+fn ent_json(g: Game, i: u64, mut b: std.bytes.Bytes) {
+    b.push_byte(123u8)
+    if i >= g.ents.len() || g.ents[i].kind == 0 { close(mut b, 125u8); return }
+    let e = g.ents[i]
+    let k = g.db.kinds[e.kind]
+    nat(mut b, "id", i); nat(mut b, "kind", e.kind); nat(mut b, "x", e.x.to_u64()); nat(mut b, "y", e.y.to_u64()); nat(mut b, "d", e.d); nat(mut b, "status", e.status)
+    nat(mut b, "recipe", e.recipe); nat(mut b, "lock", if e.lock { 1 } else { 0 }); real(mut b, "prog", e.prog); real(mut b, "bar", e.bar)
+    list(mut b, "inp", [e.inp[0], e.inp[1], e.inp[2], e.inp[3], e.inp[4], e.inp[5], e.inp[6]])
+    list(mut b, "out", [e.out[0], e.out[1], e.out[2]])
+    key(mut b, "fl"); b.push_byte(91u8); num(mut b, e.fin[0]); sep(mut b); num(mut b, e.fin[1]); sep(mut b); num(mut b, e.fout[0]); sep(mut b); num(mut b, e.fout[1]); sep(mut b); num(mut b, e.fout[2]); b.push_str("],")
+    nat(mut b, "fuel", e.fuel); nat(mut b, "fuelN", e.fuel_n); real(mut b, "heat", e.heat); nat(mut b, "clock", e.clock)
+    list(mut b, "jw", [e.jw[0], e.jw[1], e.jw[2], e.jw[3]])
+    nat(mut b, "held", e.held); nat(mut b, "heldN", e.held_n); nat(mut b, "filter", e.filter); nat(mut b, "mode", e.mode); nat(mut b, "made", e.made); nat(mut b, "seek", e.seek)
+    real(mut b, "sp", e.sp); real(mut b, "pw", e.pw); real(mut b, "pr", e.pr); real(mut b, "aux", e.aux); real(mut b, "boost", e.boost)
+    nat(mut b, "net", e.pnet)
+    if e.pnet > 0 && e.pnet < g.pnets.len() { let n = g.pnets[e.pnet]; real(mut b, "sat", n.sat); real(mut b, "nmade", n.made); real(mut b, "nwant", n.demand); real(mut b, "navail", n.avail + n.solar) }
+    key(mut b, "nets"); b.push_byte(91u8)
+    for s in 0u64..5u64 {
+        let f = e.fnet[s]
+        if f == 0 || f >= g.fnets.len() { continue }
+        b.push_byte(91u8); b.push_u64(s); sep(mut b); b.push_u64(g.fnets[f].fluid); sep(mut b); num(mut b, g.fnets[f].amt); sep(mut b); num(mut b, g.fnets[f].cap); b.push_str("],")
+    }
+    close(mut b, 93u8); sep(mut b)
+    if k.class == C_CHEST {
+        key(mut b, "chest"); b.push_byte(91u8)
+        for q in 0u64..g.chests[e.sub].id.len() { b.push_byte(91u8); b.push_u64(g.chests[e.sub].id[q]); sep(mut b); b.push_u64(g.chests[e.sub].n[q]); b.push_str("],") }
+        close(mut b, 93u8); sep(mut b)
+    }
+    if k.class == C_DRILL || k.class == C_PUMPJACK {
+        let s = survey(g, e.kind, e.x, e.y, e.d)
+        real(mut b, "rich", s.0)
+        list(mut b, "ores", [s.1[q] for q in 0..12])
+    }
+    if beltlike(k.class) {
+        let q = g.belts[e.sub]
+        key(mut b, "belt"); b.push_byte(91u8)
+        for l in 0u64..2u64 { for j in 0u64..q.n[l] { b.push_u64(q.it[l * 4 + j]); sep(mut b) } }
+        close(mut b, 93u8); sep(mut b)
+    }
+    if e.kind == DRONE_PORT { let n: u64 = 0; for f in g.flights { if f.port == i { n = n + 1 } }; nat(mut b, "away", n) }
+    close(mut b, 125u8)
+}
+
+/// The tile under the cursor.
+fn tile_json(g: Game, x: i64, y: i64, mut b: std.bytes.Bytes) {
+    b.push_byte(123u8)
+    if inside(x, y) {
+        let t = at(x, y)
+        nat(mut b, "ground", g.ground[t].to_u64()); nat(mut b, "ore", g.ore[t].to_u64()); nat(mut b, "rich", g.rich[t].to_u64()); nat(mut b, "deco", g.deco[t].to_u64())
+        let o = g.occ[t]
+        if o >= 1000000 { nat(mut b, "wreck", o - 999999); nat(mut b, "open", if g.wrecks[o - 1000000].open { 1 } else { 0 }) }
+        else if o > 0 { let e = g.ents[o - 1]; nat(mut b, "ent", o); nat(mut b, "kind", e.kind); nat(mut b, "status", e.status); nat(mut b, "recipe", e.recipe); nat(mut b, "d", e.d) }
+    }
+    close(mut b, 125u8)
+}
+
+/// Research state per node: state, times done, progress, cost.
+fn tech_json(g: Game, mut b: std.bytes.Bytes) {
+    b.push_byte(91u8)
+    for i in 0u64..g.db.techs.len() {
+        b.push_byte(91u8); b.push_u64(tech_state(g, i)); sep(mut b); b.push_u64(g.done[i]); sep(mut b); num(mut b, g.tprog[i]); sep(mut b); b.push_u64(tech_cost(g, i)); b.push_str("],")
+    }
+    close(mut b, 93u8)
+}
+
+fn stats_json(g: Game, mut b: std.bytes.Bytes) {
+    b.push_byte(123u8)
+    key(mut b, "rate"); b.push_byte(91u8)
+    for i in 1u64..NITEM {
+        let a = rate(g, i)
+        let u = urate(g, i)
+        if g.made[i] > 0 || g.used[i] > 0 { b.push_byte(91u8); b.push_u64(i); sep(mut b); b.push_u64(a); sep(mut b); b.push_u64(u); sep(mut b); b.push_u64(g.made[i]); sep(mut b); b.push_u64(g.used[i]); b.push_str("],") }
+    }
+    close(mut b, 93u8); sep(mut b)
+    key(mut b, "power"); b.push_byte(91u8)
+    let s = (g.tick / 60) % 120
+    for q in 1u64..=120u64 { let j = (s + q) % 120; b.push_byte(91u8); num(mut b, g.phist[j * 2]); sep(mut b); num(mut b, g.phist[j * 2 + 1]); b.push_str("],") }
+    close(mut b, 93u8); sep(mut b)
+    // What starving machines are waiting for, as item and count of machines.
+    let short = zeros(NITEM + 10)
+    let idle = zeros(12)
+    let n: u64 = 0
+    for e in g.ents {
+        if e.kind == 0 { continue }
+        let c = g.db.kinds[e.kind].class
+        if c != C_CRAFT && c != C_LAB && c != C_DRILL { continue }
+        n = n + 1
+        idle[e.status] = idle[e.status] + 1
+        if c == C_CRAFT && e.recipe != 0 && (e.status == ST_STARVED || e.status == ST_NOFLUID) {
+            let r = g.db.recipes[e.recipe]
+            for q in 0u64..r.nin { if e.inp[q] < r.in_n[q] { short[r.in_id[q]] = short[r.in_id[q]] + 1 } }
+            for q in 0u64..r.nfin { if e.fin[q] < r.fin_n[q] { short[NITEM + r.fin_id[q]] = short[NITEM + r.fin_id[q]] + 1 } }
+        } else if c == C_LAB && e.status == ST_STARVED && e.seek >= DIAL0 && e.seek < DIAL0 + 7 { short[e.seek] = short[e.seek] + 1 }
+    }
+    key(mut b, "short"); b.push_byte(91u8)
+    for i in 1u64..(NITEM + 10) { if short[i] > 0 { b.push_byte(91u8); b.push_u64(i); sep(mut b); b.push_u64(short[i]); b.push_str("],") } }
+    close(mut b, 93u8); sep(mut b)
+    list(mut b, "idle", idle); nat(mut b, "machines", n)
+    key(mut b, "feats"); b.push_byte(91u8)
+    for i in 0u64..g.db.feats.len() { b.push_byte(91u8); b.push_u64(if g.feats[i] { 1 } else { 0 }); sep(mut b); b.push_u64(measure(g, g.db.feats[i])); b.push_str("],") }
+    close(mut b, 93u8); sep(mut b)
+    real(mut b, "walked", g.walked); nat(mut b, "deliveries", g.deliveries); nat(mut b, "built", g.nent)
+    close(mut b, 125u8)
+}
+
+/// Minutes of history for one item, oldest first.
+fn history_json(g: Game, item: u64, mut b: std.bytes.Bytes) {
+    b.push_byte(91u8)
+    for q in 1u64..=120u64 { b.push_u64(g.mhist[item * 120 + (g.minute + q) % 120]); sep(mut b) }
+    close(mut b, 93u8)
+}
+
+/// Known recipes, and how many of each hands could make now.
+fn craft_json(g: Game, mut b: std.bytes.Bytes) {
+    b.push_byte(91u8)
+    for r in g.db.recipes { if g.known[r.id] { b.push_byte(91u8); b.push_u64(r.id); sep(mut b); b.push_u64(craftable(g, r.id, 100)); b.push_str("],") } }
+    close(mut b, 93u8)
+}
+
+@export("es_new") pub fn es_new(seed: u32) -> u64 {
+    let s = Session { g: new_game(seed.to_u64()), v: new_view(), out: std.bytes.Bytes.new(), sig: 0 }
+    match std.hot.try_box_new<Session>(move s) { .Ok(h) => h, .Err(_) => 0 }
+}
+@export("es_drop") pub fn es_drop(h: u64) -> u32 { if std.hot.try_box_drop<Session>(h) { 1 } else { 0 } }
+
+/// Advances `n` ticks. `keys` is the movement bits, bit 4 is the mine button.
+@export("es_tick") pub fn es_tick(h: u64, n: u32, keys: u32, mx: i32, my: i32) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(h) { mut s =>
+        let k = keys.to_u64()
+        for _i in 0u32..n { tick(mut s.g, k & 15, (k & 16) != 0, mx.to_i64(), my.to_i64()) }
+        n
+    } ?? 0
+}
+
+/// Builds a frame and copies it out. `table` receives offset and float count per list. Returns floats written.
+@export("es_frame") pub fn es_frame(h: u64, ask: [f32], mut out: [f32], mut table: [u32]) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(h) { mut s =>
+        if ask.len() < 16 || table.len() < NLIST * 2 { return 0 }
+        let q = Ask {
+            cx: ask[0].to_f64(), cy: ask[1].to_f64(), hw: ask[2].to_f64(), hh: ask[3].to_f64(), alpha: ask[4].to_f64()
+            mode: ask[5].to_u64(), kind: std.num.min(ask[6].to_u64(), NITEM - 1), d: ask[7].to_u64() % 4, x: ask[8].to_i64(), y: ask[9].to_i64(), x1: ask[10].to_i64(), y1: ask[11].to_i64()
+            info: ask[12] > 0.5, items: ask[13] > 0.5
+        }
+        paint(mut s.v, mut s.g, q)
+        let at: u64 = 0
+        for l in 0u64..NLIST {
+            let n = s.v.lists[l].len()
+            table[l * 2] = at.to_u32()
+            if at + n > out.len() { table[l * 2 + 1] = 0; continue }
+            for j in 0u64..n { out[at + j] = s.v.lists[l][j] }
+            table[l * 2 + 1] = n.to_u32()
+            at = at + n
+        }
+        at.to_u32()
+    } ?? 0
+}
+
+/// Prepares a text or byte result and returns its length; `es_take` copies it out.
+/// what: 0 data, 1 hud, 2 building a, 3 tile a b, 4 research, 5 statistics, 6 history of item a, 7 crafting, 8 save, 9 clipboard, 10 map
+@export("es_ask") pub fn es_ask(h: u64, what: u32, a: i32, c: i32) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(h) { mut s =>
+        s.out.clear()
+        if what == 0 { data_json(s.g, mut s.out) }
+        else if what == 1 { hud_json(s.g, mut s.out) }
+        else if what == 2 { ent_json(s.g, std.num.max(a, 0).to_u64(), mut s.out) }
+        else if what == 3 { tile_json(s.g, a.to_i64(), c.to_i64(), mut s.out) }
+        else if what == 4 { tech_json(s.g, mut s.out) }
+        else if what == 5 { stats_json(s.g, mut s.out) }
+        else if what == 6 { history_json(s.g, std.num.clamp(a, 0, 159).to_u64(), mut s.out) }
+        else if what == 7 { craft_json(s.g, mut s.out) }
+        else if what == 8 { let v = save(s.g); s.out.push_bytes(v) }
+        else if what == 9 {
+            for q in s.g.clip { for x in [q.kind, q.x.to_u64(), q.y.to_u64(), q.d, q.recipe, q.filter, q.mode, q.clock] { s.out.push_byte((x % 256).to_u8()); s.out.push_byte((x / 256 % 256).to_u8()) } }
+        }
+        else if what == 10 {
+            for t in 0u64..s.g.ground.len() {
+                let o = s.g.occ[t]
+                let v: u64 = if o >= 1000000 { 40 } else if o > 0 { 20 + s.g.db.kinds[s.g.ents[o - 1].kind].class } else if s.g.ore[t] == SEEP { 19 } else if s.g.ore[t] > 0 { 8 + s.g.ore[t].to_u64() } else if s.g.deco[t] > 0 && s.g.deco[t] < 4 { 7 } else { s.g.ground[t].to_u64() }
+                let c = (t / 320 / 8) * 40 + (t % 320) / 8
+                s.out.push_byte((v + (if s.g.seen[c] == 1 { 128 } else { 0 })).to_u8())
+            }
+        }
+        s.out.len().to_u32()
+    } ?? 0
+}
+@export("es_take") pub fn es_take(h: u64, mut to: [u8]) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(h) { mut s =>
+        let n = std.num.min(to.len(), s.out.len())
+        for i in 0u64..n { to[i] = s.out.byte(i) }
+        n.to_u32()
+    } ?? 0
+}
+@export("es_load") pub fn es_load(h: u64, from: [u8]) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(h) { mut s =>
+        match load(from) { .Some(g) => { s.g = move g; 1u32 }, .None => 0u32 }
+    } ?? 0
+}
+/// Replaces the clipboard with a shared blueprint: eight 16-bit numbers per building.
+@export("es_clip") pub fn es_clip(h: u64, from: [u8]) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(h) { mut s =>
+        s.g.clip.clear()
+        let i: u64 = 0
+        let w: i64 = 0
+        let hh: i64 = 0
+        while i + 16 <= from.len() && s.g.clip.len() < 4000 {
+            let v: [u64; 8] = [0; 8]
+            for q in 0u64..8u64 { v[q] = from[i + q * 2].to_u64() + from[i + q * 2 + 1].to_u64() * 256 }
+            i = i + 16
+            if v[0] < B0 || v[0] >= NITEM || v[1] > 300 || v[2] > 300 || v[4] >= s.g.db.recipes.len() || v[5] >= NITEM || v[6] > 9 { continue }
+            if s.g.db.kinds[v[0]].class == C_NONE || v[0] == CRADLE { continue }
+            let q = Ghost { kind: v[0], x: v[1].to_i64(), y: v[2].to_i64(), d: v[3] % 4, recipe: v[4], filter: v[5], mode: v[6], clock: v[7] }
+            let f = foot(s.g.db.kinds[q.kind], q.d)
+            w = std.num.max(w, q.x + f.0)
+            hh = std.num.max(hh, q.y + f.1)
+            s.g.clip.push(q)
+        }
+        s.g.clip_w = w
+        s.g.clip_h = hh
+        s.g.clip.len().to_u32()
+    } ?? 0
+}
+/// Copies out and clears events, five floats each: kind x y a b. Returns how many.
+@export("es_events") pub fn es_events(h: u64, mut to: [f32]) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(h) { mut s =>
+        let n = std.num.min(s.g.events.len(), to.len() / 5)
+        for i in 0u64..n {
+            let e = s.g.events[i]
+            to[i * 5] = e.k.to_f32()
+            to[i * 5 + 1] = e.x.to_f32()
+            to[i * 5 + 2] = e.y.to_f32()
+            to[i * 5 + 3] = e.a.to_f32()
+            to[i * 5 + 4] = e.b.to_f32()
+        }
+        s.g.events.clear()
+        n.to_u32()
+    } ?? 0
+}
+
+/// Player actions. Returns a small result code, 0 for refused.
+@export("es_do") pub fn es_do(h: u64, op: u32, a: i32, b: i32, c: i32, d: i32, e: i32) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(h) { mut s =>
+        act(mut s.g, op.to_u64(), a.to_i64(), b.to_i64(), c.to_i64(), d.to_i64(), e.to_i64()).to_u32()
+    } ?? 0
+}
+
+fn uu(x: i64) -> u64 { std.num.max(x, 0).to_u64() }
+
+/// 1 place kind x y dir mode · 2 remove box · 3 undo · 4 copy box · 5 rotate clip · 6 paste x y · 7 new undo group
+/// 10 craft recipe n · 11 cancel job · 12 queue research · 13 unqueue · 14 decode core · 15 choose alternate · 16 launch
+/// 20 recipe ent r · 21 filter ent item · 22 mode ent m · 23 clock ent pct · 24 seat jewel ent item · 25 pull jewel ent slot · 26 rotate ent
+/// 30 give ent item n · 31 take ent slot kind · 32 fill ent from pack · 33 empty ent · 34 store all in chest · 35 flush pipe
+/// 40 gather from belts near · 41 paste settings from ent a to ent b · 42 drop ghosts · 90 developer grants
+fn act(mut g: Game, op: u64, a: i64, b: i64, c: i64, d: i64, e: i64) -> u64 {
+    if op == 1 {
+        if a < 100 || a >= 160 { return 0 }
+        let ddx = b.to_f64() - g.px
+        let ddy = c.to_f64() - g.py
+        let far = std.f64.sqrt(ddx * ddx + ddy * ddy) > reach(g) + 14.0
+        if far && g.bonus[S_BLUEPRINT] == 0.0 { return 0 }
+        return place(mut g, Ghost { kind: uu(a), x: b, y: c, d: uu(d), recipe: 0, filter: 0, mode: uu(e), clock: 100 }, true, true)
+    }
+    if op == 2 { g.group = g.group + 1; return remove_area(mut g, a, b, c, d, true) }
+    if op == 3 { return undo_last(mut g) }
+    if op == 4 { return if g.bonus[S_BLUEPRINT] > 0.0 { copy_area(mut g, a, b, c, d) } else { 0 } }
+    if op == 5 { rotate_clip(mut g); return 1 }
+    if op == 6 { g.group = g.group + 1; return paste(mut g, a, b) }
+    if op == 7 { g.group = g.group + 1; return 1 }
+    if op == 10 { return enqueue(mut g, uu(a), std.num.clamp(uu(b), 1, 500)) }
+    if op == 11 {
+        if uu(a) >= g.jobs.len() { return 0 }
+        let j = g.jobs[uu(a)]
+        if j.busy { let r = g.db.recipes[j.recipe]; for q in 0u64..r.nin { inv_force(mut g, r.in_id[q], r.in_n[q]) } }
+        let keep: Vec<Job> = []
+        for q in 0u64..g.jobs.len() { if q != uu(a) { keep.push(g.jobs[q]) } }
+        g.jobs = move keep
+        return 1
+    }
+    if op == 12 {
+        let t = uu(a)
+        if t >= g.db.techs.len() || g.queue.contains(t) || g.queue.len() >= 12 { return 0 }
+        // Queue whatever it needs first.
+        let chain: Vec<u64> = [t]
+        let i: u64 = 0
+        while i < chain.len() && chain.len() < 60 {
+            let p = chain[i]
+            if g.db.techs[p].era >= 3 && g.stage < g.db.techs[p].era - 2 { return 2 }
+            for z in g.db.techs[p].prereq { if g.done[z] == 0 { chain.retain { w => w != z }; chain.push(z) } }
+            i = i + 1
+            if i > 400 { return 0 }
+        }
+        if g.done[t] > 0 && !g.db.techs[t].repeat { return 0 }
+        let q = chain.len()
+        while q > 0 { q = q - 1; let z = chain[q]; if !g.queue.contains(z) && g.queue.len() < 12 { g.queue.push(z) } }
+        return 1
+    }
+    if op == 13 {
+        // Dropping one also drops anything queued that depends on it.
+        let gone: Vec<u64> = [uu(a)]
+        let i: u64 = 0
+        while i < gone.len() { let z = gone[i]; for w in g.queue { if g.db.techs[w].prereq.contains(z) && !gone.contains(w) { gone.push(w) } }; i = i + 1 }
+        g.queue.retain { w => !gone.contains(w) }
+        return 1
+    }
+    if op == 14 { return decode(mut g) }
+    if op == 15 { return choose(mut g, uu(a)) }
+    if op == 16 { return launch(mut g) }
+    if op == 40 {
+        // Lift items from belts and spare ground around the player.
+        let r = if g.bonus[S_MAGNET] > 0.0 { 6i64 } else { 2i64 }
+        let n: u64 = 0
+        let cx = std.f64.floor(g.px).to_i64()
+        let cy = std.f64.floor(g.py).to_i64()
+        for y in (cy - r)..=(cy + r) { for x in (cx - r)..=(cx + r) {
+            let o = who(g, x, y)
+            if o == 0 || !beltlike(g.db.kinds[g.ents[o - 1].kind].class) { continue }
+            let sb = g.ents[o - 1].sub
+            for l in 0u64..2u64 { if g.belts[sb].n[l] > 0 { let it = g.belts[sb].it[l * 4]; if inv_add(mut g, it, 1) == 1 { let _ = belt_del(mut g.belts[sb], l, 0); n = n + 1 } } }
+        } }
+        return n
+    }
+    if op == 42 { let n = g.ghosts.len(); g.ghosts.clear(); return n }
+    if op == 90 {
+        // Used by tests, screenshots and the demo reel: 0 all research, 1 items, 2 stage, 3 time of day, 4 move, 5 finish one research.
+        if a == 0 { for t in 0u64..g.db.techs.len() { if g.done[t] == 0 { finish_tech(mut g, t) } }; g.events.clear() }
+        else if a == 1 { inv_force(mut g, uu(b) % NITEM, uu(c)) }
+        else if a == 2 { g.stage = std.num.min(uu(b), 6); g.ark = zeros(8) }
+        else if a == 3 { g.tick = g.tick - g.tick % 25200 + uu(b) }
+        else if a == 4 { g.px = b.to_f64() + 0.5; g.py = c.to_f64() + 0.5; reveal(mut g) }
+        else if a == 5 { if uu(b) < g.db.techs.len() { finish_tech(mut g, uu(b)) } }
+        return 1
+    }
+    // Everything below acts on one building.
+    let i = uu(a)
+    if i >= g.ents.len() || g.ents[i].kind == 0 { return 0 }
+    let en = g.ents[i]
+    let kind = en.kind
+    let class = g.db.kinds[kind].class
+    if op == 20 {
+        let r = uu(b)
+        if class != C_CRAFT || r >= g.db.recipes.len() || (r > 0 && (!g.known[r] || (g.db.recipes[r].cat & g.db.kinds[kind].cats) == 0)) { return 0 }
+        if en.recipe == r && en.lock { return 1 }
+        // Hand back what the old recipe was holding.
+        if en.recipe != 0 {
+            let o = g.db.recipes[en.recipe]
+            for q in 0u64..o.nin { inv_force(mut g, o.in_id[q], en.inp[q] + (if en.busy { o.in_n[q] } else { 0 })) }
+            for q in 0u64..o.nout { inv_force(mut g, o.out_id[q], en.out[q]) }
+        }
+        g.ents[i].inp = [0; 7]
+        g.ents[i].out = [0; 3]
+        g.ents[i].fin = [0.0; 2]
+        g.ents[i].fout = [0.0; 3]
+        g.ents[i].busy = false
+        g.ents[i].prog = 0.0
+        g.ents[i].recipe = r
+        g.ents[i].lock = r != 0
+        return 1
+    }
+    if op == 21 { g.ents[i].filter = uu(b) % NITEM; if class == C_CHEST { g.ents[i].seek = 0 }; return 1 }
+    if op == 22 { if class == C_SPLIT || class == C_CHEST { g.ents[i].mode = uu(b) % 10; return 1 }; return 0 }
+    if op == 23 {
+        if class != C_CRAFT && class != C_DRILL && class != C_LAB && class != C_PUMPJACK && class != C_CATCHER { return 0 }
+        if g.bonus[S_CLOCK] == 0.0 { return 0 }
+        g.ents[i].clock = std.num.clamp(uu(b), 25, 100 + g.bonus[S_CLOCK].to_u64())
+        refresh_mods(mut g, i)
+        return 1
+    }
+    if op == 24 {
+        let j = uu(b)
+        if j < RUBY || j > EMERALD2 || g.inv[j] == 0 { return 0 }
+        for q in 0u64..std.num.min(g.db.kinds[kind].slots, 4) {
+            if g.ents[i].jw[q] == 0 { g.ents[i].jw[q] = j; g.inv[j] = g.inv[j] - 1; if class == C_BEACON { g.dirty_mods = true } else { refresh_mods(mut g, i) }; return 1 }
+        }
+        return 0
+    }
+    if op == 25 {
+        let q = uu(b) % 4
+        if en.jw[q] == 0 { return 0 }
+        inv_force(mut g, en.jw[q], 1)
+        g.ents[i].jw[q] = 0
+        if class == C_BEACON { g.dirty_mods = true } else { refresh_mods(mut g, i) }
+        return 1
+    }
+    if op == 26 {
+        let f = foot(g.db.kinds[kind], en.d)
+        if f.0 != f.1 && b != 2 { return turn_to(mut g, i, (en.d + 2) % 4) }
+        return turn_to(mut g, i, (en.d + (if b == 3 { 3 } else { 1 })) % 4)
+    }
+    if op == 30 {
+        let it = uu(b) % NITEM
+        let n = give(mut g, i, it, std.num.min(uu(c), g.inv[it]))
+        g.inv[it] = g.inv[it] - n
+        return n
+    }
+    if op == 31 {
+        // c: 0 output, 1 input, 2 fuel, 3 chest slot, 4 cargo
+        let q = uu(b)
+        if c == 3 && class == C_CHEST && q < g.chests[en.sub].id.len() {
+            let it = g.chests[en.sub].id[q]
+            let n = inv_add(mut g, it, g.chests[en.sub].n[q])
+            g.chests[en.sub].n[q] = g.chests[en.sub].n[q] - n
+            if g.chests[en.sub].n[q] == 0 { g.chests[en.sub].id[q] = 0 }
+            return n
+        }
+        if c == 2 && en.fuel_n > 0 { inv_force(mut g, en.fuel, en.fuel_n); g.ents[i].fuel_n = 0; return en.fuel_n }
+        if class == C_CRAFT && en.recipe > 0 {
+            let r = g.db.recipes[en.recipe]
+            if c == 0 && q < r.nout { let n = inv_add(mut g, r.out_id[q], en.out[q]); g.ents[i].out[q] = en.out[q] - n; return n }
+            if c == 1 && q < r.nin { let n = inv_add(mut g, r.in_id[q], en.inp[q]); g.ents[i].inp[q] = en.inp[q] - n; return n }
+        }
+        if class == C_LAB && c == 1 && q < 7 { let n = inv_add(mut g, DIAL0 + q, en.inp[q]); g.ents[i].inp[q] = en.inp[q] - n; return n }
+        if class == C_CATCHER { let n = inv_add(mut g, MOONSHARD, en.out[0]); g.ents[i].out[0] = en.out[0] - n; return n }
+        if (class == C_PORT || class == C_REACTOR) && c == 1 { inv_force(mut g, if class == C_PORT { DRONE } else { FUEL_ROD }, en.inp[0]); g.ents[i].inp[0] = 0; return en.inp[0] }
+        return 0
+    }
+    if op == 32 {
+        // Put in whatever fits: ingredients, dials, fuel.
+        let t: u64 = 0
+        let order: Vec<u64> = []
+        if class == C_CRAFT && en.recipe > 0 { let r = g.db.recipes[en.recipe]; for q in 0u64..r.nin { order.push(r.in_id[q]) } }
+        else if class == C_CRAFT { for it in 1u64..20u64 { order.push(it) } }
+        else if class == C_LAB { for q in 0u64..7u64 { order.push(DIAL0 + q) } }
+        else if class == C_PORT { order.push(DRONE) } else if class == C_REACTOR { order.push(FUEL_ROD) }
+        else if class == C_CRADLE && g.stage < 6 { for it in g.db.stages[g.stage].item { order.push(it) } }
+        if g.db.kinds[kind].burner { for it in [COAL, 41u64, DRIFTWOOD] { order.push(it) } }
+        for it in order {
+            if g.inv[it] == 0 { continue }
+            let n = give(mut g, i, it, g.inv[it])
+            g.inv[it] = g.inv[it] - n
+            t = t + n
+        }
+        return t
+    }
+    if op == 33 {
+        // Take everything finished; from a chest, everything.
+        let t: u64 = 0
+        if class == C_CHEST {
+            for q in 0u64..g.chests[en.sub].id.len() {
+                let it = g.chests[en.sub].id[q]
+                if it == 0 { continue }
+                let n = inv_add(mut g, it, g.chests[en.sub].n[q])
+                g.chests[en.sub].n[q] = g.chests[en.sub].n[q] - n
+                if g.chests[en.sub].n[q] == 0 { g.chests[en.sub].id[q] = 0 }
+                t = t + n
+            }
+        } else if class == C_CRAFT && en.recipe > 0 {
+            let r = g.db.recipes[en.recipe]
+            for q in 0u64..r.nout { let n = inv_add(mut g, r.out_id[q], g.ents[i].out[q]); g.ents[i].out[q] = g.ents[i].out[q] - n; t = t + n }
+        } else if class == C_CATCHER { let n = inv_add(mut g, MOONSHARD, en.out[0]); g.ents[i].out[0] = en.out[0] - n; t = n }
+        return t
+    }
+    if op == 34 {
+        // Store matching items; with b set, store one item kind.
+        if class != C_CHEST { return 0 }
+        let t: u64 = 0
+        for it in 1u64..NITEM {
+            if g.inv[it] == 0 || (b > 0 && it != uu(b)) || (b <= 0 && chest_count(g.chests[en.sub], it) == 0) { continue }
+            let n = give(mut g, i, it, g.inv[it])
+            g.inv[it] = g.inv[it] - n
+            t = t + n
+        }
+        return t
+    }
+    if op == 35 { for q in 0u64..5u64 { let f = en.fnet[q]; if f > 0 { g.fnets[f].amt = 0.0; g.fnets[f].fluid = 0 } }; return 1 }
+    if op == 41 {
+        let j = uu(b)
+        if j >= g.ents.len() || g.ents[j].kind == 0 { return 0 }
+        let t = g.db.kinds[g.ents[j].kind]
+        if t.class != class { return 0 }
+        if class == C_CRAFT && en.recipe > 0 && (g.db.recipes[en.recipe].cat & t.cats) != 0 { let _ = act(mut g, 20, b, en.recipe.to_i64(), 0, 0, 0) }
+        g.ents[j].filter = en.filter
+        if class == C_SPLIT || class == C_CHEST { g.ents[j].mode = en.mode }
+        if g.bonus[S_CLOCK] > 0.0 { let _ = act(mut g, 23, b, en.clock.to_i64(), 0, 0, 0) }
+        return 1
+    }
+    0
+}

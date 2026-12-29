@@ -1,0 +1,293 @@
+namespace esc
+
+/// A bare salt flat with everything researched on request.
+fn lab_world(all: bool) -> Game {
+    let g = new_game(7)
+    for i in 0u64..g.occ.len() { g.occ[i] = 0; g.ore[i] = 0; g.deco[i] = 0; if g.ground[i] == T_BRINE { g.ground[i] = 0 } }
+    g.wrecks.clear()
+    g.next_fall = 1.0e9
+    g.px = 20.0
+    g.py = 20.0
+    if all { for i in 0u64..g.known.len() { g.known[i] = true } }
+    g
+}
+fn b(kind: u64, x: i64, y: i64, d: u64) -> Ghost { Ghost { kind, x, y, d, recipe: 0, filter: 0, mode: 0, clock: 100 } }
+fn add(mut g: Game, q: Ghost) -> u64 {
+    g.inv[q.kind] = g.inv[q.kind] + 1
+    let r = place(mut g, q, false, true)
+    assert r == 1
+    who(g, q.x, q.y) - 1
+}
+fn run(mut g: Game, n: u64) { for _i in 0..n { tick(mut g, 0, false, 0, 0) } }
+
+/// Counts one item everywhere it can be.
+fn census(g: Game, item: u64) -> u64 {
+    let t = g.inv[item]
+    for bl in g.belts { for q in 0u64..bl.n[0] { if bl.it[q] == item { t = t + 1 } }; for q in 0u64..bl.n[1] { if bl.it[4 + q] == item { t = t + 1 } } }
+    for c in g.chests { t = t + chest_count(c, item) }
+    for e in g.ents { if e.kind != 0 && e.held == item { t = t + e.held_n } }
+    t
+}
+
+test "belts carry fifteen, thirty and forty-five items a second" {
+    for tier in 0u64..3u64 {
+        let g = lab_world(true)
+        for x in 0i64..30i64 { let _ = add(mut g, b(BELT1 + tier, 40 + x, 40, 1)) }
+        let c = add(mut g, b(CHEST_WOOD + 2, 72, 40, 1))
+        // Feed both lanes at the start by hand, count what leaves the end by hand.
+        let out: u64 = 0
+        let start = g.ents[who(g, 40, 40) - 1].sub
+        let end = g.ents[who(g, 69, 40) - 1].sub
+        for t in 0u64..1800u64 {
+            let _ = belt_put(mut g.belts[start], 0, COAL, 0)
+            let _ = belt_put(mut g.belts[start], 1, COAL, 0)
+            run(mut g, 1)
+            for l in 0u64..2u64 { if g.belts[end].n[l] > 0 && g.belts[end].pos[l * 4] >= 200 { let _ = belt_del(mut g.belts[end], l, 0); if t >= 1200 { out = out + 1 } } }
+        }
+        let per = out / 10
+        let _ = dbg(per)
+        assert per >= 13 * (tier + 1)
+        assert per <= 16 * (tier + 1)
+        assert g.ents[c].kind != 0
+    }
+}
+
+test "corners, side-loads, tunnels and splitters never lose or invent items" {
+    let g = lab_world(true)
+    // East, then south, then west: two corners. A side belt joins, a tunnel hops, a splitter shares to two chests.
+    for x in 0i64..6i64 { let _ = add(mut g, b(BELT1, 40 + x, 40, 1)) }
+    for y in 0i64..6i64 { let _ = add(mut g, b(BELT1, 46, 40 + y, 2)) }
+    for x in 0i64..3i64 { let _ = add(mut g, b(BELT1, 43 + x, 43, 1)) }
+    let _ = add(mut g, b(TUNNEL1, 46, 46, 2))
+    let _ = add(mut g, Ghost { mode: 1, ..b(TUNNEL1, 46, 50, 2) })
+    let _ = add(mut g, b(SPLITTER, 46, 51, 2))
+    for y in 0i64..4i64 { let _ = add(mut g, b(BELT1, 46, 52 + y, 2)) }
+    for x in 0i64..4i64 { let _ = add(mut g, b(BELT1, 47 + x, 51, 1)) }
+    let i1 = add(mut g, b(INS_FAST, 46, 56, 2))
+    let i2 = add(mut g, b(INS_FAST, 51, 51, 1))
+    let c1 = add(mut g, b(CHEST_WOOD, 46, 57, 0))
+    let c2 = add(mut g, b(CHEST_WOOD, 52, 51, 0))
+    let _ = add(mut g, b(POLE_MEDIUM, 48, 54, 0))
+    g.pnets.push(PNet { demand: 0.0, want: 0.0, avail: 0.0, made: 0.0, sat: 1.0, load: 0.0, store: 0.0, cap: 0.0, solar: 0.0 })
+    let _ = add(mut g, b(SOLAR, 48, 56, 0))
+    settle(mut g)
+    assert g.belts[g.ents[who(g, 46, 40) - 1].sub].shape == 1
+    let put: u64 = 0
+    let s1 = g.ents[who(g, 40, 40) - 1].sub
+    let s2 = g.ents[who(g, 43, 43) - 1].sub
+    for t in 0u64..2400u64 {
+        if t < 1200 {
+            if belt_put(mut g.belts[s1], t % 2, COAL, 0) { put = put + 1 }
+            if belt_put(mut g.belts[s2], t % 2, COAL, 0) { put = put + 1 }
+        }
+        run(mut g, 1)
+    }
+    let _ = dbg(put)
+    assert put > 100
+    assert census(g, COAL) == put
+    let a = chest_count(g.chests[g.ents[c1].sub], COAL)
+    let c = chest_count(g.chests[g.ents[c2].sub], COAL)
+    let _ = dbg(a)
+    let _ = dbg(c)
+    assert a > 20 && c > 20
+    assert g.ents[i1].made > 0 && g.ents[i2].made > 0
+}
+
+test "a burner drill feeds a furnace feeds a chest, with no hands" {
+    let g = lab_world(false)
+    for y in 0i64..6i64 { for x in 0i64..6i64 { g.ore[at(50 + x, 50 + y)] = 4; g.rich[at(50 + x, 50 + y)] = 100 } }
+    let d = add(mut g, b(BURNER_DRILL, 51, 51, 0))
+    let f = add(mut g, b(FURNACE_STONE, 51, 49, 0))
+    let i = add(mut g, b(INS_BURNER, 51, 48, 0))
+    let c = add(mut g, b(CHEST_WOOD, 51, 47, 0))
+    assert give(mut g, d, COAL, 5) == 5
+    assert give(mut g, f, COAL, 5) == 5
+    run(mut g, 3600)
+    let n = chest_count(g.chests[g.ents[c].sub], IRON_PLATE)
+    let _ = dbg(n)
+    assert n >= 10 && n <= 16
+    assert g.ents[i].made > 0
+}
+
+test "pump, boiler and two engines make 1.8 MW and an assembler runs on it" {
+    let g = lab_world(true)
+    for y in 0i64..6i64 { g.ground[at(38, 38 + y)] = T_BRINE }
+    let p = add(mut g, b(PUMP, 39, 40, 1))
+    let _ = add(mut g, b(PIPE, 40, 40, 0))
+    // Boiler facing east is 2 wide, 3 tall; its water ports are north and south.
+    let bo = add(mut g, b(BOILER, 41, 39, 0))
+    let e1 = add(mut g, b(ENGINE, 41, 34, 0))
+    let e2 = add(mut g, b(ENGINE, 41, 29, 0))
+    let _ = add(mut g, b(POLE_MEDIUM, 44, 34, 0))
+    let _ = add(mut g, b(POLE_MEDIUM, 44, 28, 0))
+    assert give(mut g, bo, COAL, 5) == 5
+    let load: Vec<u64> = []
+    for k in 0i64..4i64 { load.push(add(mut g, Ghost { recipe: 0, ..b(FURNACE_ARC, 45 + k * 3, 30, 0) })) }
+    let _ = add(mut g, b(POLE_MEDIUM, 50, 34, 0))
+    for q in load { g.ents[q].recipe = 1; g.ents[q].lock = true; g.ents[q].inp[0] = 60 }
+    for _t in 0u64..600u64 { run(mut g, 1); for q in load { if g.ents[q].out[0] > 2 { g.ents[q].out[0] = 1 } } }
+    let _ = dbg(g.power_made)
+    let _ = dbg(g.power_want)
+    assert g.ents[p].status == ST_WORK || g.ents[p].status == ST_FULL
+    assert g.ents[e1].pnet > 0 && g.ents[e2].pnet > 0
+    assert g.power_want > 300.0
+    assert g.power_made > g.power_want * 0.98
+    assert g.ents[load[0]].out[0] > 0
+    // Now overload it: demand past 1.8 MW must brown out, not stop.
+    for q in load { g.ents[q].pw = 900.0; g.ents[q].out[0] = 0; g.ents[q].inp[0] = 60 }
+    for _t in 0u64..300u64 { run(mut g, 1); for q in load { if g.ents[q].out[0] > 2 { g.ents[q].out[0] = 1 } } }
+    let _ = dbg(g.power_made)
+    assert g.power_made > 1700.0 && g.power_made < 1900.0
+}
+
+test "crude to naphtha to plastic through pipes" {
+    let g = lab_world(true)
+    g.ore[at(60, 60)] = SEEP
+    g.rich[at(60, 60)] = 200
+    let pj = add(mut g, b(PUMPJACK, 59, 59, 0))          // output (60, 58)
+    let rf = add(mut g, Ghost { recipe: g.db.recipe_key.get("crude_basic") ?? 0, ..b(REFINERY, 59, 53, 0) })   // inputs at (60,58),(62,58)
+    let _ = add(mut g, b(PIPE, 60, 58, 0))
+    // Outputs at (59,52) naphtha, (61,52) residue.
+    let _ = add(mut g, b(PIPE, 59, 52, 0))
+    let ch = add(mut g, Ghost { recipe: g.db.recipe_key.get("plastic") ?? 0, ..b(CHEM_PLANT, 59, 49, 0) })   // inputs (59,52),(61,52)
+    let tk = add(mut g, b(PIPE, 61, 52, 0))
+    let _ = add(mut g, b(SUBSTATION, 64, 52, 0))
+    let _ = add(mut g, b(SOLAR, 66, 52, 0))
+    for y in 0i64..6i64 { for x in 0i64..4i64 { let _ = add(mut g, b(SOLAR, 66 + x * 3, 55 + y * 3, 0)) } }
+    let _ = add(mut g, b(SUBSTATION, 64, 64, 0))
+    assert give(mut g, ch, COAL, 3) == 3
+    run(mut g, 1800)
+    let _ = dbg(g.ents[pj].status)
+    let _ = dbg(g.ents[rf].made)
+    let _ = dbg(g.ents[ch].out[0])
+    assert g.ents[rf].made >= 2
+    assert g.ents[ch].out[0] >= 4
+    assert g.fnets[g.ents[tk].fnet[0]].fluid == 4
+}
+
+test "hand crafting builds its own intermediates and spends exactly what it should" {
+    let g = lab_world(false)
+    g.inv[IRON_PLATE] = 100
+    g.inv[STONE] = 50
+    let r = hand_recipe(g, BURNER_DRILL)
+    assert craftable(g, r, 100) == 10
+    assert enqueue(mut g, r, 2) == 2
+    run(mut g, 1200)
+    assert g.inv[BURNER_DRILL] == 2
+    assert g.inv[IRON_PLATE] == 100 - 2 * 9
+    assert g.inv[STONE] == 40
+    assert g.jobs.is_empty()
+}
+
+test "copy, paste, undo and remove return every part" {
+    let g = lab_world(true)
+    g.bonus[S_BLUEPRINT] = 1.0
+    let _ = add(mut g, Ghost { recipe: 10, ..b(ASM1, 40, 40, 1) })
+    for x in 0i64..5i64 { let _ = add(mut g, b(BELT1, 40 + x, 44, 1)) }
+    let _ = add(mut g, b(INS_BASIC, 41, 43, 0))
+    assert copy_area(mut g, 38, 38, 46, 46) == 7
+    g.inv[ASM1] = 1
+    g.inv[BELT1] = 3
+    g.group = g.group + 1
+    assert paste(mut g, 40, 60) == 7
+    assert g.ghosts.len() == 3
+    assert g.ents[who(g, 41, 61) - 1].recipe == 10
+    let _ = undo_last(mut g)
+    assert who(g, 41, 61) == 0
+    assert g.inv[ASM1] == 1 && g.inv[BELT1] == 3
+    rotate_clip(mut g)
+    assert g.clip_w == 5 && g.clip_h == 5
+    let _ = remove_area(mut g, 38, 38, 50, 50, true)
+    assert g.nent == 0
+    assert g.inv[ASM1] == 2 && g.inv[BELT1] == 8 && g.inv[INS_BASIC] == 1
+}
+
+test "every start is fair: the first ores, water and three wrecks are close" {
+    for seed in [1u64, 2u64, 99u64, 12345u64, 777u64, 31337u64] {
+        let g = new_game(seed)
+        let best: [f64; 12] = [1.0e9; 12]
+        let water = 1.0e9f64
+        for y in 0i64..H { for x in 0i64..W {
+            let ax = (x - 160).to_f64()
+            let ay = (y - 160).to_f64()
+            let d = std.f64.sqrt(ax * ax + ay * ay)
+            let o = g.ore[at(x, y)].to_u64()
+            if o > 0 && o < 10 && d < best[o] { best[o] = d }
+            if o == 200 && d < best[10] { best[10] = d }
+            if g.ground[at(x, y)] == T_BRINE && d < water { water = d }
+        } }
+        for q in 2u64..6u64 { assert best[q] < 26.0 }
+        assert water < 30.0
+        for q in 6u64..11u64 { assert best[q] < 150.0 }
+        assert g.wrecks.len() >= 20
+        assert !hits(g, g.px, g.py)
+    }
+}
+
+test "a saved game loads back identical and keeps running the same way" {
+    let g = lab_world(true)
+    for y in 0i64..6i64 { for x in 0i64..6i64 { g.ore[at(50 + x, 50 + y)] = 4; g.rich[at(50 + x, 50 + y)] = 100 } }
+    let d = add(mut g, b(BURNER_DRILL, 51, 51, 0))
+    let _ = give(mut g, d, COAL, 5)
+    for x in 0i64..12i64 { let _ = add(mut g, b(BELT1, 51 + x, 50, 1)) }
+    let c = add(mut g, b(CHEST_WOOD, 64, 50, 0))
+    let _ = add(mut g, b(INS_BURNER, 63, 50, 1))
+    g.queue.push(3)
+    g.inv[IRON_PLATE] = 77
+    run(mut g, 1500)
+    let bytes = save(g)
+    let _ = dbg(bytes.len())
+    let .Some(h) = load(bytes) else { assert false; return }
+    // The blank test world is not the seeded one, so copy the ground across before comparing.
+    for i in 0u64..g.ore.len() { h.ore[i] = g.ore[i]; h.rich[i] = g.rich[i] }
+    assert h.tick == g.tick && h.nent == g.nent && h.inv[IRON_PLATE] == 77 && h.queue.len() == 1
+    assert census(h, IRON_ORE) == census(g, IRON_ORE)
+    run(mut g, 1200)
+    run(mut h, 1200)
+    assert census(h, IRON_ORE) == census(g, IRON_ORE)
+    assert chest_count(h.chests[h.ents[who(h, 64, 50) - 1].sub], IRON_ORE) == chest_count(g.chests[g.ents[c].sub], IRON_ORE)
+    // Damaged saves are refused, never a crash.
+    for cut in [0u64, 3u64, 39u64, 500u64, bytes.len() / 2, bytes.len() - 1] { let part: Vec<u8> = bytes.slice(0, cut); assert load(part).is_none() }
+}
+
+test "drones carry from supply to demand" {
+    let g = lab_world(true)
+    let p = add(mut g, b(DRONE_PORT, 40, 40, 0))
+    let s = add(mut g, b(CHEST_SUPPLY, 50, 40, 0))
+    let t = add(mut g, Ghost { filter: 20, ..b(CHEST_DEMAND, 40, 50, 0) })
+    let _ = add(mut g, b(SUBSTATION, 44, 42, 0))
+    let _ = add(mut g, b(SOLAR, 47, 44, 0))
+    let _ = add(mut g, b(SOLAR, 47, 47, 0))
+    let _ = add(mut g, b(SOLAR, 44, 47, 0))
+    let _ = give(mut g, p, DRONE, 10)
+    let _ = give(mut g, s, 20, 100)
+    run(mut g, 3600)
+    assert chest_count(g.chests[g.ents[t].sub], 20) == 100
+    assert g.deliveries == 25
+    run(mut g, 1200)
+    assert g.ents[p].inp[0] == 10
+}
+
+test "the Ark rises stage by stage and leaves" {
+    let g = lab_world(true)
+    let c = add(mut g, b(CRADLE, 60, 60, 0))
+    for s in 0u64..6u64 {
+        assert launch(mut g) == 0
+        let need: Vec<u64> = [ark_need(g, j) for j in 0..g.db.stages[s].item.len()]
+        for j in 0u64..need.len() { let it = g.db.stages[s].item[j]; assert give(mut g, c, it, 100000) == need[j] }
+        run(mut g, 20)
+        assert g.stage == s + 1
+    }
+    assert launch(mut g) == 1
+    run(mut g, 60 * 36)
+    assert g.escaped
+}
+
+test "drawing a full world is bounded and every list is well formed" {
+    let g = new_game(3)
+    let v = new_view()
+    paint(mut v, mut g, Ask { cx: 160.0, cy: 160.0, hw: 60.0, hh: 40.0, alpha: 0.5, mode: 1, kind: BELT1, d: 1, x: 160, y: 160, x1: 0, y1: 0, info: true, items: true })
+    for l in 0u64..L_WIRE { assert v.lists[l].len() % 12 == 0 }
+    assert v.lists[59].len() == 12
+    assert v.lists[69].len() + v.lists[70].len() + v.lists[71].len() > 1200
+}

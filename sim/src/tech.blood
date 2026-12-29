@@ -1,0 +1,380 @@
+/// The research tree. Ten branches run outward through seven eras; each era adds a dial.
+/// Effects are words: `u:recipe` unlocks, `s:stat:amount` adds a bonus, `p:item:percent` adds free output.
+namespace esc
+
+pub const BRANCHES: [str; 10] = ["Extraction", "Metallurgy", "Assembly", "Logistics", "Power", "Chemistry", "Electronics", "The Ark", "Tinkering", "Observatory"]
+pub const STAT_KEYS: [str; 30] = ["mine", "handmine", "craft", "walk", "inv", "reach", "ins", "stack", "lab", "furn", "asm", "chem", "steam", "solar", "thrift", "dspeed", "dcargo", "clock", "beacon", "ark", "moon", "fuel", "accu", "reactor", "fine", "jewel", "scholar", "blueprint", "magnet", "oracle"]
+
+fn stat_id(k: str) -> u64 {
+    for i in 0u64..30u64 { if k == STAT_KEYS[i] { return i } }
+    999
+}
+
+/// Research past the first era is scaled to this share of the written cost, which puts a launch near eight hours (see tools/pacing.mjs).
+const PACE: f64 = 0.42
+
+fn tech(mut d: Db, key: str, name: str, branch: u64, era: u64, units: u64, secs: f64, pre: str, fx: str, icon: str, desc: str) {
+    let t = Tech {
+        key: key.clone(), name: name.clone(), desc: desc.clone(), icon: icon.clone(), branch, era, units: if era == 1 { units } else { (units.to_f64() * PACE / 5.0 + 0.5).to_u64() * 5 }, secs
+        pre: "", prereq: [], unlocks: [], stat: [], amount: [], repeat: false
+    }
+    t.pre = pre.clone()
+    for w in words(fx) {
+        let p = w.split(":")
+        if p[0] == "u" { t.unlocks.push(d.recipe_key.get(p[1]) ?? 9999) }
+        else if p[0] == "s" {
+            t.stat.push(stat_id(p[1]))
+            t.amount.push((std.num.parse_u64(p[2]) ?? 0).to_f64())
+        } else if p[0] == "p" {
+            t.stat.push(1000 + find_item(d, p[1]))
+            t.amount.push((std.num.parse_u64(p[2]) ?? 0).to_f64())
+        } else if p[0] == "r" { t.repeat = true }
+    }
+    d.tech_key.insert(key.clone(), d.techs.len())
+    d.techs.push(move t)
+}
+
+fn era1(mut d: Db) {
+    tech(mut d, "automation", "Automation", 2, 1, 10, 10.0, "", "u:assembler1", "assembler1", "A machine that makes the parts for machines.")
+    tech(mut d, "drills", "Electric Drills", 0, 1, 15, 10.0, "automation", "u:drill", "drill", "Dig without shovelling coal.")
+    tech(mut d, "whetstone", "Whetstones", 0, 1, 10, 10.0, "", "s:handmine:50", "stone", "Keep an edge on the pick.")
+    tech(mut d, "mine1", "Drill Bits I", 0, 1, 40, 10.0, "drills", "s:mine:10", "drill", "Harder teeth.")
+    tech(mut d, "tunnels", "Tunnels", 3, 1, 15, 10.0, "automation", "u:tunnel1", "tunnel1", "Let one belt pass beneath another.")
+    tech(mut d, "splitters", "Splitters", 3, 1, 15, 10.0, "automation", "u:splitter", "splitter", "Share a belt. Balance a factory.")
+    tech(mut d, "longarm", "Long Inserters", 3, 1, 15, 10.0, "automation", "u:inserter_long", "inserter_long", "Two lanes of ingredients, one wall of machines.")
+    tech(mut d, "crates", "Iron Chests", 3, 1, 15, 10.0, "", "u:chest_iron", "chest_iron", "Buffers forgive.")
+    tech(mut d, "motors", "Motors", 2, 1, 25, 10.0, "automation", "u:motor", "motor", "Two gears, a rod and a coil.")
+    tech(mut d, "steelmaking", "Steelmaking", 1, 1, 40, 10.0, "", "u:steel", "steel", "Five plates and a long fire.")
+    tech(mut d, "bellows", "Bellows", 1, 1, 30, 10.0, "", "s:furn:10", "furnace_stone", "All furnaces breathe a little harder.")
+    tech(mut d, "mainsprings", "Mainsprings", 1, 1, 30, 10.0, "steelmaking", "u:spring", "spring", "Steel, coiled.")
+    tech(mut d, "lamps", "Lamps", 4, 1, 10, 10.0, "", "u:lamp", "lamp", "Work through the night.")
+    tech(mut d, "governor1", "Boiler Governors", 4, 1, 35, 10.0, "", "s:steam:10", "engine", "Steam engines give 10% more.")
+    tech(mut d, "coalcraft", "Hot Coals", 4, 1, 25, 10.0, "", "s:fuel:15", "coal", "Every fuel burns longer.")
+    tech(mut d, "green_dial", "Green Dial", 9, 1, 50, 10.0, "motors", "u:dial_green", "dial_green", "Motion plus decision. The second dial, and the second era.")
+    tech(mut d, "eyepiece", "Better Eyepieces", 9, 1, 35, 10.0, "", "s:lab:10", "lab", "Observatories read faster.")
+    tech(mut d, "hands1", "Nimble Hands", 8, 1, 15, 10.0, "", "s:craft:50", "gear", "Craft by hand half again as fast.")
+    tech(mut d, "boots1", "Sealed Boots", 8, 1, 20, 10.0, "", "s:walk:15", "rubber", "The mud lets go sooner.")
+    tech(mut d, "satchel1", "Bigger Satchel", 8, 1, 20, 10.0, "", "s:inv:10", "chest_wood", "Ten more pockets.")
+    tech(mut d, "wirecraft", "Wire Drawing", 6, 1, 30, 10.0, "automation", "p:copper_wire:10", "copper_wire", "A finer die, a longer wire: 10% free.")
+    tech(mut d, "blueprint", "Drafting Table", 8, 1, 30, 10.0, "automation", "s:blueprint:1", "circuit", "Copy, paste and share whole sections of factory. Missing parts are left as ghosts that build themselves as you walk by with the pieces.")
+}
+
+fn era2(mut d: Db) {
+    tech(mut d, "mine2", "Drill Bits II", 0, 2, 80, 15.0, "mine1 green_dial", "s:mine:15", "drill", "Harder still.")
+    tech(mut d, "quartzwork", "Glassblowing", 1, 2, 50, 15.0, "green_dial steelmaking", "u:glass", "glass", "Quartz, fired clear.")
+    tech(mut d, "oilfield", "Seep Drilling", 0, 2, 80, 15.0, "green_dial steelmaking", "u:pumpjack u:tank", "pumpjack", "The seabed is still bleeding. Collect it.")
+    tech(mut d, "handdrill", "Hand Drill", 0, 2, 50, 15.0, "whetstone green_dial", "s:handmine:100", "iron_ore", "Mine twice as fast by hand.")
+    tech(mut d, "steelfurnace", "Steel Furnaces", 1, 2, 70, 15.0, "green_dial steelmaking", "u:furnace_steel", "furnace_steel", "Double speed, same coal.")
+    tech(mut d, "framing", "Structural Frames", 1, 2, 60, 15.0, "green_dial steelmaking", "u:frame", "frame", "Large things need bones.")
+    tech(mut d, "bearings", "Bearings", 1, 2, 60, 15.0, "green_dial mainsprings", "u:bearing", "bearing", "The Ark will need thousands.")
+    tech(mut d, "platework", "Rolling Mill", 1, 2, 100, 15.0, "steelfurnace", "p:iron_plate:5 p:copper_plate:5", "iron_plate", "5% more plate from the same ore.")
+    tech(mut d, "furnace2", "Blast Drafts", 1, 2, 90, 15.0, "bellows steelfurnace", "s:furn:15", "furnace_steel", "Hotter, faster.")
+    tech(mut d, "fineasm", "Fine Assemblers", 2, 2, 80, 15.0, "green_dial steelmaking", "u:assembler2", "assembler2", "Faster, and piped for fluid.")
+    tech(mut d, "asmspeed1", "Workshop Rhythm I", 2, 2, 90, 15.0, "fineasm", "s:asm:10", "assembler2", "Every assembler, 10% faster.")
+    tech(mut d, "gearing", "Gear Hobbing", 2, 2, 90, 15.0, "green_dial", "p:gear:10", "gear", "Ten free gears in every hundred.")
+    tech(mut d, "clock1", "Regulators", 2, 2, 100, 15.0, "fineasm mainsprings", "s:clock:50", "spring", "Every machine gets a regulator: run it up to 150%, for a price in power. Or slow it down and save.")
+    tech(mut d, "fastarm", "Fast Inserters", 3, 2, 60, 15.0, "green_dial longarm", "u:inserter_fast", "inserter_fast", "With a filter.")
+    tech(mut d, "belt2", "Oxide Belts", 3, 2, 100, 15.0, "green_dial splitters tunnels", "u:belt2 u:tunnel2", "belt2", "Twice the belt.")
+    tech(mut d, "vaults", "Steel Vaults", 3, 2, 50, 15.0, "crates steelmaking green_dial", "u:chest_steel", "chest_steel", "48 stacks, no opinions.")
+    tech(mut d, "poles2", "Steel Poles", 4, 2, 50, 15.0, "green_dial steelmaking", "u:pole_medium", "pole_medium", "Longer reach, wider coverage.")
+    tech(mut d, "solar", "Solar Panels", 4, 2, 120, 15.0, "poles2 silicon", "u:solar", "solar", "The Sun, at least, is staying put.")
+    tech(mut d, "governor2", "Compound Engines", 4, 2, 100, 15.0, "governor1 green_dial", "s:steam:15", "engine", "Use the steam twice.")
+    tech(mut d, "thrift1", "Low-Friction Works", 4, 2, 100, 15.0, "bearings", "s:thrift:5", "bearing", "All machines draw 5% less.")
+    tech(mut d, "refining", "Refining", 5, 2, 100, 15.0, "oilfield", "u:refinery u:chem_plant u:crude_basic", "refinery", "Crude becomes naphtha and residue. Use both, or the refinery stops.")
+    tech(mut d, "plastics", "Plastics", 5, 2, 100, 15.0, "refining", "u:plastic", "plastic", "Coal and naphtha.")
+    tech(mut d, "sulfur", "Sulfur", 5, 2, 80, 15.0, "refining", "u:sulfur", "sulfur", "Do not smell it.")
+    tech(mut d, "solidfuel", "Solid Fuel", 5, 2, 80, 15.0, "refining", "u:solid_fuel", "solid_fuel", "Three coals in a tin.")
+    tech(mut d, "silicon", "Silicon", 6, 2, 80, 15.0, "quartzwork", "u:silicon", "silicon", "Grown from quartz and coke.")
+    tech(mut d, "advcircuits", "Advanced Circuits", 6, 2, 120, 15.0, "plastics", "u:adv_circuit", "adv_circuit", "The third era's bottleneck. Build more than you think.")
+    tech(mut d, "etching", "Circuit Etching", 6, 2, 110, 15.0, "wirecraft green_dial", "p:circuit:10", "circuit", "10% free circuits.")
+    tech(mut d, "concrete", "Concrete", 7, 2, 60, 15.0, "green_dial", "u:concrete", "concrete", "Firm ground for a heavy thing.")
+    tech(mut d, "cradle", "The Cradle", 7, 2, 120, 15.0, "concrete framing motors", "u:cradle", "cradle", "Lay the keel. Completing the Ark's first stage opens the third era.")
+    tech(mut d, "hands2", "Workshop Hands", 8, 2, 60, 15.0, "hands1 green_dial", "s:craft:75", "gear", "Faster again.")
+    tech(mut d, "reach1", "Long Arms", 8, 2, 50, 15.0, "green_dial", "s:reach:6", "inserter_long", "Build and gather from further away.")
+    tech(mut d, "satchel2", "Pack Frame", 8, 2, 70, 15.0, "satchel1 framing", "s:inv:15", "chest_iron", "Fifteen more pockets.")
+    tech(mut d, "magnet", "Lodestone Belt", 8, 2, 60, 15.0, "motors green_dial", "s:magnet:1", "motor", "Lift items off a belt by standing near it with F held, from three times the distance.")
+    tech(mut d, "blue_dial", "Blue Dial", 9, 2, 200, 15.0, "advcircuits bearings sulfur quartzwork", "u:dial_blue", "dial_blue", "Oil, steel and glass in one face. Third era.")
+    tech(mut d, "lens2", "Ground Lenses", 9, 2, 120, 15.0, "eyepiece quartzwork", "s:lab:20", "lab", "Observatories 20% faster.")
+    tech(mut d, "thermionics", "Notebooks", 9, 2, 100, 15.0, "green_dial", "s:scholar:3", "dial_green", "All research costs 3% fewer dials.")
+}
+
+fn era3(mut d: Db) {
+    tech(mut d, "bauxite", "Aluminium", 1, 3, 120, 20.0, "blue_dial", "u:aluminium", "aluminium", "Red clay to silver metal.")
+    tech(mut d, "mine3", "Drill Bits III", 0, 3, 160, 20.0, "mine2 blue_dial", "s:mine:20", "drill", "Tungsten-tipped.")
+    tech(mut d, "seep2", "Enhanced Seeps", 0, 3, 140, 20.0, "oilfield blue_dial", "p:solid_fuel:10 s:mine:5", "pumpjack", "Squeeze harder.")
+    tech(mut d, "arcfurnace", "Arc Furnaces", 1, 3, 150, 20.0, "blue_dial steelfurnace", "u:furnace_arc", "furnace_arc", "No coal, no smoke, plenty of volts.")
+    tech(mut d, "furnace3", "Regenerative Heat", 1, 3, 180, 20.0, "furnace2 arcfurnace", "s:furn:20", "furnace_arc", "Every furnace, 20% faster.")
+    tech(mut d, "steelyield", "Oxygen Lance", 1, 3, 180, 20.0, "furnace2 blue_dial", "p:steel:10", "steel", "10% free steel.")
+    tech(mut d, "asmspeed2", "Workshop Rhythm II", 2, 3, 170, 20.0, "asmspeed1 blue_dial", "s:asm:15", "assembler2", "Every assembler, 15% faster.")
+    tech(mut d, "motoryield", "Wound Rotors", 2, 3, 150, 20.0, "gearing blue_dial", "p:motor:10 p:bearing:10", "motor", "10% free motors and bearings.")
+    tech(mut d, "clock2", "Tourbillon", 2, 3, 200, 20.0, "clock1 blue_dial", "s:clock:50", "spring", "Regulators go to 200%.")
+    tech(mut d, "stackarm", "Stack Inserters", 3, 3, 150, 20.0, "fastarm blue_dial framing", "u:inserter_stack", "inserter_stack", "Move handfuls.")
+    tech(mut d, "insbonus1", "Wider Grips", 3, 3, 150, 20.0, "fastarm blue_dial", "s:ins:1", "inserter", "Every ordinary inserter carries one more.")
+    tech(mut d, "belt3", "Blued Belts", 3, 3, 220, 20.0, "belt2 lubricant", "u:belt3 u:tunnel3", "belt3", "Oiled and tempered. 45 a second.")
+    tech(mut d, "drones", "Courier Drones", 3, 3, 220, 20.0, "batteries bauxite framing vaults concrete", "u:drone_port u:drone u:chest_supply u:chest_demand", "drone_port", "Supply chests, demand chests, and little brass couriers between them.")
+    tech(mut d, "accumulators", "Accumulators", 4, 3, 140, 20.0, "batteries", "u:accumulator", "accumulator", "Save noon for midnight.")
+    tech(mut d, "substation", "Substations", 4, 3, 140, 20.0, "poles2 blue_dial", "u:substation", "substation", "One pole to rule a district.")
+    tech(mut d, "solar2", "Silvered Panels", 4, 3, 160, 20.0, "solar blue_dial", "s:solar:20", "solar", "Panels give 20% more.")
+    tech(mut d, "governor3", "Superheaters", 4, 3, 160, 20.0, "governor2 blue_dial", "s:steam:20 s:fuel:10", "boiler", "Hotter steam, better fuel.")
+    tech(mut d, "acid", "Acid", 5, 3, 120, 20.0, "blue_dial sulfur", "u:acid", "acid", "Handle with pipes.")
+    tech(mut d, "rubber", "Rubber", 5, 3, 100, 20.0, "blue_dial", "u:rubber", "rubber", "A use for residue, at last.")
+    tech(mut d, "lubricant", "Lubricant", 5, 3, 100, 20.0, "blue_dial", "u:lubricant", "lubricant", "Another.")
+    tech(mut d, "cracking", "Cracking", 5, 3, 140, 20.0, "blue_dial", "u:cracking", "naphtha", "Turn spare residue into naphtha. Refineries never jam again.")
+    tech(mut d, "deepdist", "Deep Distillation", 5, 3, 200, 20.0, "cracking", "u:crude_adv", "refinery", "More naphtha, and hydrogen on the side.")
+    tech(mut d, "chem1", "Catalysts I", 5, 3, 160, 20.0, "blue_dial", "s:chem:15", "chem_plant", "Plants and refineries 15% faster.")
+    tech(mut d, "lithium", "Brine Lithium", 5, 3, 120, 20.0, "blue_dial", "u:lithium", "lithium", "The sea left salts behind.")
+    tech(mut d, "batteries", "Batteries", 6, 3, 150, 20.0, "lithium acid", "u:battery", "battery", "Chemistry that waits.")
+    tech(mut d, "advyield", "Board Printing", 6, 3, 180, 20.0, "etching blue_dial", "p:adv_circuit:10", "adv_circuit", "10% free advanced circuits.")
+    tech(mut d, "aerogel", "Aerogel", 7, 3, 150, 20.0, "silicon blue_dial", "u:aerogel", "aerogel", "Frozen smoke.")
+    tech(mut d, "cryotank", "Cryotanks", 7, 3, 180, 20.0, "aerogel bauxite", "u:cryotank", "cryotank", "For the Ark's second stage.")
+    tech(mut d, "boots2", "Spring Heels", 8, 3, 100, 20.0, "boots1 mainsprings blue_dial", "s:walk:25", "spring", "Walk 25% faster.")
+    tech(mut d, "hands3", "Exo-Gloves", 8, 3, 120, 20.0, "hands2 blue_dial", "s:craft:100", "motor", "Hands become a small assembler.")
+    tech(mut d, "satchel3", "Pocket Dimensions", 8, 3, 120, 20.0, "satchel2 plastics blue_dial", "s:inv:20", "chest_steel", "Twenty more.")
+    tech(mut d, "amber_dial", "Amber Dial", 9, 3, 260, 20.0, "batteries bauxite framing", "u:dial_amber", "dial_amber", "Stored power, measured. Fourth era.")
+    tech(mut d, "lens3", "Achromatic Lenses", 9, 3, 200, 20.0, "lens2 blue_dial", "s:lab:25", "lab", "Observatories 25% faster.")
+    tech(mut d, "oracle", "Bottleneck Glass", 9, 3, 100, 20.0, "blue_dial", "s:oracle:1", "glass", "The ledger names what every starved machine is waiting for, and what is short overall.")
+    tech(mut d, "jewels", "Jewel Movements", 9, 3, 200, 20.0, "advcircuits bauxite", "u:autoclave u:ruby u:sapphire u:emerald", "ruby", "Grow rubies for speed, sapphires for thrift and emeralds for free output. Seat them in machines.")
+}
+
+fn era4(mut d: Db) {
+    tech(mut d, "titanium", "Titanium", 1, 4, 180, 25.0, "amber_dial arcfurnace", "u:titanium", "titanium", "Only an arc is hot enough.")
+    tech(mut d, "mine4", "Drill Bits IV", 0, 4, 220, 25.0, "mine3 amber_dial", "s:mine:25", "drill", "They sing now.")
+    tech(mut d, "deepdrill", "Deep Drills", 0, 4, 260, 25.0, "titanium processors", "u:deep_drill", "deep_drill", "Five tiles wide. Reaches nine.")
+    tech(mut d, "surveying", "Prospecting", 0, 4, 160, 25.0, "amber_dial", "s:mine:10 s:reach:6", "quartz", "Know the ground. Mine faster and reach further.")
+    tech(mut d, "furnace4", "Induction Coils", 1, 4, 240, 25.0, "furnace3 amber_dial", "s:furn:25", "furnace_arc", "25% faster smelting.")
+    tech(mut d, "alloyyield", "Clean Pours", 1, 4, 240, 25.0, "titanium", "p:aluminium:10 p:titanium:10", "aluminium", "10% free light metal.")
+    tech(mut d, "grandasm", "Grand Assemblers", 2, 4, 260, 25.0, "processors fineasm bearings", "u:assembler3", "assembler3", "Four jewel seats and a great deal of noise.")
+    tech(mut d, "asmspeed3", "Workshop Rhythm III", 2, 4, 240, 25.0, "asmspeed2 amber_dial", "s:asm:20", "assembler3", "20% faster.")
+    tech(mut d, "autofine", "Pressure Curves", 2, 4, 200, 25.0, "jewels amber_dial", "s:fine:20", "autoclave", "Autoclaves, centrifuges and liquefiers 20% faster.")
+    tech(mut d, "insbonus2", "Magnetic Grips", 3, 4, 220, 25.0, "insbonus1 amber_dial", "s:ins:1 s:stack:2", "inserter_fast", "One more for every arm, two more for stack inserters.")
+    tech(mut d, "drones2", "Tailwinds", 3, 4, 220, 25.0, "drones amber_dial", "s:dspeed:40", "drone", "Drones fly 40% faster.")
+    tech(mut d, "drones3", "Panniers", 3, 4, 240, 25.0, "drones amber_dial", "s:dcargo:4", "drone", "Four more items per flight.")
+    tech(mut d, "accu2", "Dense Cells", 4, 4, 200, 25.0, "accumulators amber_dial", "s:accu:50", "accumulator", "Accumulators hold half as much again.")
+    tech(mut d, "solar3", "Sun Trackers", 4, 4, 220, 25.0, "solar2 amber_dial", "s:solar:30", "solar", "Panels give 30% more.")
+    tech(mut d, "thrift2", "Superconductors", 4, 4, 240, 25.0, "thrift1 amber_dial", "s:thrift:8", "copper_wire", "All machines draw 8% less.")
+    tech(mut d, "metronome", "The Metronome", 4, 4, 300, 25.0, "processors mainsprings", "u:metronome", "metronome", "Everything near it works to its beat.")
+    tech(mut d, "chem2", "Catalysts II", 5, 4, 230, 25.0, "chem1 amber_dial", "s:chem:20", "chem_plant", "20% faster.")
+    tech(mut d, "polymers", "Long Chains", 5, 4, 220, 25.0, "plastics amber_dial", "p:plastic:15 p:rubber:15", "plastic", "15% free plastic and rubber.")
+    tech(mut d, "fibre", "Carbon Fibre", 5, 4, 200, 25.0, "jewels amber_dial", "u:carbon_fiber", "carbon_fiber", "Black thread.")
+    tech(mut d, "composite", "Composite Panels", 5, 4, 220, 25.0, "fibre titanium rubber", "u:composite", "composite", "The hull's skin.")
+    tech(mut d, "processors", "Processors", 6, 4, 260, 25.0, "acid silicon amber_dial fineasm", "u:processor", "processor", "Pipe acid into a fine assembler.")
+    tech(mut d, "siliconyield", "Clean Rooms", 6, 4, 220, 25.0, "silicon amber_dial", "p:silicon:15", "silicon", "15% free silicon.")
+    tech(mut d, "batteryyield", "Cell Matching", 6, 4, 220, 25.0, "batteries amber_dial", "p:battery:10", "battery", "10% free batteries.")
+    tech(mut d, "turbopump", "Turbopumps", 7, 4, 280, 25.0, "titanium lubricant bearings", "u:turbopump", "turbopump", "The Ark's third stage drinks through these.")
+    tech(mut d, "arksaving1", "Lightweighting", 7, 4, 250, 25.0, "cryotank amber_dial", "s:ark:5", "frame", "Every later Ark stage needs 5% fewer parts.")
+    tech(mut d, "boots3", "Gyro Boots", 8, 4, 180, 25.0, "boots2 amber_dial", "s:walk:30", "motor", "30% faster.")
+    tech(mut d, "handdrill2", "Powered Pick", 8, 4, 160, 25.0, "handdrill batteries amber_dial", "s:handmine:200", "battery", "Mining by hand becomes silly.")
+    tech(mut d, "satchel4", "Drone Porter", 8, 4, 180, 25.0, "satchel3 drones amber_dial", "s:inv:25", "drone", "Twenty-five more pockets, carried by someone else.")
+    tech(mut d, "violet_dial", "Violet Dial", 9, 4, 360, 25.0, "processors composite mainsprings", "u:dial_violet", "dial_violet", "Precision past sight. Fifth era.")
+    tech(mut d, "lens4", "Coated Optics", 9, 4, 260, 25.0, "lens3 amber_dial", "s:lab:30", "lab", "Observatories 30% faster.")
+    tech(mut d, "scholar2", "Card Index", 9, 4, 240, 25.0, "thermionics amber_dial", "s:scholar:4", "dial_amber", "Research costs 4% less.")
+    tech(mut d, "jewel2", "Tighter Settings", 9, 4, 240, 25.0, "jewels amber_dial", "s:jewel:20", "sapphire", "Every jewel works 20% better.")
+}
+
+fn era5(mut d: Db) {
+    tech(mut d, "catcher", "Moon Catching", 0, 5, 260, 30.0, "violet_dial titanium batteries", "u:moon_catcher", "moon_catcher", "Stop chasing falling stones. Invite them.")
+    tech(mut d, "uranium", "Uranium Works", 0, 5, 300, 30.0, "violet_dial bauxite titanium", "u:centrifuge u:fuel_rod", "centrifuge", "Glowing rock, spun fine.")
+    tech(mut d, "mine5", "Drill Bits V", 0, 5, 320, 30.0, "mine4 violet_dial", "s:mine:30", "deep_drill", "30% faster.")
+    tech(mut d, "superalloy", "Superalloy", 1, 5, 280, 30.0, "violet_dial titanium", "u:superalloy", "superalloy", "Lives in the flame.")
+    tech(mut d, "furnace5", "Plasma Lances", 1, 5, 320, 30.0, "furnace4 violet_dial", "s:furn:30", "furnace_arc", "30% faster smelting.")
+    tech(mut d, "plate2", "Zone Refining", 1, 5, 300, 30.0, "platework violet_dial", "p:iron_plate:10 p:copper_plate:10 p:steel:10", "steel", "10% more of all common metal.")
+    tech(mut d, "asmspeed4", "Workshop Rhythm IV", 2, 5, 320, 30.0, "asmspeed3 violet_dial", "s:asm:25", "assembler3", "25% faster.")
+    tech(mut d, "clock3", "Free Escapement", 2, 5, 340, 30.0, "clock2 violet_dial", "s:clock:50", "chronochip", "Regulators go to 250%.")
+    tech(mut d, "autofine2", "Isostatic Pressing", 2, 5, 280, 30.0, "autofine violet_dial", "s:fine:30 p:heat_tile:10 p:composite:10", "heat_tile", "Precision machines 30% faster, with less waste.")
+    tech(mut d, "insbonus3", "Four-Finger Grips", 3, 5, 300, 30.0, "insbonus2 violet_dial", "s:ins:1 s:stack:3", "inserter_stack", "More in every hand.")
+    tech(mut d, "drones4", "Slipstream", 3, 5, 300, 30.0, "drones2 violet_dial", "s:dspeed:60 s:dcargo:4", "drone", "Faster and fuller.")
+    tech(mut d, "reactor", "The Reactor", 4, 5, 400, 30.0, "uranium superalloy processors concrete", "u:reactor", "reactor", "40 megawatts in a very thick box.")
+    tech(mut d, "accu3", "Flywheel Banks", 4, 5, 260, 30.0, "accu2 violet_dial", "s:accu:100", "accumulator", "Accumulators hold double again.")
+    tech(mut d, "thrift3", "Magnetic Bearings", 4, 5, 320, 30.0, "thrift2 violet_dial", "s:thrift:10", "bearing", "10% less draw.")
+    tech(mut d, "beacon2", "Sympathetic Resonance", 4, 5, 340, 30.0, "metronome violet_dial", "s:beacon:33", "metronome", "Metronomes push a third harder.")
+    tech(mut d, "liquefier", "Liquefaction", 5, 5, 280, 30.0, "violet_dial aerogel deepdist", "u:liquefier u:electrolysis", "liquefier", "Split the sea. Chill the halves.")
+    tech(mut d, "chem3", "Catalysts III", 5, 5, 300, 30.0, "chem2 violet_dial", "s:chem:30", "refinery", "30% faster.")
+    tech(mut d, "heattile", "Heat Tiles", 5, 5, 260, 30.0, "aerogel violet_dial jewels", "u:heat_tile", "heat_tile", "Smoke and brick.")
+    tech(mut d, "chronochip", "Chronochips", 6, 5, 340, 30.0, "violet_dial batteries mainsprings", "u:chronochip", "chronochip", "A processor that knows when it is. Needs moonshards.")
+    tech(mut d, "procyield", "Wafer Stacking", 6, 5, 320, 30.0, "processors violet_dial", "p:processor:10", "processor", "10% free processors.")
+    tech(mut d, "circuit2", "Self-Aligned Etch", 6, 5, 300, 30.0, "advyield violet_dial", "p:circuit:10 p:adv_circuit:10", "circuit", "10% more circuits of both kinds.")
+    tech(mut d, "hull", "Hull Sections", 7, 5, 300, 30.0, "composite violet_dial framing", "u:hull_section", "hull_section", "Inside, meet outside.")
+    tech(mut d, "heatshield", "Heat Shields", 7, 5, 300, 30.0, "heattile composite", "u:heat_shield", "heat_shield", "For the leaving, not the landing.")
+    tech(mut d, "thrusters", "Thrusters", 7, 5, 360, 30.0, "superalloy turbopump heattile", "u:thruster", "thruster", "Stage four ends with a test fire.")
+    tech(mut d, "arksaving2", "Topology Optimiser", 7, 5, 320, 30.0, "arksaving1 violet_dial", "s:ark:5", "hull_section", "5% fewer parts again.")
+    tech(mut d, "hands4", "Second Pair of Hands", 8, 5, 220, 30.0, "hands3 violet_dial", "s:craft:200", "assembler1", "They are not yours, but they help.")
+    tech(mut d, "reach2", "Survey Drone", 8, 5, 200, 30.0, "reach1 drones violet_dial", "s:reach:10", "drone", "Build from the horizon.")
+    tech(mut d, "white_dial", "White Dial", 9, 5, 460, 30.0, "chronochip superalloy heattile", "u:dial_white", "dial_white", "Reads true in any gravity. Sixth era.")
+    tech(mut d, "lens5", "Interferometry", 9, 5, 340, 30.0, "lens4 violet_dial", "s:lab:40", "lab", "Many observatories, one eye.")
+    tech(mut d, "jewel3", "Flawless Jewels", 9, 5, 340, 30.0, "jewel2 chronochip", "u:ruby2 u:sapphire2 u:emerald2", "emerald2", "Four good ones and a little moonlight.")
+    tech(mut d, "scholar3", "Difference Engine", 9, 5, 300, 30.0, "scholar2 violet_dial", "s:scholar:5", "processor", "Research costs 5% less.")
+}
+
+fn era6(mut d: Db) {
+    tech(mut d, "mine6", "Drill Bits VI", 0, 6, 420, 35.0, "mine5 white_dial", "s:mine:40", "deep_drill", "40% faster.")
+    tech(mut d, "moon2", "Lunar Resonance", 0, 6, 420, 35.0, "catcher white_dial", "s:moon:50", "moonshard", "Catchers pull half again as hard.")
+    tech(mut d, "furnace6", "Star Furnaces", 1, 6, 420, 35.0, "furnace5 white_dial", "s:furn:40 p:superalloy:10", "superalloy", "40% faster, with cleaner alloy.")
+    tech(mut d, "alloy2", "Vacuum Casting", 1, 6, 400, 35.0, "alloyyield white_dial", "p:aluminium:15 p:titanium:15", "titanium", "15% more light metal.")
+    tech(mut d, "asmspeed5", "Workshop Rhythm V", 2, 6, 440, 35.0, "asmspeed4 white_dial", "s:asm:35", "assembler3", "35% faster.")
+    tech(mut d, "autofine3", "Perfect Pressure", 2, 6, 380, 35.0, "autofine2 white_dial", "s:fine:50", "autoclave", "Half again as fast.")
+    tech(mut d, "insbonus4", "Prehensile Grips", 3, 6, 400, 35.0, "insbonus3 white_dial", "s:ins:2 s:stack:4", "inserter_stack", "Greedy arms.")
+    tech(mut d, "drones5", "Murmuration", 3, 6, 400, 35.0, "drones4 white_dial", "s:dspeed:100 s:dcargo:8", "drone_port", "They move as one.")
+    tech(mut d, "reactor2", "Breeding", 4, 6, 420, 35.0, "reactor white_dial", "s:reactor:25 p:fuel_rod:20", "fuel_rod", "More power, and rods that make rods.")
+    tech(mut d, "solar4", "Mirror Fields", 4, 6, 380, 35.0, "solar3 white_dial", "s:solar:50", "solar", "Panels give 50% more.")
+    tech(mut d, "beacon3", "Grand Tempo", 4, 6, 460, 35.0, "beacon2 white_dial", "s:beacon:33", "metronome", "The floor shakes in time.")
+    tech(mut d, "chem4", "Catalysts IV", 5, 6, 400, 35.0, "chem3 white_dial", "s:chem:40 p:plastic:10 p:sulfur:20", "chem_plant", "40% faster, less spilled.")
+    tech(mut d, "propellant", "Propellant", 5, 6, 420, 35.0, "liquefier white_dial solidfuel", "u:propellant", "propellant", "The Ark will want hundreds.")
+    tech(mut d, "chronoyield", "Phase Locking", 6, 6, 440, 35.0, "chronochip white_dial", "p:chronochip:15 p:processor:10", "chronochip", "15% free chronochips.")
+    tech(mut d, "astrolabe", "Astrolabes", 7, 6, 420, 35.0, "white_dial quartzwork", "u:astrolabe", "astrolabe", "A map of where everything will be.")
+    tech(mut d, "lifesupport", "Life Support", 7, 6, 400, 35.0, "white_dial rubber batteries", "u:life_support", "life_support", "Air, water, warmth, quiet.")
+    tech(mut d, "arksaving3", "Tolerances", 7, 6, 420, 35.0, "arksaving2 white_dial", "s:ark:5", "astrolabe", "5% fewer parts again.")
+    tech(mut d, "boots4", "Moon Boots", 8, 6, 260, 35.0, "boots3 white_dial", "s:walk:40", "moonshard", "Weigh less on purpose.")
+    tech(mut d, "satchel5", "Folded Space", 8, 6, 280, 35.0, "satchel4 white_dial", "s:inv:40", "chronochip", "Forty more pockets, none of them here.")
+    tech(mut d, "black_dial", "Black Dial", 9, 6, 560, 35.0, "astrolabe uranium catcher", "u:dial_black", "dial_black", "The last dial. The hands run slightly backwards.")
+    tech(mut d, "lens6", "Gravity Lens", 9, 6, 460, 35.0, "lens5 white_dial", "s:lab:50", "lab", "The Moon bends light now. Use it.")
+    tech(mut d, "jewel4", "Moonlit Settings", 9, 6, 420, 35.0, "jewel3 white_dial", "s:jewel:30", "ruby2", "Every jewel works 30% better.")
+}
+
+fn era7(mut d: Db) {
+    tech(mut d, "seedvault", "Seed Vault", 7, 7, 500, 40.0, "black_dial lifesupport hull", "u:seed_vault", "seed_vault", "Take the forests with you.")
+    tech(mut d, "cryopod", "Cryo Pods", 7, 7, 500, 40.0, "black_dial lifesupport", "u:cryo_pod", "cryo_pod", "It is a long way.")
+    tech(mut d, "reactorcore", "Reactor Core", 7, 7, 600, 40.0, "black_dial reactor heatshield", "u:reactor_core", "reactor_core", "The mainspring of the Ark.")
+    tech(mut d, "escape", "Escape Velocity", 7, 7, 800, 40.0, "seedvault cryopod reactorcore propellant", "s:ark:5", "ark", "The sums are done. Fill the tanks.")
+    tech(mut d, "mine7", "Endless Bits", 0, 7, 600, 40.0, "mine6 black_dial", "s:mine:20 r:", "deep_drill", "Repeatable. +20% mining, every time.")
+    tech(mut d, "furnace7", "Endless Fire", 1, 7, 600, 40.0, "furnace6 black_dial", "s:furn:20 r:", "furnace_arc", "Repeatable. +20% smelting.")
+    tech(mut d, "asm7", "Endless Rhythm", 2, 7, 600, 40.0, "asmspeed5 black_dial", "s:asm:20 r:", "assembler3", "Repeatable. +20% assembly.")
+    tech(mut d, "drones6", "Endless Wind", 3, 7, 600, 40.0, "drones5 black_dial", "s:dspeed:30 s:dcargo:2 r:", "drone", "Repeatable. Faster, fuller drones.")
+    tech(mut d, "power7", "Endless Current", 4, 7, 600, 40.0, "reactor2 black_dial", "s:reactor:15 s:solar:15 s:steam:15 r:", "reactor", "Repeatable. +15% to every generator.")
+    tech(mut d, "chem7", "Endless Catalyst", 5, 7, 600, 40.0, "chem4 black_dial", "s:chem:20 r:", "refinery", "Repeatable. +20% chemistry.")
+    tech(mut d, "circuit7", "Endless Etch", 6, 7, 600, 40.0, "circuit2 chronoyield black_dial", "p:circuit:5 p:adv_circuit:5 p:processor:5 r:", "processor", "Repeatable. +5% free electronics.")
+    tech(mut d, "tinker7", "Endless Pockets", 8, 7, 400, 40.0, "satchel5 black_dial", "s:inv:20 s:craft:100 s:walk:5 r:", "chest_steel", "Repeatable. More of you.")
+    tech(mut d, "lens7", "Endless Sky", 9, 7, 600, 40.0, "lens6 black_dial", "s:lab:25 r:", "lab", "Repeatable. +25% research speed.")
+}
+
+fn stage(mut d: Db, name: str, desc: str, needs: str) {
+    let s = Stage { name: name.clone(), desc: desc.clone(), item: [], n: [] }
+    for w in words(needs) {
+        let c = count_of(w)
+        s.item.push(find_item(d, c.0))
+        s.n.push(c.1)
+    }
+    d.stages.push(move s)
+}
+
+fn load_stages(mut d: Db) {
+    stage(mut d, "The Keel", "A ring of engines wants something to push against. Opens the third era.", "concrete:400 frame:100 motor:150 spring:200")
+    stage(mut d, "The Lower Tanks", "Cold, and enormous. Opens the fourth era.", "cryotank:30 bearing:400 adv_circuit:250 rubber:200")
+    stage(mut d, "The Upper Tanks", "Pumps, and power to start them. Opens the fifth era.", "cryotank:60 turbopump:40 battery:400 titanium:500")
+    stage(mut d, "The Hull", "It looks like a ship now. Opens the sixth era.", "hull_section:80 heat_shield:30 thruster:16 composite:200")
+    stage(mut d, "The Crown", "It knows where it is going. Opens the seventh era.", "astrolabe:20 life_support:40 processor:500 chronochip:60")
+    stage(mut d, "The Payload", "Seeds, sleepers, a small sun, and enough fire to leave.", "seed_vault:6 cryo_pod:24 reactor_core:2 propellant:400")
+}
+fn goal(mut d: Db, name: str, hint: str, what: u64, arg: u64, n: u64, reward: str) {
+    let c = count_of(reward)
+    d.goals.push(Goal { name: name.clone(), hint: hint.clone(), what, arg, n, reward: find_item(d, c.0), rn: c.1 })
+}
+fn feat(mut d: Db, name: str, hint: str, what: u64, arg: u64, n: u64) {
+    d.feats.push(Goal { name: name.clone(), hint: hint.clone(), what, arg, n, reward: 0, rn: 0 })
+}
+fn tk(d: Db, key: str) -> u64 { d.tech_key.get(key) ?? 9999 }
+
+fn load_goals(mut d: Db) {
+    goal(mut d, "Gather driftwood", "Hold the right mouse button on a dead kelp tree.", G_MADE, 1, 12, "driftwood:4")
+    goal(mut d, "Break some rock", "Hold right mouse on a boulder, or on the pale stone patch.", G_MADE, 2, 15, "stone:5")
+    goal(mut d, "Mine iron nodules", "The blue-grey patch near your landing. Follow the marker.", G_MADE, 4, 10, "iron_ore:5")
+    goal(mut d, "Build a stone furnace", "Press E, craft a Stone Furnace, then place it from your hotbar.", G_PLACED, FURNACE_STONE, 1, "coal:10")
+    goal(mut d, "Smelt iron plates", "Click the furnace. Give it nodules and something to burn.", G_MADE, 11, 10, "iron_plate:6")
+    goal(mut d, "Set a burner drill on iron", "Aim its spout into the furnace and the furnace feeds itself.", G_PLACED, BURNER_DRILL, 1, "coal:20")
+    goal(mut d, "Three drills, no hands", "One for iron, one for copper, one for coal. Let them work.", G_PLACED, BURNER_DRILL, 3, "gear:10")
+    goal(mut d, "Lay a belt", "Drag to draw belts. R turns them.", G_PLACED, BELT1, 20, "belt1:20")
+    goal(mut d, "Feed a furnace from a belt", "Clockwork inserters pick up behind and drop in front. They need no power.", G_PLACED, INS_BURNER, 2, "inserter_burner:2")
+    goal(mut d, "Pump the brine", "Tide pumps sit on the shore of a brine pool.", G_PLACED, PUMP, 1, "pipe:20")
+    goal(mut d, "Raise steam", "Pump to boiler to engine. Boilers need fuel.", G_PLACED, ENGINE, 1, "pole_small:6")
+    goal(mut d, "Light an observatory", "Build an Observatory and run poles to it.", G_PLACED, LAB, 1, "circuit:10")
+    goal(mut d, "Make red dials", "Copper plate and a gear. By hand, for now.", G_MADE, DIAL0, 10, "inserter:4")
+    goal(mut d, "Research Automation", "Press T. Put red dials in the observatory.", G_TECH, tk(d, "automation"), 1, "assembler1:2")
+    goal(mut d, "Automate a part", "Set an assembler to gears. Feed it plates with an inserter.", G_PLACED, ASM1, 3, "inserter:6")
+    goal(mut d, "Automate red dials", "Gears and copper in, dials out, straight to the observatory. Aim for 20 a minute.", G_RATE, DIAL0, 20, "belt1:50")
+    goal(mut d, "Drill with electricity", "Research Electric Drills.", G_TECH, tk(d, "drills"), 1, "drill:2")
+    goal(mut d, "Pour steel", "Five plates, one long fire.", G_MADE, 14, 20, "steel:10")
+    goal(mut d, "Research the Green Dial", "It opens the second era.", G_TECH, tk(d, "green_dial"), 1, "splitter:2")
+    goal(mut d, "Salvage a wreck", "Hulls lie across the seabed. Memory cores inside hold alternate recipes.", G_WRECK, 0, 1, "memory_core:1")
+    goal(mut d, "Green dials, 30 a minute", "Motors are slow. Build several assemblers for them.", G_RATE, 50, 30, "assembler1:4")
+    goal(mut d, "Strike oil", "Find a black seep and set a pumpjack on it.", G_PLACED, PUMPJACK, 1, "pipe:50")
+    goal(mut d, "Run a refinery", "Use the naphtha and the residue both.", G_PLACED, REFINERY, 1, "chem_plant:1")
+    goal(mut d, "Raise the Cradle", "Pick good open ground, near a belt.", G_PLACED, CRADLE, 1, "concrete:100")
+    goal(mut d, "Finish the Keel", "Belts and inserters can feed the Cradle directly.", G_STAGE, 0, 1, "inserter_fast:10")
+    goal(mut d, "Blue dials, 30 a minute", "Advanced circuits are the squeeze. They always are.", G_RATE, 51, 30, "belt2:100")
+    goal(mut d, "Five megawatts", "Steam, sun, or both.", G_POWER, 0, 5, "pole_medium:20")
+    goal(mut d, "Launch a courier", "Drone ports connect supply chests to demand chests.", G_DRONE, 0, 10, "drone:5")
+    goal(mut d, "Finish the Lower Tanks", "Cryotanks want aerogel, aluminium and steel.", G_STAGE, 0, 2, "ruby:4")
+    goal(mut d, "Amber dials, 40 a minute", "Batteries begin with brine.", G_RATE, 52, 40, "furnace_arc:4")
+    goal(mut d, "Finish the Upper Tanks", "Turbopumps need oil on tap.", G_STAGE, 0, 3, "assembler3:2")
+    goal(mut d, "Violet dials, 40 a minute", "Acid to the processors, fibre to the panels.", G_RATE, 53, 40, "emerald:4")
+    goal(mut d, "Finish the Hull", "Step back and look at it.", G_STAGE, 0, 4, "moonshard:50")
+    goal(mut d, "Fifty megawatts", "A reactor makes this easy. It makes everything easy.", G_POWER, 0, 50, "fuel_rod:10")
+    goal(mut d, "White dials, 45 a minute", "Catch the Moon for the chronochips.", G_RATE, 54, 45, "ruby2:2")
+    goal(mut d, "Finish the Crown", "One more after this.", G_STAGE, 0, 5, "emerald2:2")
+    goal(mut d, "Research Escape Velocity", "The black dial, at the very rim of the orrery.", G_TECH, tk(d, "escape"), 1, "propellant:20")
+    goal(mut d, "Load the Payload", "Then stand clear.", G_STAGE, 0, 6, "")
+
+    feat(mut d, "First Tick", "Craft anything.", G_MADE, 20, 1)
+    feat(mut d, "Hundredweight", "Make 100 iron plates.", G_MADE, 11, 100)
+    feat(mut d, "Ironmonger", "Make 10,000 iron plates.", G_MADE, 11, 10000)
+    feat(mut d, "Iron Age", "Make 100,000 iron plates.", G_MADE, 11, 100000)
+    feat(mut d, "Coppersmith", "Make 50,000 copper plates.", G_MADE, 12, 50000)
+    feat(mut d, "Wireworks", "Make 50,000 copper wire.", G_MADE, 21, 50000)
+    feat(mut d, "A Belt and a Half", "Lay 200 belts.", G_PLACED, BELT1, 200)
+    feat(mut d, "Marathon Belt", "Lay 2,000 belts.", G_PLACED, BELT1, 2000)
+    feat(mut d, "Well Armed", "Place 100 inserters.", G_PLACED, INS_BASIC, 100)
+    feat(mut d, "Production Line", "Place 50 assemblers.", G_PLACED, ASM1, 50)
+    feat(mut d, "Small City", "Have 1,000 things built.", G_BUILT, 0, 1000)
+    feat(mut d, "Metropolis", "Have 5,000 things built.", G_BUILT, 0, 5000)
+    feat(mut d, "Curious", "Finish 10 researches.", G_TECHS, 0, 10)
+    feat(mut d, "Scholar", "Finish 50 researches.", G_TECHS, 0, 50)
+    feat(mut d, "Polymath", "Finish 100 researches.", G_TECHS, 0, 100)
+    feat(mut d, "Horologist", "Finish 180 researches.", G_TECHS, 0, 180)
+    feat(mut d, "Salvor", "Salvage 5 wrecks.", G_WRECK, 0, 5)
+    feat(mut d, "Harbourmaster", "Salvage 20 wrecks.", G_WRECK, 0, 20)
+    feat(mut d, "Constitutional", "Walk 5 kilometres.", G_WALK, 0, 5000)
+    feat(mut d, "Pilgrim", "Walk 25 kilometres.", G_WALK, 0, 25000)
+    feat(mut d, "Bright Spark", "Generate 1 megawatt.", G_POWER, 0, 1)
+    feat(mut d, "Grid Operator", "Generate 20 megawatts.", G_POWER, 0, 20)
+    feat(mut d, "Small Sun", "Generate 100 megawatts.", G_POWER, 0, 100)
+    feat(mut d, "Red Shift", "100 red dials a minute.", G_RATE, 49, 100)
+    feat(mut d, "Green Shift", "100 green dials a minute.", G_RATE, 50, 100)
+    feat(mut d, "Blue Shift", "100 blue dials a minute.", G_RATE, 51, 100)
+    feat(mut d, "White Heat", "100 white dials a minute.", G_RATE, 54, 100)
+    feat(mut d, "Thinking Big", "60 processors a minute.", G_RATE, 28, 60)
+    feat(mut d, "Jeweller", "Seat 20 jewels.", G_JEWEL, 0, 20)
+    feat(mut d, "Crown Jewels", "Seat 100 jewels.", G_JEWEL, 0, 100)
+    feat(mut d, "Air Mail", "1,000 drone deliveries.", G_DRONE, 0, 1000)
+    feat(mut d, "Murmuration", "10,000 drone deliveries.", G_DRONE, 0, 10000)
+    feat(mut d, "Moonlighting", "Gather 100 moonshards.", G_MADE, 10, 100)
+    feat(mut d, "Lunatic", "Gather 5,000 moonshards.", G_MADE, 10, 5000)
+    feat(mut d, "Glow", "Refine 100 fuel rods.", G_MADE, 42, 100)
+    feat(mut d, "Escapement", "Leave.", G_STAGE, 0, 7)
+}
+
+pub fn load_db() -> Db {
+    let d = Db {
+        items: [], kinds: [], recipes: [], rtext: [], techs: [], stages: [], goals: [], feats: [], fluids: []
+        by_key: Map.new<str, u64>(), recipe_key: Map.new<str, u64>(), tech_key: Map.new<str, u64>()
+    }
+    for i in 0u64..NITEM {
+        d.items.push(Item { key: "", name: "", stack: 100, fuel: 0.0, group: 0, desc: "" })
+        d.kinds.push(blank_kind(i))
+    }
+    load_items(mut d)
+    load_kinds(mut d)
+    load_recipes(mut d)
+    era1(mut d)
+    era2(mut d)
+    era3(mut d)
+    era4(mut d)
+    era5(mut d)
+    era6(mut d)
+    era7(mut d)
+    for i in 0u64..d.techs.len() {
+        for p in words(d.techs[i].pre) { d.techs[i].prereq.push(d.tech_key.get(p) ?? 9999) }
+    }
+    load_stages(mut d)
+    load_goals(mut d)
+    for n in ["", "Seawater", "Crude Oil", "Naphtha", "Residue", "Lubricant", "Acid", "Hydrogen", "Oxygen", "Steam"] { d.fluids.push(n.clone()) }
+    d
+}

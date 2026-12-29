@@ -1,0 +1,20 @@
+{
+  "music_day": { "file": "music_day.m4a", "loop": true, "duration": 98.0, "loopStart": 1.0, "loopEnd": 97.0, "bpm": 80.0, "gain": 0.5, "lufs": -20.0, "peakDb": -2.6351628 },
+  "music_deep": { "file": "music_deep.m4a", "loop": true, "duration": 98.0, "loopStart": 1.0, "loopEnd": 97.0, "bpm": 60.0, "gain": 0.5, "lufs": -20.0, "peakDb": -5.6726832 },
+  "music_launch": { "file": "music_launch.m4a", "loop": true, "duration": 82.0, "loopStart": 1.0, "loopEnd": 81.0, "bpm": 120.0, "gain": 0.56, "lufs": -15.006295, "peakDb": -2.1 },
+  "place": { "file": "place.m4a", "loop": false, "duration": 0.32, "gain": 0.31, "rateJitter": 0.06, "lufs": -20.739136, "peakDb": -3.9972117 },
+  "remove": { "file": "remove.m4a", "loop": false, "duration": 0.3, "gain": 0.25, "rateJitter": 0.06, "lufs": -19.860357, "peakDb": -3.999275 },
+  "rotate": { "file": "rotate.m4a", "loop": false, "duration": 0.22, "gain": 0.19, "rateJitter": 0.04, "lufs": -20.415316, "peakDb": -3.9989395 },
+  "click": { "file": "click.m4a", "loop": false, "duration": 0.09, "gain": 0.21, "rateJitter": 0.03, "lufs": -26.300196, "peakDb": -3.994421 },
+  "craft": { "file": "craft.m4a", "loop": false, "duration": 0.75, "gain": 0.16, "rateJitter": 0.02, "lufs": -15.095947, "peakDb": -3.9953265 },
+  "pickup": { "file": "pickup.m4a", "loop": false, "duration": 0.26, "gain": 0.15, "rateJitter": 0.06, "lufs": -18.395685, "peakDb": -3.9955971 },
+  "mine_stone": { "file": "mine_stone.m4a", "loop": false, "duration": 0.42, "gain": 0.47, "rateJitter": 0.08, "lufs": -24.407969, "peakDb": -3.997054 },
+  "mine_ore": { "file": "mine_ore.m4a", "loop": false, "duration": 0.48, "gain": 0.38, "rateJitter": 0.08, "lufs": -22.618696, "peakDb": -3.9959512 },
+  "chop": { "file": "chop.m4a", "loop": false, "duration": 0.34, "gain": 0.41, "rateJitter": 0.08, "lufs": -23.257025, "peakDb": -3.9942746 },
+  "research_done": { "file": "research_done.m4a", "loop": false, "duration": 2.6, "gain": 0.25, "rateJitter": 0.0, "lufs": -12.7857065, "peakDb": -3.9997332 },
+  "stage_done": { "file": "stage_done.m4a", "loop": false, "duration": 4.4, "gain": 0.33, "rateJitter": 0.0, "lufs": -11.28045, "peakDb": -3.9928925 },
+  "launch": { "file": "launch.m4a", "loop": false, "duration": 9.0, "gain": 0.46, "rateJitter": 0.0, "lufs": -11.184862, "peakDb": -3.9914646 },
+  "meteor": { "file": "meteor.m4a", "loop": false, "duration": 2.8, "gain": 0.27, "rateJitter": 0.05, "lufs": -12.718714, "peakDb": -3.98839 },
+  "error": { "file": "error.m4a", "loop": false, "duration": 0.42, "gain": 0.24, "rateJitter": 0.0, "lufs": -18.504362, "peakDb": -4.0000014 },
+  "unlock": { "file": "unlock.m4a", "loop": false, "duration": 1.5, "gain": 0.16, "rateJitter": 0.0, "lufs": -11.282624, "peakDb": -3.999535 }
+}

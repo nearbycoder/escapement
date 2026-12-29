@@ -1,0 +1,76 @@
+namespace esc
+
+fn falses(n: u64) -> Vec<bool> { [false for _i in 0..n] }
+
+test "every reference in the data tables resolves" {
+    let d = load_db()
+    let seen: Set<str> = Set.new<str>()
+    for r in d.recipes {
+        if r.id == 0 { continue }
+        assert r.nin + r.nfin > 0
+        assert r.nout + r.nfout > 0
+        for i in 0u64..r.nin { assert r.in_id[i] > 0 && r.in_n[i] > 0 }
+        for i in 0u64..r.nout { assert r.out_id[i] > 0 && r.out_n[i] > 0 }
+        for i in 0u64..r.nfin { assert r.fin_id[i] > 0 && r.fin_n[i] > 0.0 }
+        for i in 0u64..r.nfout { assert r.fout_id[i] > 0 && r.fout_n[i] > 0.0 }
+        assert seen.insert(d.rtext[r.id].key.clone())
+    }
+    for t in d.techs {
+        for p in t.prereq { assert p < d.techs.len() }
+        for u in t.unlocks { assert u > 0 && u < d.recipes.len() }
+        for s in t.stat { assert s < 30 || (s > 1000 && s < 1000 + NITEM) }
+        assert t.unlocks.len() + t.stat.len() > 0
+    }
+    let _ = dbg(d.techs.len())
+    let _ = dbg(d.recipes.len())
+}
+
+test "the Ark can be finished: every part is craftable from raw ground using only research that is reachable" {
+    let d = load_db()
+    let have = falses(160)
+    let fl = falses(10)
+    for i in 1u64..11u64 { have[i] = true }
+    let known = falses(400)
+    let done = falses(400)
+    for r in d.recipes { if r.start { known[r.id] = true } }
+    let stage: u64 = 0
+    let moved = true
+    while moved {
+        moved = false
+        // Machines gate recipes too.
+        fl[SEAWATER] = have[PUMP]
+        fl[CRUDE] = have[PUMPJACK]
+        for r in d.recipes {
+            if !known[r.id] || r.id == 0 { continue }
+            let ok = false
+            if (r.cat & R_ASM) != 0 { ok = true }
+            for k in d.kinds { if have[k.id] && (k.cats & r.cat) != 0 { ok = true } }
+            for i in 0u64..r.nin { if !have[r.in_id[i]] { ok = false } }
+            for i in 0u64..r.nfin { if !fl[r.fin_id[i]] { ok = false } }
+            if !ok { continue }
+            for i in 0u64..r.nout { if !have[r.out_id[i]] { have[r.out_id[i]] = true; moved = true } }
+            for i in 0u64..r.nfout { if !fl[r.fout_id[i]] { fl[r.fout_id[i]] = true; moved = true } }
+        }
+        for i in 0u64..d.techs.len() {
+            if done[i] { continue }
+            let ok = have[LAB] && (d.techs[i].era < 3 || stage >= d.techs[i].era - 2)
+            for e in 0u64..d.techs[i].era { if !have[DIAL0 + e] { ok = false } }
+            for p in d.techs[i].prereq { if !done[p] { ok = false } }
+            if ok {
+                done[i] = true
+                moved = true
+                for u in d.techs[i].unlocks { known[u] = true }
+            }
+        }
+        if stage < d.stages.len() && have[CRADLE] {
+            let ok = true
+            for x in d.stages[stage].item { if !have[x] { ok = false } }
+            if ok { stage = stage + 1; moved = true }
+        }
+    }
+    let _ = dbg(stage)
+    for i in 0u64..d.techs.len() { if !done[i] { let _ = dbg(d.techs[i].key.clone()) } }
+    for i in 1u64..151u64 { if d.items[i].key.len() > 0 && !have[i] && i != MEMORY_CORE { let _ = dbg(d.items[i].key.clone()) } }
+    assert stage == 6
+    for i in 0u64..d.techs.len() { assert done[i] }
+}

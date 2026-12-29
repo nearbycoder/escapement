@@ -1,0 +1,350 @@
+/// Turns the world into instance lists. The page only uploads and draws them.
+/// An instance is 12 floats: x y z yaw | r g b glow | phase aux scale flag.
+/// Yaw turns clockwise seen from above, so 0 is north and a quarter turn is east.
+/// Flags: 0 solid, 1 ghost, 2 placeable preview, 3 blocked preview, 4 dismantle highlight, 5 mirrored in x.
+namespace esc
+
+pub const MODELS: [str; 98] = [
+    "belt_straight", "belt_curve", "belt_curve_l", "tunnel_in", "tunnel_out", "splitter", "inserter", "inserter_long", "inserter_stack", "inserter_burner"
+    "chest_wood", "chest_iron", "chest_steel", "chest_supply", "chest_demand", "drone_port", "drone", "burner_drill", "drill", "deep_drill"
+    "pumpjack", "furnace_stone", "furnace_steel", "furnace_arc", "assembler1", "assembler2", "assembler3", "chem_plant", "refinery", "centrifuge"
+    "liquefier", "autoclave", "lab", "pump", "pipe_x", "pipe_i", "pipe_l", "pipe_t", "pipe_end", "pipe_tunnel"
+    "tank", "boiler", "engine", "solar", "accumulator", "reactor", "pole_small", "pole_medium", "substation", "metronome"
+    "moon_catcher", "lamp", "cradle", "ark_1", "ark_2", "ark_3", "ark_4", "ark_5", "ark_6", "player"
+    "tree_1", "tree_2", "tree_3", "coral_1", "coral_2", "coral_3", "rock_1", "rock_2", "rock_3", "ore_1"
+    "ore_2", "ore_3", "seep", "wreck_1", "wreck_2", "wreck_3", "meteor", "ghost_arrow", "", ""
+    "", "", "", "", "", "", "", "", "", ""
+    "", "", "", "", "", "", "", ""
+]
+pub const ITEM_MODEL: u64 = 100     // model id of item n is 100 + n
+pub const NMODEL: u64 = 168
+pub const L_WIRE: u64 = 168         // x y z x y z
+pub const L_GLOW: u64 = 169         // x y z radius r g b strength
+pub const L_MARK: u64 = 170         // x y z size kind arg alpha 0: kind 0 item icon, 1 warning
+pub const L_BAR: u64 = 171          // x y z width value kind 0 0
+pub const NLIST: u64 = 172
+
+pub struct View {
+    lists: Vec<Vec<f32>>
+}
+pub fn new_view() -> View { View { lists: [Vec.new<f32>() for _i in 0..NLIST] } }
+
+@derive(Copy)
+pub struct Ask {
+    cx: f64, cy: f64, hw: f64, hh: f64       // camera centre and half extents in tiles
+    alpha: f64                                // fraction of a tick since the last one
+    mode: u64                                 // 0 nothing in hand, 1 building, 2 paste, 3 dismantle box, 4 copy box
+    kind: u64, d: u64, x: i64, y: i64, x1: i64, y1: i64
+    info: bool                                // show recipes on machines
+    items: bool                               // draw items on belts
+}
+
+fn model_of(kind: u64) -> u64 {
+    if kind == INS_BURNER { 9 } else if kind == INS_BASIC || kind == INS_FAST { 6 } else if kind == INS_LONG { 7 } else if kind == INS_STACK { 8 }
+    else if kind >= CHEST_WOOD && kind <= DRONE_PORT { kind - CHEST_WOOD + 10 }
+    else if kind >= BURNER_DRILL && kind <= PUMP { kind - BURNER_DRILL + 17 }
+    else if kind == PIPE_TUNNEL { 39 }
+    else if kind >= TANK && kind <= CRADLE { kind - TANK + 40 }
+    else if kind == SPLITTER { 5 }
+    else { 0 }
+}
+
+fn tier_tint(kind: u64) -> (f64, f64, f64) {
+    let t = if kind <= BELT3 { kind - BELT1 } else { kind - TUNNEL1 }
+    if t == 0 { (0.86, 0.68, 0.33) } else if t == 1 { (0.80, 0.30, 0.20) } else { (0.24, 0.42, 0.68) }
+}
+fn ore_tint(o: u64) -> (f64, f64, f64) {
+    if o == 2 { (0.80, 0.76, 0.68) } else if o == 3 { (0.16, 0.16, 0.18) } else if o == 4 { (0.42, 0.53, 0.66) } else if o == 5 { (0.86, 0.47, 0.30) }
+    else if o == 6 { (0.90, 0.86, 0.94) } else if o == 7 { (0.72, 0.33, 0.24) } else if o == 8 { (0.36, 0.22, 0.30) } else { (0.48, 0.80, 0.30) }
+}
+
+@inline fn inst(mut v: View, m: u64, x: f64, y: f64, z: f64, yaw: f64, r: f64, g: f64, b: f64, glow: f64, phase: f64, aux: f64, scale: f64, flag: f64) {
+    v.lists[m].push(x.to_f32())
+    v.lists[m].push(y.to_f32())
+    v.lists[m].push(z.to_f32())
+    v.lists[m].push(yaw.to_f32())
+    v.lists[m].push(r.to_f32())
+    v.lists[m].push(g.to_f32())
+    v.lists[m].push(b.to_f32())
+    v.lists[m].push(glow.to_f32())
+    v.lists[m].push(phase.to_f32())
+    v.lists[m].push(aux.to_f32())
+    v.lists[m].push(scale.to_f32())
+    v.lists[m].push(flag.to_f32())
+}
+fn eight(mut v: View, m: u64, q: [f64; 8]) { for i in 0u64..8u64 { v.lists[m].push(q[i].to_f32()) } }
+
+const HALF: f64 = 1.5707963267948966
+fn yaw_of(d: u64) -> f64 { d.to_f64() * HALF }
+/// Local right and back offsets to world offsets.
+fn turn(d: u64, r: f64, k: f64) -> (f64, f64) {
+    if d == 0 { (r, k) } else if d == 1 { (0.0 - k, r) } else if d == 2 { (0.0 - r, 0.0 - k) } else { (k, 0.0 - r) }
+}
+fn jitter(x: i64, y: i64, s: u64) -> f64 { hash2(x, y, s) }
+
+/// Which way a pipe tile opens, as four bits north, east, south, west.
+fn pipe_bits(g: Game, e: Ent) -> u64 {
+    let bits: u64 = 0
+    for d in 0u64..4u64 {
+        let x = e.x + dx(d)
+        let y = e.y + dy(d)
+        let o = who(g, x, y)
+        if o == 0 { continue }
+        let t = g.ents[o - 1]
+        let c = g.db.kinds[t.kind].class
+        let open = c == C_PIPE || (c == C_PTUN && t.d == d)
+        if !open && c != C_PTUN {
+            let k = g.db.kinds[t.kind]
+            for p in ports(t.kind) {
+                let q = spin(k, t.d, p.0, p.1)
+                if t.x + q.0 == x && t.y + q.1 == y && (p.2 + t.d) % 4 == (d + 2) % 4 { open = true }
+            }
+        }
+        if open { bits = bits | (1 << d) }
+    }
+    bits
+}
+
+fn draw_pipe(mut v: View, x: f64, z: f64, bits: u64, fl: f64) {
+    let m: u64 = 34
+    let d: u64 = 0
+    if bits == 5 || bits == 0 { m = 35 } else if bits == 10 { m = 35; d = 1 }
+    else if bits == 3 { m = 36 } else if bits == 6 { m = 36; d = 1 } else if bits == 12 { m = 36; d = 2 } else if bits == 9 { m = 36; d = 3 }
+    else if bits == 7 { m = 37 } else if bits == 14 { m = 37; d = 1 } else if bits == 13 { m = 37; d = 2 } else if bits == 11 { m = 37; d = 3 }
+    else if bits == 1 { m = 38 } else if bits == 2 { m = 38; d = 1 } else if bits == 4 { m = 38; d = 2 } else if bits == 8 { m = 38; d = 3 }
+    inst(mut v, m, x, 0.0, z, yaw_of(d), 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, fl)
+}
+
+/// Draws a building that only exists as an idea: a ghost or a cursor preview.
+fn draw_plan(mut v: View, g: Game, q: Ghost, fl: f64) {
+    let k = g.db.kinds[q.kind]
+    if k.class == C_NONE { return }
+    let f = foot(k, q.d)
+    let x = q.x.to_f64() + f.0.to_f64() / 2.0
+    let z = q.y.to_f64() + f.1.to_f64() / 2.0
+    if k.class == C_BELT || k.class == C_TUNNEL {
+        let t = tier_tint(q.kind)
+        let m: u64 = if k.class == C_BELT { 0 } else if q.mode == 1 { 4 } else { 3 }
+        inst(mut v, m, x, 0.02, z, yaw_of(q.d), t.0, t.1, t.2, 0.0, 0.0, 0.0, 1.0, fl)
+        if fl >= 2.0 { inst(mut v, 77, x, 0.34, z, yaw_of(q.d), 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.8, fl) }
+        return
+    }
+    if k.class == C_PIPE { draw_pipe(mut v, x, z, 15, fl); return }
+    let c: (f64, f64, f64) = if q.kind == INS_FAST { (0.35, 0.55, 0.85) } else { (1.0, 1.0, 1.0) }
+    inst(mut v, model_of(q.kind), x, 0.02, z, yaw_of(q.d), c.0, c.1, c.2, 0.0, 0.0, if k.class == C_INS { 3.14159 } else { 0.0 }, 1.0, fl)
+    if fl >= 2.0 && (k.class == C_INS || k.class == C_DRILL || k.class == C_PUMP || k.class == C_BOILER || k.class == C_CRAFT || k.class == C_PUMPJACK) {
+        let p = spin(k, q.d, (k.w - 1) / 2, -1)
+        inst(mut v, 77, q.x.to_f64() + p.0.to_f64() + 0.5, 0.3, q.y.to_f64() + p.1.to_f64() + 0.5, yaw_of(q.d), 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, fl)
+    }
+}
+
+/// Where an item sits on its tile: world x and z.
+fn lane_pos(e: Ent, shape: u64, lane: u64, t: f64) -> (f64, f64) {
+    let r = 0.0f64
+    let k = 0.0f64
+    if shape == 0 { r = if lane == 0 { -0.23 } else { 0.23 }; k = 0.5 - t }
+    else {
+        let a = t * HALF
+        let outer = (shape == 1) == (lane == 0)
+        let rad = if outer { 0.73 } else { 0.27 }
+        r = 0.5 - std.f64.sin(a) * rad
+        k = std.f64.cos(a) * rad - 0.5
+        if shape == 2 { r = 0.0 - r }
+    }
+    let w = turn(e.d, r, k)
+    (e.x.to_f64() + 0.5 + w.0, e.y.to_f64() + 0.5 + w.1)
+}
+
+fn draw_ent(mut v: View, g: Game, i: u64, q: Ask, night: f64) {
+    let e = g.ents[i]
+    let k = g.db.kinds[e.kind]
+    let f = foot(k, e.d)
+    let x = e.x.to_f64() + f.0.to_f64() / 2.0
+    let z = e.y.to_f64() + f.1.to_f64() / 2.0
+    let fl = 0.0f64
+    if q.mode == 3 && e.x <= q.x1 && e.y <= q.y1 && e.x + f.0 > q.x && e.y + f.1 > q.y { fl = 4.0 }
+    let yaw = yaw_of(e.d)
+    if k.class == C_BELT || k.class == C_TUNNEL || k.class == C_SPLIT {
+        let b = g.belts[e.sub]
+        let t: (f64, f64, f64) = if k.class == C_SPLIT { (1.0, 1.0, 1.0) } else { tier_tint(e.kind) }
+        let m = if k.class == C_BELT { b.shape } else if k.class == C_SPLIT { 5 } else if e.mode == 1 { 4 } else { 3 }
+        let sp = b.spd.to_f64() * 60.0 / 256.0
+        inst(mut v, m, x, 0.0, z, yaw, t.0, t.1, t.2, 0.0, g.tick.to_f64() * 0.03, sp, 1.0, fl)
+        if !q.items || k.class == C_SPLIT { return }
+        for lane in 0u64..2u64 {
+            let lead = 255.0f64
+            for j in 0u64..b.n[lane] {
+                let p = b.pos[lane * 4 + j].to_f64()
+                let s = std.f64.max(p, std.f64.min(p + b.spd.to_f64() * q.alpha, lead))
+                lead = s - 64.0
+                let u = s / 256.0
+                if k.class == C_TUNNEL && (if e.mode == 1 { u < 0.55 } else { u > 0.45 }) { continue }
+                let w = lane_pos(e, b.shape, lane, u)
+                let item = b.it[lane * 4 + j]
+                inst(mut v, ITEM_MODEL + item, w.0, 0.2, w.1, yaw, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.28, 0.0)
+            }
+        }
+        return
+    }
+    if k.class == C_PIPE { draw_pipe(mut v, x, z, pipe_bits(g, e), fl); return }
+    let on = e.status == ST_WORK || e.status == ST_LOWPOWER
+    let glow: f64 = if on { 1.0 } else { 0.0 }
+    let tr = 1.0f64
+    let tg = 1.0f64
+    let tb = 1.0f64
+    let aux = 0.0f64
+    if k.class == C_INS {
+        if e.kind == INS_FAST { tr = 0.35; tg = 0.55; tb = 0.85 }
+        let sp = 3.14159265 / k.speed * q.alpha
+        aux = if e.mode == 1 { std.f64.min(3.1416, e.aux + sp * (if on { 1.0 } else { 0.0 })) } else if e.mode == 2 { std.f64.max(0.0, e.aux - sp * (if on { 1.0 } else { 0.0 })) } else { e.aux }
+        if e.held_n > 0 {
+            let r = k.size.to_f64()
+            let w = turn(e.d, std.f64.sin(aux) * r * 0.92, std.f64.cos(aux) * r * 0.92)
+            for h in 0u64..std.num.min(e.held_n, 3) {
+                inst(mut v, ITEM_MODEL + e.held, x + w.0, 0.36 + 0.3 * std.f64.sin(aux) + h.to_f64() * 0.1, z + w.1, yaw - aux, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0)
+            }
+        }
+    }
+    if k.class == C_ACCU { glow = e.aux }
+    if k.class == C_LAMP { glow = if on { night } else { 0.0 } }
+    inst(mut v, model_of(e.kind), x, 0.0, z, yaw, tr, tg, tb, glow, e.phase, aux, 1.0, fl)
+    if on && night > 0.02 {
+        if k.class == C_LAMP { eight(mut v, L_GLOW, [x, 1.2, z, 7.0, 1.0, 0.78, 0.45, night]) }
+        else if k.class == C_CRAFT && (k.cats & R_FURN) != 0 { eight(mut v, L_GLOW, [x, 0.5, z, 3.2, 1.0, 0.5, 0.2, night * 0.8]) }
+        else if k.class == C_LAB { eight(mut v, L_GLOW, [x, 1.6, z, 3.4, 0.5, 0.85, 0.8, night * 0.6]) }
+        else if k.class == C_REACTOR { eight(mut v, L_GLOW, [x, 2.0, z, 8.0, 0.45, 0.9, 0.85, night]) }
+        else if k.class == C_CRAFT { eight(mut v, L_GLOW, [x, 1.0, z, 2.6, 1.0, 0.75, 0.45, night * 0.35]) }
+    }
+    let top = if f.0 >= 3 { 2.1 } else if k.class == C_INS { 0.9 } else { 1.4 }
+    if e.status == ST_NOPOWER || e.status == ST_NOFUEL || e.status == ST_WRONGFLUID || (e.status == ST_NORECIPE && (k.cats & R_FURN) == 0) {
+        let warn: f64 = if e.status == ST_NOPOWER { 0.0 } else if e.status == ST_NOFUEL { 1.0 } else if e.status == ST_WRONGFLUID { 2.0 } else { 3.0 }
+        if k.class != C_INS || e.status == ST_NOPOWER { eight(mut v, L_MARK, [x, top, z, if f.0 >= 3 { 0.9 } else { 0.6 }, 1.0, warn, 1.0, 0.0]) }
+    }
+    if q.info {
+        let show: u64 = 0
+        if k.class == C_CRAFT && e.recipe != 0 { let r = g.db.recipes[e.recipe]; show = if r.nout > 0 { r.out_id[0] } else { 200 + r.fout_id[0] } }
+        else if k.class == C_INS || k.class == C_SPLIT || e.kind == CHEST_DEMAND { show = e.filter }
+        else if k.class == C_CHEST { for h in 0u64..g.chests[e.sub].id.len() { if show == 0 && g.chests[e.sub].id[h] != 0 { show = g.chests[e.sub].id[h] } } }
+        else if k.class == C_DRILL && e.made > 0 { show = e.held }
+        if show > 0 {
+            let big = f.0 >= 2 && f.1 >= 2
+            eight(mut v, L_MARK, [if big { x + f.0.to_f64() / 2.0 - 0.42 } else { x }, if big { 0.9 } else { top * 0.8 }, if big { z + f.1.to_f64() / 2.0 - 0.3 } else { z }, if f.0 >= 3 { 0.95 } else if big { 0.75 } else { 0.55 }, 0.0, show.to_f64(), 1.0, 0.0])
+        }
+        if k.class == C_CRAFT || k.class == C_DRILL || k.class == C_LAB {
+            let st: f64 = if on { 1.0 } else if e.status == ST_FULL { 2.0 } else if e.status == ST_STARVED || e.status == ST_NOFLUID { 3.0 } else { 4.0 }
+            eight(mut v, L_BAR, [x, 0.05, z + f.1.to_f64() / 2.0 - 0.15, f.0.to_f64() * 0.8, e.prog, st, 0.0, 0.0])
+        }
+    }
+}
+
+fn pole_top(kind: u64) -> f64 { if kind == POLE_SMALL { 1.9 } else if kind == POLE_MEDIUM { 2.4 } else { 2.8 } }
+
+/// Fills every list for one frame.
+pub fn paint(mut v: View, mut g: Game, q: Ask) {
+    settle(mut g)
+    for l in mut v.lists { l.clear() }
+    let night = 1.0 - daylight(g)
+    let x0 = std.num.max(std.f64.floor(q.cx - q.hw).to_i64() - 1, 0)
+    let x1 = std.num.min(std.f64.floor(q.cx + q.hw).to_i64() + 1, W - 1)
+    let y0 = std.num.max(std.f64.floor(q.cy - q.hh).to_i64() - 2, 0)
+    let y1 = std.num.min(std.f64.floor(q.cy + q.hh).to_i64() + 3, H - 1)
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let t = at(x, y)
+            let fx = x.to_f64() + 0.5
+            let fz = y.to_f64() + 0.5
+            let o = g.ore[t].to_u64()
+            if o == 200 { inst(mut v, 72, fx, 0.01, fz, jitter(x, y, 3) * 6.28, 1.0, 1.0, 1.0, 0.0, g.tick.to_f64() * 0.02, 0.0, 1.3, 0.0) }
+            else if o > 0 && g.occ[t] == 0 {
+                let c = ore_tint(o)
+                let j = jitter(x, y, 9)
+                let sh = 0.86 + 0.26 * jitter(x, y, 21)
+                inst(mut v, 69 + (j * 2.999).to_u64(), fx + (j - 0.5) * 0.3, 0.0, fz + (jitter(x, y, 5) - 0.5) * 0.3, j * 37.0
+                    c.0 * sh, c.1 * sh, c.2 * sh, 0.0, 0.0, 0.0, 0.62 + g.rich[t].to_f64() / 420.0, 0.0)
+            }
+            let d = g.deco[t].to_u64()
+            if d > 0 {
+                let j = jitter(x, y, 13)
+                let s = if d <= 3 { 0.85 + 0.4 * j } else { 0.75 + 0.45 * j }
+                let w = if d <= 3 { 1.0 } else { 0.0 }
+                let hit: f64 = if g.mining && g.mine_x == x && g.mine_y == y { std.f64.sin(g.tick.to_f64() * 1.1) * 0.06 } else { 0.0 }
+                inst(mut v, 59 + d, fx + (j - 0.5) * 0.4 + hit, 0.0, fz + (jitter(x, y, 31) - 0.5) * 0.4, j * 41.0, 1.0, 1.0, 1.0, 0.0, g.tick.to_f64() * 0.01 + j * 6.0, w, s, 0.0)
+            }
+        }
+    }
+    for w in g.wrecks {
+        let fx = w.x.to_f64()
+        let fz = w.y.to_f64()
+        if fx + 6.0 < q.cx - q.hw || fx - 1.0 > q.cx + q.hw || fz + 4.0 < q.cy - q.hh || fz - 3.0 > q.cy + q.hh { continue }
+        let s: f64 = if w.open { 0.55 } else { 1.0 }
+        inst(mut v, 73 + w.model, fx + 2.5, 0.0, fz + 1.5, 0.0, s, s, s, if w.open { 0.0 } else { 1.0 }, 0.0, 0.0, 1.0, 0.0)
+        if !w.open { eight(mut v, L_MARK, [fx + 2.5, 2.2 + 0.1 * std.f64.sin(g.tick.to_f64() * 0.05), fz + 1.5, 0.9, 0.0, MEMORY_CORE.to_f64(), 0.95, 0.0]) }
+    }
+    for i in 0u64..g.ents.len() {
+        let e = g.ents[i]
+        if e.kind == 0 { continue }
+        let ex = e.x.to_f64()
+        let ey = e.y.to_f64()
+        if ex > q.cx + q.hw + 1.0 || ex + 9.0 < q.cx - q.hw || ey > q.cy + q.hh + 3.0 || ey + 9.0 < q.cy - q.hh { continue }
+        draw_ent(mut v, g, i, q, night)
+    }
+    for w in g.wires {
+        let a = g.ents[w.a]
+        let b = g.ents[w.b]
+        let ax = a.x.to_f64()
+        let ay = a.y.to_f64()
+        if ax > q.cx + q.hw + 20.0 || ax < q.cx - q.hw - 20.0 || ay > q.cy + q.hh + 20.0 || ay < q.cy - q.hh - 20.0 { continue }
+        let ah = g.db.kinds[a.kind].w.to_f64() / 2.0
+        let bh = g.db.kinds[b.kind].w.to_f64() / 2.0
+        for z in [ax + ah, pole_top(a.kind), ay + ah, b.x.to_f64() + bh, pole_top(b.kind), b.y.to_f64() + bh] { v.lists[L_WIRE].push(z.to_f32()) }
+    }
+    for z in g.ghosts { draw_plan(mut v, g, z, 1.0) }
+    if q.mode == 1 && q.kind >= B0 {
+        let d = settle_dir(g, q.kind, q.x, q.y, q.d)
+        let c = can_place(g, q.kind, q.x, q.y, d)
+        let ok = (c == 0 || c == 4) && (g.inv[q.kind] > 0 || g.bonus[S_BLUEPRINT] > 0.0)
+        draw_plan(mut v, g, settle_end(g, Ghost { kind: q.kind, x: q.x, y: q.y, d, recipe: 0, filter: 0, mode: 2, clock: 100 }), if ok { 2.0 } else { 3.0 })
+        if g.db.kinds[q.kind].class == C_POLE { for e in g.ents { if e.kind >= POLE_SMALL && e.kind <= SUBSTATION { let kk = g.db.kinds[e.kind].w.to_f64() / 2.0; eight(mut v, L_BAR, [e.x.to_f64() + kk, 0.04, e.y.to_f64() + kk, g.db.kinds[e.kind].speed * 2.0 + kk * 2.0, 1.0, 9.0, 0.0, 0.0]) } } }
+    }
+    if q.mode == 2 {
+        for z in g.clip {
+            let p = z
+            p.x = p.x + q.x
+            p.y = p.y + q.y
+            let c = can_place(g, p.kind, p.x, p.y, p.d)
+            draw_plan(mut v, g, p, if c == 0 || c == 4 { 2.0 } else { 3.0 })
+        }
+    }
+    for s in g.shards {
+        let y = if s.t > 0.0 { std.f64.min(s.t, 3.0) * 16.0 } else { 0.12 }
+        let off = if s.t > 0.0 { std.f64.min(s.t, 3.0) * 7.0 } else { 0.0 }
+        inst(mut v, 76, s.x + off, y, s.y - off, g.tick.to_f64() * 0.02 + s.x, 1.0, 1.0, 1.0, 1.0, g.tick.to_f64() * 0.05, 0.0, if s.t > 3.0 { 0.0 } else { 1.0 }, 0.0)
+        if s.t <= 3.0 { eight(mut v, L_GLOW, [s.x + off, y + 0.2, s.y - off, if s.t > 0.0 { 5.0 } else { 1.8 }, 0.6, 0.9, 1.0, 0.8]) }
+    }
+    for f in g.flights {
+        let tx = if f.leg == 0 { f.sx } else if f.leg == 1 { f.tx } else { f.px }
+        let ty = if f.leg == 0 { f.sy } else if f.leg == 1 { f.ty } else { f.py }
+        let a = std.f64.atan2(tx - f.x, f.y - ty)
+        let bob = 3.1 + 0.12 * std.f64.sin(g.tick.to_f64() * 0.12 + f.sx)
+        inst(mut v, 16, f.x, bob, f.y, a, 1.0, 1.0, 1.0, 1.0, g.tick.to_f64() * 0.9, 0.0, 1.0, 0.0)
+        if f.leg == 1 { inst(mut v, ITEM_MODEL + f.item, f.x, bob - 0.3, f.y, a, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0) }
+    }
+    if g.cradle > 0 && !g.escaped {
+        let e = g.ents[g.cradle - 1]
+        let lift = if g.launch_t > 8.0 { (g.launch_t - 8.0) * (g.launch_t - 8.0) * 0.55 } else { 0.0 }
+        let shake: f64 = if g.launch_t > 5.0 { std.f64.sin(g.tick.to_f64() * 2.3) * 0.03 } else { 0.0 }
+        for s in 0u64..g.stage { inst(mut v, 53 + s, e.x.to_f64() + 4.5 + shake, 0.25 + lift, e.y.to_f64() + 4.5, 0.0, 1.0, 1.0, 1.0, if g.launch_t > 5.0 { 1.0 } else { 0.0 }, g.tick.to_f64() * 0.02, 0.0, 1.0, 0.0) }
+        if g.stage < 6 {
+            let done = 0.0f64
+            let n = g.db.stages[g.stage].item.len()
+            for j in 0u64..n { done = done + std.f64.min(1.0, g.ark[j].to_f64() / ark_need(g, j).to_f64()) / n.to_f64() }
+            inst(mut v, 53 + g.stage, e.x.to_f64() + 4.5, 0.25, e.y.to_f64() + 4.5, 0.0, done, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0)
+        }
+        if g.launch_t > 6.0 { eight(mut v, L_GLOW, [e.x.to_f64() + 4.5, 0.5 + lift, e.y.to_f64() + 4.5, 22.0, 1.0, 0.62, 0.3, 0.5]) }
+    }
+    if g.launch_t <= 0.0 || g.escaped {
+        let v2 = std.f64.sqrt(g.vx * g.vx + g.vy * g.vy)
+        inst(mut v, 59, g.px + g.vx * q.alpha * DT, 0.0, g.py + g.vy * q.alpha * DT, g.face, 1.0, 1.0, 1.0, 1.0, if v2 > 0.3 || g.mining { g.stride + (if g.mining { g.tick.to_f64() * 0.3 } else { 0.0 }) } else { 0.0 }, 0.0, 1.0, 0.0)
+        if night > 0.1 { eight(mut v, L_GLOW, [g.px, 0.9, g.py, 6.5, 1.0, 0.85, 0.6, night * 0.75]) }
+    }
+}

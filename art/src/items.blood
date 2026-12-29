@@ -1,0 +1,492 @@
+/// Everything that rides a belt: about 0.26 wide, on y = 0, each with its own silhouette.
+namespace bloodshot.escapement
+
+priv fn o(x: f32, y: f32, z: f32) -> bloodshot.Transform3D { at(x, y, z) }
+
+/// Three nuggets in a heap.
+priv fn Model.heap(mut m: Model, a: Ink, b: Ink, seed: u64, rough: f32) {
+    m.ink(a)
+    m.rock(o(-0.045, 0.065, 0.02), v(0.095, 0.075, 0.09), seed, rough, 1u32)
+    m.ink(b)
+    m.rock(o(0.07, 0.05, 0.045), v(0.068, 0.055, 0.066), seed + 1, rough, 0u32)
+    m.ink(a)
+    m.rock(o(0.04, 0.052, -0.07), v(0.066, 0.058, 0.062), seed + 2, rough, 0u32)
+}
+/// Stack of two rolled plates, slightly askew.
+priv fn Model.sheets(mut m: Model, a: Ink, b: Ink) {
+    m.ink(b)
+    m.box_at(o(0.0, 0.022, 0.0).yaw(-0.12), 0.27, 0.044, 0.20, 0.012)
+    m.ink(a)
+    m.box_at(o(0.0, 0.066, 0.0).yaw(0.10), 0.27, 0.044, 0.20, 0.012)
+}
+/// Cast bar with sloped sides.
+priv fn Model.ingot(mut m: Model, a: Ink, xf: bloodshot.Transform3D, w: f32, d: f32, h: f32) {
+    m.ink(a)
+    let q = bloodshot.Mesh3D {}
+    let lo = [v(-w, 0.0, -d), v(w, 0.0, -d), v(w, 0.0, d), v(-w, 0.0, d)]
+    let k: f32 = 0.74
+    let hi = [v(-w * 0.86, h, -d * k), v(w * 0.86, h, -d * k), v(w * 0.86, h, d * k), v(-w * 0.86, h, d * k)]
+    q.push_quad([hi[3], hi[2], hi[1], hi[0]], bloodshot.UV3D { u: 0.0, v: 0.0 }, bloodshot.UV3D { u: 1.0, v: 1.0 })
+    for i in 0..4 {
+        let j = (i + 1) % 4
+        q.push_quad([lo[j], lo[i], hi[i], hi[j]], bloodshot.UV3D { u: 0.0, v: 0.0 }, bloodshot.UV3D { u: 1.0, v: 1.0 })
+    }
+    m.add(q, xf)
+}
+/// Brilliant-cut stone: table, crown, girdle and pavilion, eight sided.
+priv fn Model.jewel(mut m: Model, c: Ink, hi: Ink, s: f32, setting: bool) {
+    let lift: f32 = if setting { 0.045 } else { 0.0 }
+    m.ink(c)
+    m.prism(o(0.0, lift, 0.0), [pt(0.0, 0.0), pt(0.125 * s, 0.095 * s), pt(0.125 * s, 0.108 * s), pt(0.085 * s, 0.155 * s)], 8)
+    m.ink(hi)
+    m.prism(o(0.0, lift, 0.0), [pt(0.085 * s, 0.155 * s), pt(0.0, 0.158 * s)], 8)
+    if setting {
+        m.ink(GOLD)
+        m.lathe(o(0.0, 0.0, 0.0), [pt(0.12, 0.0), pt(0.12, 0.03), pt(0.07, 0.06), pt(0.0, 0.06)], 10)
+        for i in 0..4 {
+            let a = PI * 0.5 * i.to_f32() + PI * 0.25
+            m.beam(v(0.09 * cosf(a), 0.02, 0.09 * sinf(a)), v(0.128 * cosf(a), 0.16, 0.128 * sinf(a)), 0.024, 0.02, 0.0)
+        }
+    }
+}
+/// Rough crystal: a cluster of upright prisms.
+priv fn Model.shards(mut m: Model, a: Ink, b: Ink) {
+    m.ink(a)
+    m.prism(o(-0.02, 0.0, 0.0).pitch(0.12), [pt(0.045, 0.0), pt(0.055, 0.13), pt(0.0, 0.21)], 6)
+    m.ink(b)
+    m.prism(o(0.065, 0.0, 0.03).pitch(0.3).yaw(0.4), [pt(0.032, 0.0), pt(0.038, 0.08), pt(0.0, 0.14)], 6)
+    m.prism(o(-0.075, 0.0, 0.045).pitch(0.45).yaw(-0.8), [pt(0.03, 0.0), pt(0.036, 0.06), pt(0.0, 0.115)], 6)
+    m.prism(o(0.03, 0.0, -0.065).pitch(-0.4), [pt(0.03, 0.0), pt(0.034, 0.07), pt(0.0, 0.125)], 6)
+}
+priv fn Model.board(mut m: Model, green: Ink, chip: Ink, big: bool) {
+    m.ink(green)
+    m.box(0.0, 0.0, 0.0, 0.27, 0.028, 0.21, 0.006)
+    m.ink(chip)
+    if big { m.box(0.0, 0.028, 0.0, 0.12, 0.034, 0.12, 0.01) } else { m.box(-0.035, 0.028, -0.01, 0.09, 0.03, 0.08, 0.0) }
+}
+priv fn Model.can(mut m: Model, body: Ink, trim: Ink, r: f32, h: f32) {
+    m.ink(body)
+    m.lathe(o(0.0, 0.0, 0.0), [pt(r, 0.0), pt(r, h * 0.84), pt(r * 0.7, h), pt(0.0, h)], 12)
+    m.ink(trim)
+    m.band(o(0.0, h * 0.12, 0.0), r * 0.9, r * 1.1, h * 0.12, 12)
+    m.band(o(0.0, h * 0.66, 0.0), r * 0.9, r * 1.1, h * 0.12, 12)
+}
+/// Enamel clock face on a brass puck.
+priv fn Model.watch(mut m: Model, face: Ink, hands: Ink) {
+    m.ink(BRASS)
+    m.lathe(o(0.0, 0.0, 0.0), [pt(0.125, 0.0), pt(0.135, 0.018), pt(0.135, 0.058), pt(0.118, 0.074), pt(0.108, 0.066)], 14)
+    m.ink(face)
+    m.lathe(o(0.0, 0.0, 0.0), [pt(0.110, 0.066), pt(0.0, 0.066)], 14)
+    m.ink(hands)
+    for i in 0..4 {
+        let a = PI * 0.5 * i.to_f32()
+        m.box_at(o(0.088 * cosf(a), 0.069, 0.088 * sinf(a)), 0.02, 0.006, 0.02, 0.0)
+    }
+    m.box_at(o(0.0, 0.074, 0.0).yaw(-0.7).compose(o(0.0, 0.0, -0.034)), 0.018, 0.008, 0.082, 0.0)
+    m.box_at(o(0.0, 0.080, 0.0).yaw(1.25).compose(o(0.0, 0.0, -0.026)), 0.022, 0.008, 0.06, 0.0)
+    m.ink(BRASS)
+    m.box_at(o(0.0, 0.034, -0.145), 0.04, 0.04, 0.03, 0.0)
+}
+priv fn Model.coilwire(mut m: Model, a: Ink) {
+    m.ink(a)
+    m.lathe(o(0.0, 0.0, 0.0), [pt(0.075, 0.03), pt(0.118, 0.045), pt(0.125, 0.075), pt(0.118, 0.105), pt(0.075, 0.12)], 14)
+}
+
+pub fn item(mut m: Model, id: str) {
+    match id {
+        "driftwood" => {
+            m.ink(KELP_HI)
+            m.limb([v(-0.13, 0.035, 0.05), v(0.0, 0.045, 0.03), v(0.13, 0.03, 0.045)], [0.033, 0.036, 0.024], 6)
+            m.ink(KELP)
+            m.limb([v(-0.12, 0.03, -0.04), v(0.02, 0.035, -0.055), v(0.12, 0.03, -0.03)], [0.026, 0.03, 0.026], 6)
+            m.ink(ink(0xC7AE86, 0u8, 190u8))
+            m.limb([v(-0.09, 0.08, -0.03), v(0.02, 0.088, 0.01), v(0.10, 0.082, 0.02)], [0.022, 0.026, 0.02], 6)
+        }
+        "stone" => m.heap(STONE, SALT, 11, 0.35)
+        "coal" => m.heap(ink(0x2B2C30, 20u8, 90u8), ink(0x3D3F45, 20u8, 80u8), 23, 0.5)
+        "iron_ore" => m.heap(ink(0x7E93A8, 60u8, 130u8), ink(0xA9593E, 20u8, 170u8), 31, 0.45)
+        "copper_ore" => m.heap(ink(0xD07A45, 70u8, 120u8), ink(0x4FA08A, 10u8, 150u8), 47, 0.45)
+        "quartz" => m.shards(ink(0xF4F1F4, 0u8, 40u8), ink(0xDCD6E6, 0u8, 50u8))
+        "bauxite" => m.heap(ink(0xC9744F, 0u8, 210u8), ink(0xE0A27E, 0u8, 210u8), 53, 0.22)
+        "rutile" => {
+            m.heap(ink(0x6A3340, 60u8, 80u8), ink(0x8E4552, 60u8, 70u8), 61, 0.3)
+            m.ink(ink(0xC98F9A, 120u8, 50u8))
+            m.box_at(o(0.0, 0.12, 0.0).pitch(0.5).yaw(0.4), 0.028, 0.028, 0.13, 0.0)
+        }
+        "uranium_ore" => {
+            m.heap(ink(0x5E6B4A, 0u8, 180u8), ink(0x4A5540, 0u8, 180u8), 71, 0.4)
+            m.ink(Ink { rgb: 0xA8F04A, rough: 100u8, glow: 180u8 })
+            m.rock(o(0.02, 0.105, 0.035), v(0.045, 0.04, 0.04), 5, 0.3, 0u32)
+            m.rock(o(-0.09, 0.05, 0.085), v(0.032, 0.03, 0.03), 6, 0.3, 0u32)
+        }
+        "moonshard" => {
+            m.shards(Ink { rgb: 0xC9D8FF, rough: 60u8, glow: 130u8 }, Ink { rgb: 0x9FB6F0, rough: 60u8, glow: 90u8 })
+            m.ink(ink(0x8D8F98, 0u8, 200u8))
+            m.rock(o(0.0, 0.015, 0.0), v(0.12, 0.035, 0.11), 9, 0.3, 0u32)
+        }
+        "iron_plate" => m.sheets(ink(0xAEB6BD, 180u8, 90u8), ink(0x8A9299, 180u8, 100u8))
+        "copper_plate" => m.sheets(ink(0xDD8350, 200u8, 80u8), ink(0xB4663C, 200u8, 90u8))
+        "brick" => {
+            m.ink(BRICK)
+            m.box_at(o(-0.03, 0.04, 0.055).yaw(0.06), 0.21, 0.08, 0.10, 0.012)
+            m.ink(ink(0xC4745A, 0u8, 200u8))
+            m.box_at(o(0.02, 0.04, -0.06).yaw(-0.08), 0.21, 0.08, 0.10, 0.012)
+            m.ink(ink(0xB4654C, 0u8, 200u8))
+            m.box_at(o(0.0, 0.12, 0.0).yaw(0.5), 0.21, 0.08, 0.10, 0.012)
+        }
+        "steel" => {
+            m.ink(STEEL)
+            let ib = [bloodshot.pt2(-0.075, 0.0), bloodshot.pt2(0.075, 0.0), bloodshot.pt2(0.075, 0.03), bloodshot.pt2(0.018, 0.04), bloodshot.pt2(0.018, 0.11), bloodshot.pt2(0.075, 0.12), bloodshot.pt2(0.075, 0.15), bloodshot.pt2(-0.075, 0.15), bloodshot.pt2(-0.075, 0.12), bloodshot.pt2(-0.018, 0.11), bloodshot.pt2(-0.018, 0.04), bloodshot.pt2(-0.075, 0.03)]
+            let none: Vec<Vec<bloodshot.Point2>> = []
+            m.add(bloodshot.Mesh3D.extrude_polygon(ib, none, bloodshot.ExtrudeOptions { depth: 0.27 }), o(0.0, 0.0, 0.0).yaw(1.05))
+        }
+        "glass" => {
+            m.ink(ink(0xBFE6DC, 0u8, 20u8))
+            m.box_at(o(0.0, 0.02, 0.0).yaw(0.1), 0.26, 0.03, 0.22, 0.008)
+            m.ink(ink(0xE2F6F0, 0u8, 16u8))
+            m.box_at(o(0.01, 0.055, 0.0).yaw(-0.14), 0.24, 0.03, 0.20, 0.008)
+            m.ink(WHITE)
+            m.box_at(o(-0.03, 0.072, 0.0).yaw(0.75), 0.018, 0.004, 0.18, 0.0)
+            m.box_at(o(0.01, 0.072, 0.0).yaw(0.75), 0.009, 0.004, 0.18, 0.0)
+        }
+        "silicon" => {
+            m.ink(ink(0x4A5570, 150u8, 34u8))
+            m.lathe(o(0.0, 0.0, 0.0), [pt(0.13, 0.0), pt(0.13, 0.03), pt(0.0, 0.03)], 18)
+            m.ink(ink(0x7D8CB8, 160u8, 30u8))
+            for i in 0..3 { for j in 0..3 { m.box_at(o(0.062 * (i.to_f32() - 1.0), 0.034, 0.062 * (j.to_f32() - 1.0)), 0.05, 0.008, 0.05, 0.0) } }
+        }
+        "aluminium" => {
+            m.ingot(ink(0xDCE1E4, 190u8, 70u8), o(-0.065, 0.0, 0.0).yaw(1.57), 0.125, 0.058, 0.07)
+            m.ingot(ink(0xCDD3D7, 190u8, 76u8), o(0.065, 0.0, 0.0).yaw(1.57), 0.125, 0.058, 0.07)
+            m.ingot(ink(0xEEF1F3, 190u8, 66u8), o(0.0, 0.07, 0.0).yaw(1.57), 0.125, 0.058, 0.07)
+        }
+        "titanium" => {
+            m.ingot(ink(0x7C8398, 200u8, 80u8), o(0.0, 0.0, 0.055), 0.13, 0.055, 0.075)
+            m.ingot(ink(0x9A93B8, 200u8, 70u8), o(0.0, 0.0, -0.055), 0.13, 0.055, 0.075)
+            m.ink(BLUE_HI)
+            m.box_at(o(0.0, 0.078, 0.055), 0.08, 0.01, 0.04, 0.0)
+            m.box_at(o(0.0, 0.078, -0.055), 0.08, 0.01, 0.04, 0.0)
+        }
+        "lithium" => {
+            m.ink(ink(0xF3EDF2, 60u8, 90u8))
+            m.box_at(o(-0.05, 0.045, 0.03).yaw(0.3), 0.12, 0.09, 0.12, 0.018)
+            m.ink(ink(0xE8B9CC, 40u8, 100u8))
+            m.box_at(o(0.07, 0.035, -0.03).yaw(-0.4), 0.10, 0.07, 0.10, 0.016)
+            m.box_at(o(-0.01, 0.12, -0.01).yaw(0.9), 0.09, 0.07, 0.09, 0.014)
+        }
+        "gear" => {
+            m.ink(BRASS)
+            m.gear(o(0.0, 0.032, 0.0), 0.138, 9, 0.056, 0)
+            m.ink(BRASS_LO)
+            m.drum(0.0, 0.055, 0.0, 0.062, 0.03, 8)
+        }
+        "copper_wire" => {
+            m.ink(KELP_HI)
+            m.lathe(o(0.0, 0.0, 0.0), [pt(0.12, 0.0), pt(0.12, 0.025), pt(0.06, 0.03)], 12)
+            m.ink(ink(0xE08A52, 200u8, 80u8))
+            m.lathe(o(0.0, 0.0, 0.0), [pt(0.095, 0.025), pt(0.104, 0.06), pt(0.104, 0.10), pt(0.095, 0.135)], 12)
+            m.ink(KELP_HI)
+            m.lathe(o(0.0, 0.0, 0.0), [pt(0.06, 0.13), pt(0.12, 0.135), pt(0.12, 0.158), pt(0.035, 0.16)], 12)
+        }
+        "iron_rod" => {
+            m.ink(IRON_HI)
+            m.tube(v(-0.13, 0.03, 0.045), v(0.13, 0.03, 0.045), 0.03, 0.03, 8, true)
+            m.tube(v(-0.13, 0.03, -0.03), v(0.13, 0.03, -0.03), 0.03, 0.03, 8, true)
+            m.ink(STEEL)
+            m.tube(v(-0.12, 0.085, 0.008), v(0.14, 0.085, 0.008), 0.03, 0.03, 8, true)
+        }
+        "spring" => {
+            m.ink(BLUE_HI)
+            m.coil(o(0.0, 0.025, 0.0), 0.088, 0.02, 0.17, 3.0, 17)
+        }
+        "bearing" => {
+            m.ink(STEEL)
+            m.band(o(0.0, 0.0, 0.0), 0.10, 0.138, 0.07, 14)
+            m.band(o(0.0, 0.0, 0.0), 0.035, 0.062, 0.07, 10)
+            m.ink(BRASS)
+            for i in 0..5 {
+                let a = TAU * i.to_f32() / 5.0
+                m.add(bloodshot.Mesh3D.octahedron(0.026), o(0.081 * cosf(a), 0.05, 0.081 * sinf(a)))
+            }
+        }
+        "motor" => {
+            m.ink(RED)
+            m.lathe(bloodshot.Transform3D.align_y(v(-0.10, 0.085, 0.0), v(1.0, 0.0, 0.0)), [pt(0.0, 0.0), pt(0.075, 0.0), pt(0.083, 0.012), pt(0.083, 0.15), pt(0.07, 0.165), pt(0.0, 0.165)], 12)
+            m.ink(COPPER)
+            m.band(bloodshot.Transform3D.align_y(v(-0.055, 0.085, 0.0), v(1.0, 0.0, 0.0)), 0.075, 0.092, 0.07, 12)
+            m.ink(STEEL)
+            m.tube(v(0.06, 0.085, 0.0), v(0.14, 0.085, 0.0), 0.022, 0.022, 6, true)
+            m.ink(DARK)
+            m.box(-0.02, 0.0, 0.0, 0.14, 0.02, 0.15, 0.0)
+        }
+        "circuit" => {
+            m.board(ink(0x3F8F6A, 0u8, 110u8), DARK, false)
+            m.ink(COPPER)
+            m.box(0.075, 0.028, -0.055, 0.07, 0.008, 0.012, 0.0)
+            m.box(0.075, 0.028, -0.02, 0.07, 0.008, 0.012, 0.0)
+            m.ink(BRASS)
+            m.drum(0.08, 0.028, 0.05, 0.03, 0.05, 6)
+            m.ink(RED)
+            m.box(-0.06, 0.028, 0.07, 0.08, 0.025, 0.025, 0.0)
+        }
+        "adv_circuit" => {
+            m.board(ink(0xB5402A, 0u8, 100u8), DARK, false)
+            m.ink(GOLD)
+            m.box(-0.035, 0.058, -0.01, 0.05, 0.006, 0.045, 0.0)
+            m.drum(0.08, 0.028, 0.055, 0.028, 0.055, 6)
+            m.drum(0.08, 0.028, -0.02, 0.028, 0.055, 6)
+            m.box(0.0, 0.028, -0.085, 0.22, 0.012, 0.014, 0.0)
+            m.ink(TEAL)
+            m.box(-0.06, 0.028, 0.072, 0.09, 0.022, 0.022, 0.0)
+        }
+        "processor" => {
+            m.ink(GOLD)
+            for i in 0..5 {
+                m.box(0.05 * (i.to_f32() - 2.0), 0.0, 0.0, 0.018, 0.018, 0.27, 0.0)
+                m.box(0.0, 0.0, 0.05 * (i.to_f32() - 2.0), 0.27, 0.018, 0.018, 0.0)
+            }
+            m.ink(BLUED)
+            m.box(0.0, 0.012, 0.0, 0.22, 0.04, 0.22, 0.012)
+            m.ink(ink(0x8FB4E8, 200u8, 40u8))
+            m.box(0.0, 0.052, 0.0, 0.11, 0.014, 0.11, 0.0)
+        }
+        "chronochip" => {
+            m.ink(ink(0x3A2B52, 60u8, 60u8))
+            m.box(0.0, 0.0, 0.0, 0.25, 0.045, 0.25, 0.014)
+            m.ink(GOLD)
+            m.gear(o(0.0, 0.058, 0.0), 0.095, 8, 0.022, 0)
+            m.ink(TEAL)
+            m.drum(0.0, 0.066, 0.0, 0.04, 0.02, 8)
+        }
+        "concrete" => {
+            m.ink(CONCRETE)
+            m.box(0.0, 0.0, 0.0, 0.25, 0.10, 0.20, 0.014)
+            m.ink(ink(0x8F897C, 0u8, 210u8))
+            m.box(-0.06, 0.098, 0.0, 0.07, 0.006, 0.11, 0.0)
+            m.box(0.06, 0.098, 0.0, 0.07, 0.006, 0.11, 0.0)
+        }
+        "frame" => {
+            m.ink(ENAMEL)
+            for i in 0..4 {
+                let sx: f32 = if i < 2 { -0.11 } else { 0.11 }
+                let sz: f32 = if i % 2 == 0 { -0.11 } else { 0.11 }
+                m.box(sx, 0.0, sz, 0.04, 0.2, 0.04, 0.0)
+            }
+            for i in 0..2 {
+                let s: f32 = if i == 0 { -0.11 } else { 0.11 }
+                m.box(s, 0.165, 0.0, 0.038, 0.035, 0.2, 0.0)
+                m.box(0.0, 0.165, s, 0.2, 0.035, 0.038, 0.0)
+                m.box(s, 0.0, 0.0, 0.038, 0.035, 0.2, 0.0)
+            }
+            m.ink(BRASS)
+            m.gear(o(0.0, 0.09, 0.0), 0.08, 7, 0.05, 0)
+        }
+        "plastic" => {
+            m.ink(ink(0xF2F0F5, 0u8, 50u8))
+            m.box_at(o(0.0, 0.025, 0.0).yaw(0.2), 0.24, 0.05, 0.17, 0.02)
+            m.ink(ink(0xF7C9D4, 0u8, 50u8))
+            m.box_at(o(0.0, 0.075, 0.0).yaw(-0.15), 0.24, 0.05, 0.17, 0.02)
+        }
+        "rubber" => {
+            m.ink(ink(0x2A2B2E, 0u8, 190u8))
+            m.lathe(o(0.0, 0.0, 0.0), [pt(0.07, 0.02), pt(0.10, 0.0), pt(0.135, 0.02), pt(0.138, 0.05), pt(0.135, 0.075), pt(0.10, 0.092), pt(0.07, 0.075), pt(0.065, 0.045)], 14)
+        }
+        "sulfur" => {
+            m.ink(ink(0xF0D43A, 0u8, 190u8))
+            m.lathe(o(0.0, 0.0, 0.0), [pt(0.135, 0.0), pt(0.09, 0.065), pt(0.03, 0.11), pt(0.0, 0.115)], 9)
+            m.ink(ink(0xFBE76A, 0u8, 170u8))
+            m.rock(o(0.05, 0.06, 0.05), v(0.045, 0.04, 0.045), 3, 0.3, 0u32)
+            m.rock(o(-0.07, 0.045, 0.03), v(0.04, 0.035, 0.04), 4, 0.3, 0u32)
+        }
+        "battery" => {
+            m.ink(ink(0x3E8E80, 20u8, 90u8))
+            m.lathe(o(0.0, 0.0, 0.0), [pt(0.075, 0.0), pt(0.075, 0.13), pt(0.0, 0.13)], 12)
+            m.ink(BRASS)
+            m.lathe(o(0.0, 0.13, 0.0), [pt(0.079, -0.03), pt(0.079, 0.02), pt(0.03, 0.02), pt(0.03, 0.05), pt(0.0, 0.05)], 12)
+            m.ink(AMBER)
+            m.box_at(o(0.0, 0.065, 0.074), 0.05, 0.055, 0.012, 0.0)
+        }
+        "carbon_fiber" => {
+            m.ink(ink(0x2A2D33, 90u8, 60u8))
+            m.lathe(bloodshot.Transform3D.align_y(v(-0.13, 0.075, 0.0), v(1.0, 0.0, 0.0)), [pt(0.045, 0.0), pt(0.075, 0.0), pt(0.075, 0.26), pt(0.045, 0.26), pt(0.045, 0.2)], 12)
+            m.ink(ink(0x565C68, 120u8, 50u8))
+            for i in 0..3 { m.band(bloodshot.Transform3D.align_y(v(-0.10 + 0.075 * i.to_f32(), 0.075, 0.0), v(1.0, 0.0, 0.0)), 0.07, 0.080, 0.03, 12) }
+        }
+        "composite" => {
+            let cs = [ink(0x3B3F48, 80u8, 80u8), ink(0xD9B36A, 0u8, 130u8), ink(0x3B3F48, 80u8, 80u8), ink(0x8FC2B4, 0u8, 70u8)]
+            for i in 0..4 {
+                m.ink(cs[i])
+                m.box_at(o(0.012 * i.to_f32() - 0.018, 0.018 + 0.036 * i.to_f32(), 0.0).yaw(0.15), 0.23, 0.035, 0.19, 0.0)
+            }
+            m.ink(GOLD)
+            m.stud(o(0.0, 0.142, 0.0), 0.035)
+        }
+        "aerogel" => {
+            m.ink(ink(0xBFE3FA, 0u8, 30u8))
+            m.box(0.0, 0.02, 0.0, 0.19, 0.15, 0.19, 0.03)
+            m.ink(BRASS)
+            m.box(0.0, 0.0, 0.0, 0.23, 0.025, 0.23, 0.0)
+            m.ink(Ink { rgb: 0xE6F6FF, rough: 40u8, glow: 60u8 })
+            m.box(0.0, 0.165, 0.0, 0.11, 0.012, 0.11, 0.0)
+        }
+        "heat_tile" => {
+            m.ink(ink(0x2A2A2C, 0u8, 150u8))
+            m.prism(o(0.0, 0.0, 0.0), [pt(0.135, 0.0), pt(0.135, 0.05), pt(0.12, 0.065), pt(0.0, 0.065)], 6)
+            m.ink(SALT)
+            m.prism(o(0.0, 0.065, 0.0), [pt(0.07, 0.0), pt(0.06, 0.012), pt(0.0, 0.012)], 6)
+            m.ink(FIRE)
+            m.prism(o(0.0, 0.018, 0.0), [pt(0.1385, 0.0), pt(0.1385, 0.012)], 6)
+        }
+        "superalloy" => {
+            m.ingot(ink(0xD0A2C8, 220u8, 50u8), o(0.0, 0.0, 0.0), 0.135, 0.085, 0.085)
+            m.ink(GOLD)
+            m.gear(o(0.0, 0.092, 0.0), 0.05, 7, 0.02, 0)
+        }
+        "solid_fuel" => {
+            m.ink(ink(0x3A2A24, 0u8, 200u8))
+            m.prism(o(0.0, 0.0, 0.0).yaw(0.4), [pt(0.115, 0.0), pt(0.13, 0.03), pt(0.13, 0.075), pt(0.10, 0.10), pt(0.05, 0.10)], 6)
+            m.ink(FIRE)
+            m.prism(o(0.0, 0.0, 0.0).yaw(0.4), [pt(0.05, 0.10), pt(0.03, 0.07), pt(0.0, 0.07)], 6)
+            m.ink(RED)
+            m.prism(o(0.0, 0.04, 0.0).yaw(0.4), [pt(0.134, 0.0), pt(0.134, 0.024)], 6)
+        }
+        "fuel_rod" => {
+            m.ink(STEEL)
+            for i in 0..3 {
+                let a = TAU * i.to_f32() / 3.0 + 0.5
+                m.ink(Ink { rgb: 0xA8F04A, rough: 100u8, glow: 190u8 })
+                m.tube(v(0.064 * cosf(a), 0.02, 0.064 * sinf(a)), v(0.05 * cosf(a), 0.21, 0.05 * sinf(a)), 0.032, 0.030, 6, false)
+            }
+            m.ink(BLUED)
+            m.lathe(o(0.0, 0.0, 0.0), [pt(0.10, 0.0), pt(0.10, 0.035), pt(0.0, 0.035)], 10)
+            m.lathe(o(0.0, 0.20, 0.0), [pt(0.066, 0.0), pt(0.066, 0.03), pt(0.03, 0.045), pt(0.0, 0.045)], 10)
+        }
+        "ruby" => m.jewel(ink(0xC2273B, 0u8, 24u8), ink(0xEA5A68, 0u8, 20u8), 1.0, false)
+        "sapphire" => m.jewel(ink(0x2A58C4, 0u8, 24u8), ink(0x6C9AF0, 0u8, 20u8), 1.0, false)
+        "emerald" => m.jewel(ink(0x1F9A5C, 0u8, 24u8), ink(0x62D69A, 0u8, 20u8), 1.0, false)
+        "ruby2" => m.jewel(Ink { rgb: 0xDA2F48, rough: 20u8, glow: 40u8 }, Ink { rgb: 0xFF8290, rough: 16u8, glow: 70u8 }, 1.12, true)
+        "sapphire2" => m.jewel(Ink { rgb: 0x2F66E0, rough: 20u8, glow: 40u8 }, Ink { rgb: 0x90B8FF, rough: 16u8, glow: 70u8 }, 1.12, true)
+        "emerald2" => m.jewel(Ink { rgb: 0x22B46C, rough: 20u8, glow: 40u8 }, Ink { rgb: 0x86F0BA, rough: 16u8, glow: 70u8 }, 1.12, true)
+        "dial_red" => m.watch(ink(0xC8412C, 0u8, 80u8), WHITE)
+        "dial_green" => m.watch(ink(0x4C9A5E, 0u8, 80u8), WHITE)
+        "dial_blue" => m.watch(ink(0x2F62AE, 0u8, 80u8), WHITE)
+        "dial_amber" => m.watch(ink(0xF0A52E, 0u8, 80u8), BLACK)
+        "dial_violet" => m.watch(ink(0x7D4BA6, 0u8, 80u8), WHITE)
+        "dial_white" => m.watch(ink(0xF8F5EA, 0u8, 80u8), BLACK)
+        "dial_black" => m.watch(ink(0x222428, 0u8, 60u8), GOLD)
+        "thruster" => {
+            m.ink(IRON_HI)
+            m.lathe(o(0.0, 0.0, 0.0), [pt(0.09, 0.02), pt(0.13, 0.0), pt(0.105, 0.075), pt(0.05, 0.125), pt(0.05, 0.14)], 12)
+            m.ink(COPPER)
+            m.band(o(0.0, 0.045, 0.0), 0.105, 0.127, 0.022, 12)
+            m.ink(ENAMEL)
+            m.drum(0.0, 0.135, 0.0, 0.08, 0.07, 10)
+            m.ink(RED)
+            m.drum(0.0, 0.2, 0.0, 0.045, 0.03, 6)
+        }
+        "turbopump" => {
+            m.ink(ENAMEL)
+            m.lathe(o(0.0, 0.0, 0.0), [pt(0.085, 0.0), pt(0.12, 0.03), pt(0.12, 0.08), pt(0.08, 0.11), pt(0.0, 0.11)], 12)
+            m.ink(COPPER)
+            m.tube(v(0.05, 0.055, 0.085), v(0.15, 0.055, 0.085), 0.036, 0.042, 8, true)
+            m.ink(BLUED)
+            m.drum(0.0, 0.105, 0.0, 0.055, 0.075, 8)
+            m.ink(BRASS)
+            m.gear(o(0.0, 0.19, 0.0), 0.075, 7, 0.025, 0)
+        }
+        "astrolabe" => {
+            m.ink(GOLD)
+            m.band(o(0.0, 0.0, 0.0), 0.10, 0.138, 0.03, 16)
+            m.ink(BLUED)
+            m.lathe(o(0.0, 0.0, 0.0), [pt(0.102, 0.015), pt(0.0, 0.015)], 12)
+            m.ink(GOLD)
+            m.hoop(o(0.025, 0.03, 0.01), 0.056, 0.011, 10, 3)
+            m.box_at(o(0.0, 0.045, 0.0).yaw(0.8), 0.24, 0.014, 0.026, 0.0)
+            m.ink(RED)
+            m.stud(o(0.0, 0.048, 0.0), 0.024)
+        }
+        "hull_section" => {
+            let q = bloodshot.Mesh3D.arc_shell(bloodshot.ArcShellOptions { r_inner: 0.155, r_outer: 0.18, height: 0.24, start_rad: PI * 0.22, sweep_rad: PI * 0.56, segments: 7 })
+            m.ink(ENAMEL)
+            m.add(q, bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, 0.0, 1.0), z: v(0.0, -1.0, 0.0), origin: v(0.0, -0.09, 0.0) })
+            m.ink(BRASS)
+            m.stud(o(-0.07, 0.075, 0.08), 0.014)
+            m.stud(o(0.07, 0.075, 0.08), 0.014)
+            m.stud(o(-0.07, 0.075, -0.08), 0.014)
+            m.stud(o(0.07, 0.075, -0.08), 0.014)
+            m.ink(RED)
+            m.box_at(o(0.0, 0.091, 0.0), 0.035, 0.006, 0.24, 0.0)
+        }
+        "life_support" => {
+            m.ink(ENAMEL)
+            m.box(0.0, 0.0, 0.0, 0.23, 0.12, 0.16, 0.025)
+            m.ink(ink(0x79C98A, 0u8, 60u8))
+            m.dome(o(-0.045, 0.12, 0.0), 0.06, 0.07, 8, 0.0)
+            m.ink(BLUE_HI)
+            m.lathe(o(0.065, 0.10, 0.0), [pt(0.032, 0.0), pt(0.032, 0.09), pt(0.0, 0.11)], 8)
+            m.ink(BRASS)
+            m.box(0.0, 0.055, 0.0, 0.235, 0.02, 0.165, 0.0)
+        }
+        "cryotank" => {
+            m.ink(ink(0xDFF0F4, 0u8, 60u8))
+            m.lathe(o(0.0, 0.0, 0.0), [pt(0.06, 0.0), pt(0.10, 0.035), pt(0.10, 0.15), pt(0.055, 0.20), pt(0.0, 0.205)], 12)
+            m.ink(BLUE_HI)
+            m.band(o(0.0, 0.08, 0.0), 0.09, 0.112, 0.035, 12)
+            m.ink(BRASS)
+            m.drum(0.0, 0.2, 0.0, 0.035, 0.035, 6)
+        }
+        "propellant" => {
+            m.can(ink(0xE07F2C, 0u8, 90u8), IRON_HI, 0.10, 0.19)
+            m.ink(BLACK)
+            m.box(0.0, 0.18, 0.0, 0.045, 0.03, 0.045, 0.0)
+        }
+        "seed_vault" => {
+            m.ink(BRASS)
+            m.lathe(o(0.0, 0.0, 0.0), [pt(0.125, 0.0), pt(0.125, 0.04), pt(0.105, 0.05)], 12)
+            m.ink(ink(0xCFEBD8, 0u8, 24u8))
+            m.dome(o(0.0, 0.05, 0.0), 0.105, 0.05, 12, 0.0)
+            m.ink(ink(0x4FA052, 0u8, 130u8))
+            m.box_at(o(0.025, 0.145, 0.0).rotated_about(v(0.0, 0.0, 1.0), 0.6), 0.075, 0.016, 0.045, 0.0)
+            m.box_at(o(-0.025, 0.145, 0.0).rotated_about(v(0.0, 0.0, 1.0), -0.6), 0.075, 0.016, 0.045, 0.0)
+            m.tube(v(0.0, 0.09, 0.0), v(0.0, 0.14, 0.0), 0.012, 0.01, 5, false)
+        }
+        "cryo_pod" => {
+            m.ink(ENAMEL)
+            m.lathe(bloodshot.Transform3D.align_y(v(-0.14, 0.07, 0.0), v(1.0, 0.0, 0.0)), [pt(0.0, 0.0), pt(0.05, 0.015), pt(0.072, 0.06), pt(0.072, 0.22), pt(0.05, 0.265), pt(0.0, 0.28)], 10)
+            m.ink(Ink { rgb: 0x9FE8F0, rough: 40u8, glow: 90u8 })
+            m.box(0.0, 0.115, 0.0, 0.14, 0.035, 0.07, 0.014)
+            m.ink(BLUED)
+            m.box(0.0, 0.0, 0.0, 0.2, 0.03, 0.13, 0.0)
+        }
+        "reactor_core" => {
+            m.ink(BLUED)
+            m.prism(o(0.0, 0.0, 0.0), [pt(0.125, 0.0), pt(0.125, 0.035), pt(0.09, 0.045), pt(0.0, 0.045)], 8)
+            m.prism(o(0.0, 0.165, 0.0), [pt(0.05, 0.0), pt(0.078, 0.012), pt(0.078, 0.035), pt(0.0, 0.045)], 8)
+            m.ink(TEAL)
+            m.lathe(o(0.0, 0.045, 0.0), [pt(0.095, 0.0), pt(0.108, 0.05), pt(0.075, 0.12)], 10)
+            m.ink(GOLD)
+            for i in 0..4 {
+                let a = PI * 0.5 * i.to_f32() + PI * 0.125
+                m.beam(v(0.115 * cosf(a), 0.04, 0.115 * sinf(a)), v(0.075 * cosf(a), 0.185, 0.075 * sinf(a)), 0.02, 0.02, 0.0)
+            }
+        }
+        "heat_shield" => {
+            m.ink(ink(0x7A3B26, 0u8, 170u8))
+            m.lathe(o(0.0, 0.0, 0.0), [pt(0.14, 0.0), pt(0.14, 0.022), pt(0.11, 0.05), pt(0.06, 0.074), pt(0.0, 0.082)], 14)
+            m.ink(ink(0xD8733E, 0u8, 150u8))
+            m.band(o(0.0, 0.036, 0.0), 0.085, 0.105, 0.028, 14)
+            m.ink(BRASS)
+            m.stud(o(0.0, 0.078, 0.0), 0.03)
+        }
+        "memory_core" => {
+            m.ink(ink(0x2E2347, 40u8, 60u8))
+            m.box(0.0, 0.0, 0.0, 0.17, 0.17, 0.17, 0.02)
+            m.ink(Ink { rgb: 0xB98CFF, rough: 60u8, glow: 170u8 })
+            m.box(0.0, 0.055, 0.0, 0.176, 0.016, 0.176, 0.0)
+            m.box(0.0, 0.105, 0.0, 0.176, 0.016, 0.176, 0.0)
+            m.ink(GOLD)
+            m.box(0.0, 0.168, 0.0, 0.10, 0.014, 0.10, 0.0)
+        }
+        _ => {}
+    }
+}

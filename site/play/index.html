@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Escapement</title>
+<meta name="description" content="Build a clockwork factory on the drained seabed and leave Earth before the Moon lands. Free, in your browser.">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="../fonts/jost.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/federo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="play.css">
+</head>
+<body>
+<canvas id="view" tabindex="-1" aria-label="The seabed"></canvas>
+
+<div id="hud" hidden>
+  <section id="goal" aria-live="polite"></section>
+  <button id="study" type="button"></button>
+  <div id="chrono">
+    <canvas id="mini" width="352" height="352" title="Chart (M)"></canvas>
+    <canvas id="power" width="168" height="168" title="Power"></canvas>
+    <canvas id="moon" width="168" height="168" title="The Ark"></canvas>
+    <nav id="tools" aria-label="Tools"></nav>
+  </div>
+  <div id="jobs"></div>
+  <div id="feed" aria-live="polite"></div>
+  <div id="hint"></div>
+  <div id="bar" role="toolbar" aria-label="Hotbar"></div>
+  <div id="pointer" hidden><i></i></div>
+</div>
+
+<div id="panels"></div>
+<div id="tip" hidden></div>
+<div id="toasts" aria-live="polite"></div>
+<div id="cine" hidden></div>
+
+<div id="title">
+  <div id="art"></div>
+  <div id="card">
+    <h1>Escapement</h1>
+    <p class="lead">The Moon is falling. It took the sea first.</p>
+    <div id="menu"><p id="load"><b></b><span>Winding the mainspring</span></p></div>
+  </div>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,204 @@
+/// The drained seabed around the factory, the sky, and the falling Moon.
+namespace bloodshot.escapement
+
+pub struct Land {
+    pub ground: bloodshot.MeshId
+    pub salt: bloodshot.Map3D
+    pub slab: bloodshot.Map3D
+    pub bumps: bloodshot.Map3D
+    pub sky: bloodshot.Map3D
+    pub moon: bloodshot.MeshId
+    pub glow: bloodshot.MeshId
+    pub quad: bloodshot.MeshId
+}
+
+priv fn noise(k: u32) -> bloodshot.Noise { bloodshot.Noise { seed: k } }
+
+/// Flat where the factory stands, rising into terraces and far mesas.
+pub fn ground_height(x: f32, z: f32) -> f32 {
+    let r = std.f32.sqrt(x * x + z * z)
+    let near = ramp01(34.0, 90.0, r)
+    let far = ramp01(110.0, 260.0, r)
+    let n = noise(501u32)
+    let dune = 1.6 * n.fbm2(x * 0.030, z * 0.030, 4u32) + 0.8 * std.f32.abs(n.fbm2(x * 0.09 + 7.0, z * 0.09, 3u32))
+    let m = n.fbm2(x * 0.0085 + 3.1, z * 0.0085 - 1.7, 5u32)
+    // Terraced shelves: old shorelines on the way down.
+    let lift = maxf(0.0, m + 0.12) * 46.0
+    let step = 3.4f32
+    let k = std.f32.floor(lift / step)
+    let f = lift / step - k
+    let shelf = (k + ramp01(0.55, 0.95, f)) * step
+    near * dune + far * shelf - 0.012
+}
+pub fn ramp01(a: f32, b: f32, x: f32) -> f32 {
+    let t = std.f32.clamp((x - a) / (b - a), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn land_mesh(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let n: u64 = 420
+    let m = bloodshot.Mesh3D {}
+    let paint: Vec<bloodshot.Paint3D> = []
+    let q = noise(502u32)
+    for j in 0..(n + 1) {
+        for i in 0..(n + 1) {
+            // Cells grow with distance: fine by the factory, coarse at the horizon.
+            let u = 2.0 * i.to_f32() / n.to_f32() - 1.0
+            let w = 2.0 * j.to_f32() / n.to_f32() - 1.0
+            let x = 560.0 * u * (0.18 + 0.82 * u * u)
+            let z = 560.0 * w * (0.18 + 0.82 * w * w)
+            let e = 0.4 + 0.004 * (std.f32.abs(x) + std.f32.abs(z))
+            let y = ground_height(x, z)
+            let dx = ground_height(x + e, z) - ground_height(x - e, z)
+            let dz = ground_height(x, z + e) - ground_height(x, z - e)
+            let normal = v(-dx, 2.0 * e, -dz).unit()
+            m.vertex(v(x, y, z), normal, x / 9.0, z / 9.0)
+            let a = q.fbm2(x * 0.035, z * 0.035, 4u32)
+            let b = q.fbm2(x * 0.021 + 9.0, z * 0.021, 4u32)
+            let sand = v(0.88, 0.70, 0.46)
+            let reef = v(0.86, 0.52, 0.42)
+            let silt = v(0.60, 0.62, 0.52)
+            let c = v(1.0, 0.985, 0.95).lerp(sand, ramp01(-0.16, 0.20, a)).lerp(reef, 0.75 * ramp01(0.06, 0.26, b)).lerp(silt, 0.75 * ramp01(-0.10, -0.30, b))
+            // Cliff faces show darker, older strata.
+            let band = 0.5 + 0.5 * sinf(y * 3.1 + 2.0 * a)
+            let rock = v(0.70, 0.56, 0.45).lerp(v(0.86, 0.72, 0.60), band)
+            c = c.lerp(rock, ramp01(0.94, 0.72, normal.y))
+            paint.push(bloodshot.Paint3D { tint: c, source: v(x, y, z), roughness_delta: 0.0 })
+            if i > 0 && j > 0 {
+                let k = m.positions.len().to_u32() - 1u32
+                let row = (n + 1).to_u32()
+                for t in [k - row - 1u32, k - 1u32, k, k - row - 1u32, k, k - row] { m.indices.push(t) }
+            }
+        }
+    }
+    g.painted_mesh(move m, paint)?
+}
+
+@derive(Copy)
+priv struct Pit { at: bloodshot.V3, r: f32, deep: f32 }
+
+/// The Moon, unit radius: craters, maria, and the great fractures.
+priv struct Lunar { pits: Vec<Pit>, seeds: Vec<bloodshot.V3> }
+priv fn Lunar.crack(l: Lunar, p: bloodshot.V3) -> f32 {
+    let n = noise(611u32)
+    let w = v(n.fbm3(p.x * 3.0, p.y * 3.0, p.z * 3.0, 4u32), n.fbm3(p.y * 3.0 + 5.0, p.z * 3.0, p.x * 3.0, 4u32), n.fbm3(p.z * 3.0 - 5.0, p.x * 3.0, p.y * 3.0, 4u32))
+    let q = p.add(w.mul(0.30))
+    let a = 9.0f32
+    let b = 9.0f32
+    for s in l.seeds {
+        let d = q.distance(s)
+        if d < a { b = a; a = d } else if d < b { b = d }
+    }
+    b - a
+}
+/// Secondary fractures that branch off near the great ones.
+priv fn Lunar.hair(l: Lunar, p: bloodshot.V3) -> f32 {
+    let n = noise(613u32)
+    let q = p.add(v(n.fbm3(p.x * 5.0, p.y * 5.0, p.z * 5.0, 4u32), n.fbm3(p.y * 5.0 + 5.0, p.z * 5.0, p.x * 5.0, 4u32), n.fbm3(p.z * 5.0 - 5.0, p.x * 5.0, p.y * 5.0, 4u32)).mul(0.16))
+    let c = n.worley3(q.x * 3.2, q.y * 3.2, q.z * 3.2)
+    let near = l.crack(p)
+    c.f2_minus_f1.value + ramp01(0.05, 0.30, near) * 0.2
+}
+priv fn Lunar.at(l: Lunar, p: bloodshot.V3) -> (f32, bloodshot.V3) {
+    let n = noise(601u32)
+    let rough = n.fbm3(p.x * 5.0, p.y * 5.0, p.z * 5.0, 6u32)
+    let sea = ramp01(0.02, 0.20, n.fbm3(p.x * 1.25 + 2.0, p.y * 1.25, p.z * 1.25 + 4.0, 4u32))
+    let h = 0.016 * rough * (1.0 - 0.6 * sea) - 0.006 * sea
+    let ray = 0.0f32
+    for c in l.pits {
+        let d = p.distance(c.at) / c.r
+        if d > 2.6 { continue }
+        let bowl = if d < 1.0 { (d * d - 1.0) * c.deep } else { 0.0 }
+        let rim = c.deep * 0.42 * std.f32.exp(-(d - 1.0) * (d - 1.0) * 22.0)
+        h += bowl + rim
+        if c.r > 0.035 { ray = maxf(ray, (1.0 - ramp01(0.8, 2.6, d)) * 0.45) }
+    }
+    let tone = v(0.43, 0.415, 0.40).lerp(v(0.14, 0.15, 0.18), 0.90 * sea).mul(1.0 + 0.75 * rough).lerp(v(0.62, 0.61, 0.59), ray * (0.5 + rough))
+    let gap = l.crack(p)
+    let fine = l.hair(p)
+    let split = maxf(1.0 - ramp01(0.003, 0.021, gap), 0.75 * (1.0 - ramp01(0.002, 0.012, fine)))
+    let lip = 1.0 - ramp01(0.03, 0.11, gap)
+    h -= 0.045 * split
+    h += 0.006 * lip * (1.0 - split)
+    (h, tone.lerp(v(0.055, 0.050, 0.055), 0.93 * split).mul(1.0 - 0.22 * lip * (1.0 - split)))
+}
+
+priv fn sphere_dir(a: f32, b: f32) -> bloodshot.V3 { v(sinf(a) * sinf(b), cosf(a), sinf(a) * cosf(b)) }
+
+priv fn moon_mesh(mut g: bloodshot.Geometry3D) -> (bloodshot.MeshId, bloodshot.MeshId) needs { std.tasks.Tasks } fails { bloodshot.Error } {
+    let l = Lunar { pits: [], seeds: [] }
+    for i in 0..230 {
+        let y = 1.0 - 2.0 * (i.to_f32() + 0.5) / 230.0
+        let a = 2.399963 * i.to_f32() + 0.9 * chance(i, 3)
+        let r = std.f32.sqrt(1.0 - y * y)
+        let s = chance(i, 9)
+        let size = 0.016 + 0.17 * s * s * s * s * s + 0.02 * chance(i, 8)
+        l.pits.push(Pit { at: v(r * cosf(a), y, r * sinf(a)).add(v(chance(i, 4), chance(i, 5), chance(i, 6)).mul(0.12)).unit(), r: size, deep: 0.16 * size })
+    }
+    for i in 0..15 {
+        let y = 1.0 - 2.0 * (i.to_f32() + 0.5) / 15.0
+        let a = 2.399963 * i.to_f32() + 1.7
+        let r = std.f32.sqrt(1.0 - y * y)
+        l.seeds.push(v(r * cosf(a), y, r * sinf(a)).add(v(chance(i, 14) - 0.5, chance(i, 15) - 0.5, chance(i, 16) - 0.5).mul(0.55)).unit())
+    }
+    let rows: u64 = 560
+    let cols: u64 = 1120
+    let list: Vec<u64> = []
+    for j in 0..(rows + 1) { list.push(j) }
+    // One worker per latitude; each returns height and tone for its row.
+    let bands = std.tasks.par_map(list.view_of()) { j =>
+        let out: Vec<(f32, bloodshot.V3)> = []
+        let a = PI * j.to_f32() / 560.0
+        for i in 0..1121 { out.push(l.at(sphere_dir(a, TAU * (i % 1120).to_f32() / 1120.0))) }
+        out
+    }
+    let m = bloodshot.Mesh3D {}
+    let paint: Vec<bloodshot.Paint3D> = []
+    for j in 0..(rows + 1) {
+        for i in 0..(cols + 1) {
+            let a = PI * j.to_f32() / rows.to_f32()
+            let b = TAU * (i % cols).to_f32() / cols.to_f32()
+            let (h, tone) = bands[j][i]
+            let p = sphere_dir(a, b)
+            // Slopes from the neighbours; the poles stay out of frame.
+            let ju = if j == 0 { 0 } else { j - 1 }
+            let jd = if j == rows { rows } else { j + 1 }
+            let il = if i == 0 { cols - 1 } else { i - 1 }
+            let ir = if i == cols { 1 } else { i + 1 }
+            let da = PI / rows.to_f32()
+            let hv = (bands[jd][i].0 - bands[ju][i].0) / (2.0 * da)
+            let hu = (bands[j][ir].0 - bands[j][il].0) / (2.0 * da * maxf(0.05, sinf(a)))
+            let ta = v(cosf(a) * sinf(b), -sinf(a), cosf(a) * cosf(b))
+            let tb = v(cosf(b), 0.0, -sinf(b))
+            let normal = p.sub(ta.mul(hv * 1.5)).sub(tb.mul(hu * 1.5)).unit()
+            m.vertex(p.mul(1.0 + h), normal, 0.0, 0.0)
+            paint.push(bloodshot.Paint3D { tint: tone, source: p })
+            if i > 0 && j > 0 {
+                let k = m.positions.len().to_u32() - 1u32
+                let row = (cols + 1).to_u32()
+                for t in [k - row - 1u32, k - 1u32, k, k - row - 1u32, k, k - row] { m.indices.push(t) }
+            }
+        }
+    }
+    // A dull ember core seen only through the deepest fractures.
+    let core = bloodshot.Mesh3D.icosphere(0.962, 5u32)
+    (g.painted_mesh(move m, paint)?, g.add(move core))
+}
+
+pub const SUN: bloodshot.V3 = bloodshot.V3 { x: -0.76, y: 0.285, z: 0.55 }
+
+pub fn build_land(mut g: bloodshot.Geometry3D) -> Land needs { std.tasks.Tasks } fails { bloodshot.Error } {
+    let sky = bloodshot.bake_physical_sky(2048u32, 1024u32, bloodshot.PhysicalSkyOptions {
+        sun_dir: .Some(SUN.unit()), turbidity: 2.6, dust_density: 1.1, ozone_density: 1.15, ground_albedo: v(0.55, 0.48, 0.40), exposure: 1.0
+        clouds: bloodshot.CloudLayerOptions { cirrus: 0.32, coverage: 0.10, density: 0.6, scale: 0.8, altitude_m: 3200.0, seed: 12u32 }
+    })
+    let (moon, glow) = moon_mesh(mut g)?
+    let salt = bloodshot.Color2D.bake_par(512u32, 512u32, Soil { kind: 0 })
+    let slab = bloodshot.Color2D.bake_par(512u32, 512u32, Soil { kind: 4 })
+    let quad = bloodshot.Mesh3D {}
+    quad.push_quad([v(-0.5, 0.0, 0.5), v(0.5, 0.0, 0.5), v(0.5, 0.0, -0.5), v(-0.5, 0.0, -0.5)], bloodshot.UV3D { u: 0.0, v: 0.0 }, bloodshot.UV3D { u: 1.0, v: 1.0 })
+    Land {
+        ground: land_mesh(mut g)?, salt: salt.upload_srgb(mut g)?, slab: slab.upload_srgb(mut g)?
+        bumps: relief_map(0.55).upload_linear(mut g)?, sky: sky.upload_env_hdr(mut g)?, moon, glow, quad: g.add(move quad)
+    }
+}

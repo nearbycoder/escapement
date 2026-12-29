@@ -1,0 +1,124 @@
+/// Key art, beauty shots and the trailer, all in one place and one light.
+namespace bloodshot.escapement
+
+pub struct Reel { pub town: Town, pub land: Land, pub shard: bloodshot.MeshId }
+
+pub fn build_reel(mut g: bloodshot.Geometry3D, detail: u64) -> Reel needs { std.tasks.Tasks } fails { bloodshot.Error } {
+    let town = build_town(mut g, detail)?
+    let land = build_land(mut g)?
+    let rock = Model.new("shard", 1)
+    rock.rock(at(0.0, 0.0, 0.0), v(1.0, 1.0, 1.0), 5, 0.34, 1u32)
+    Reel { town: move town, land: move land, shard: g.add(rock.parts[0].mesh.clone()) }
+}
+
+@derive(Copy)
+pub struct View { pub eye: bloodshot.V3, pub to: bloodshot.V3, pub focal: f32, pub focus: f32 = 0.0, pub stop: f32 = 0.0 }
+priv fn View.lens(q: View) -> bloodshot.Camera3D {
+    let f = if q.focus > 0.0 { q.focus } else { q.eye.distance(q.to) }
+    bloodshot.Camera3D.photograph(q.eye, q.to, f, 0.024, q.focal * 0.001, q.stop)
+}
+
+priv fn open_air(land: Land, spp: u32) -> bloodshot.Trace3D {
+    bloodshot.Trace3D {
+        spp, bounces: 6u32, sample_key: .None, firefly_limit: 8.0, exposure: 1.0, denoise_passes: 2u32
+        hdri: bloodshot.Environment3D { image: land.sky, linear_filter: true, strength: 1.0 }
+        fog: bloodshot.Fog { density: 0.0026, height_falloff: 0.030, base_y: 0.0, start_m: 34.0, max_opacity: 0.56, color: v(0.86, 0.78, 0.70), sun_inscatter: 0.10 }
+    }
+}
+const SUNLIGHT: bloodshot.V3 = bloodshot.V3 { x: 5.9, y: 4.3, z: 2.75 }
+
+pub fn film_grade() -> bloodshot.gpu.CinemaGrade {
+    bloodshot.gpu.CinemaGrade { log_contrast: 1.22, bloom_intensity: 0.05, bloom_threshold: 1.4, bloom_radius_px: 26.0, star_intensity: 0.0, vignette: 0.10, print_warmth: 0.10 }
+}
+
+/// The two key pictures: factory at low sun, Ark half built, Moon on the horizon.
+pub fn draw_key(r: Reel, mut s: bloodshot.Scene3D, panel: bloodshot.MeshId, tall: bool) {
+    let q = if tall { View { eye: v(3.0, 13.5, 33.0), to: v(13.0, 7.8, -14.0), focal: 21.0 } } else { View { eye: v(-6.5, 10.8, 25.5), to: v(8.0, 7.2, -14.0), focal: 22.0 } }
+    let cam = q.lens()
+    s.begin(cam, open_air(r.land, 96u32))
+    s.directional(panel, SUN.unit().mul(-1.0), 0.8, SUNLIGHT)
+    let shot = Shot { open: 7.3, close: 7.3, mid: v(0.0, 0.0, 0.0), range: 400.0, moving: false, beat: 1.0, stages: 4 }
+    draw_town(r.town, r.land, mut s, panel, shot)
+    draw_moon(r.land, mut s, if tall { q.eye.add(v(168.0, 78.0, -295.0)) } else { q.eye.add(v(244.0, 54.0, -238.0)) }, if tall { 84.0 } else { 71.0 }, if tall { 0.6 } else { 0.25 }, r.shard)
+}
+
+const TICK: f32 = 0.5
+/// Four portraits: movement, goods, fire, Ark.
+pub fn draw_beauty(r: Reel, mut s: bloodshot.Scene3D, panel: bloodshot.MeshId, page: u64) {
+    let views = [
+        View { eye: v(-9.2, 3.3, -1.2), to: v(-7.0, 0.75, -6.0), focal: 30.0, focus: 5.1, stop: 1.1 }
+        View { eye: v(-9.4, 1.15, -2.75), to: v(-6.2, 0.22, -3.25), focal: 40.0, focus: 2.35, stop: 1.0 }
+        View { eye: v(-9.0, 3.4, 18.4), to: v(-6.0, 0.95, 11.4), focal: 32.0, focus: 7.2, stop: 1.2 }
+        View { eye: v(13.2, 1.7, -4.2), to: v(24.4, 7.6, -17.4), focal: 22.0, focus: 17.0, stop: 3.0 }
+    ]
+    let q = views[page % 4]
+    let air = open_air(r.land, 128u32)
+    s.begin(q.lens(), air)
+    s.directional(panel, SUN.unit().mul(-1.0), 0.8, SUNLIGHT)
+    let t: f32 = if page == 1 { 12.28 } else { 7.3 }
+    draw_town(r.town, r.land, mut s, panel, Shot { open: t, close: t, mid: if page == 3 { v(0.0, 0.0, 0.0) } else { q.to }, range: if page == 3 { 400.0 } else { 90.0 }, moving: false, beat: 1.0, stages: 6, wires: page == 3 })
+    if page == 3 { draw_moon(r.land, mut s, q.eye.add(v(262.0, 128.0, -190.0)), 92.0, 0.1, r.shard) }
+}
+
+pub const FILM_S: f32 = 26.0
+pub const CUTS: [f32; 4] = [4.0, 8.0, 10.0, 16.0]
+priv fn ease(a: f32, b: f32, t: f32) -> f32 { let x = std.f32.clamp((t - a) / (b - a), 0.0, 1.0); x * x * x * (x * (6.0 * x - 15.0) + 10.0) }
+
+/// The camera at time `t`. Every cut falls on a tick of the score.
+priv fn film_view(t: f32) -> View {
+    if t < 4.0 {
+        // Ride the belt, a little slower than the goods.
+        let x = -16.5 + 0.75 * t
+        View { eye: v(x, 0.98 - 0.05 * t, -2.86), to: v(x + 2.0, 0.42 - 0.02 * t, -3.02), focal: 30.0, focus: 1.55, stop: 0.75 }
+    } else if t < 8.0 {
+        // Square on to the furnace line: arms lift ore over the rail, one after another.
+        let k = t - 4.0
+        View { eye: v(-9.6 + 0.62 * k, 1.55, 17.15), to: v(-9.2 + 0.62 * k, 0.62, 13.6), focal: 25.0, focus: 3.3, stop: 1.0 }
+    } else if t < 10.0 {
+        // Into the movement of a tier-three assembler.
+        let k = t - 8.0
+        let a = 0.55 + 0.22 * k
+        View { eye: v(-8.0 + 2.3 * sinf(a), 4.3 - 0.30 * k, -6.0 + 2.3 * cosf(a)), to: v(-8.0, 1.05, -6.05), focal: 40.0, focus: 3.9 - 0.25 * k, stop: 1.4 }
+    } else if t < 16.0 {
+        // Rise off a furnace and find the whole works, the Ark, the Moon.
+        let u = ease(10.0, 15.7, t)
+        let eye = v(1.5, 2.7, 17.2).lerp(v(-7.0, 12.5, 29.0), u).add(v(0.0, 1.6 * sinf(PI * u), 0.0))
+        let to = v(1.2, 1.0, 11.6).lerp(v(8.5, 7.6, -14.0), ease(10.0, 14.6, t))
+        View { eye, to, focal: 26.0 - 4.0 * u }
+    } else {
+        // The Ark climbs across the face of the Moon.
+        let b = t - 16.0
+        let h = climb(b)
+        let drift = v(0.10 * b, 0.05 * b, 0.10 * b)
+        // Follow it up, then let it outrun the lens so the Moon stays with us.
+        let far: f32 = 28.7
+        let up = std.f32.atan2(h + 5.4, far)
+        let hold: f32 = 0.56
+        let el = if up < hold { up } else { hold + 0.50 * (up - hold) }
+        View { eye: v(6.5, 2.1, 6.5).add(drift), to: v(ARK_X + 1.5, 2.1 + far * sinf(el) / cosf(el), ARK_Z), focal: 21.0 }
+    }
+}
+
+/// `t` in seconds, `dt` the open shutter.
+pub fn draw_film(r: Reel, mut s: bloodshot.Scene3D, panel: bloodshot.MeshId, t: f32, dt: f32) {
+    let q = film_view(t)
+    let air = open_air(r.land, 40u32)
+    let burn = t - 16.0
+    // A small, honest rumble once the engines light.
+    let shake = if burn > 0.0 { 0.045 * ramp01(0.0, 0.6, burn) * (1.0 - 0.8 * ramp01(4.0, 9.0, burn)) } else { 0.0 }
+    let jolt = v(sinf(61.0 * t) + sinf(97.0 * t), sinf(73.0 * t) + sinf(113.0 * t), 0.0).mul(shake)
+    let e = film_view(t + dt)
+    let open = View { to: q.to.add(jolt), ..q }
+    let close = View { to: e.to.add(jolt), ..e }
+    if dt > 0.0 { s.begin_shutter(open.lens(), close.lens(), air) } else { s.begin(open.lens(), air) }
+    s.directional(panel, SUN.unit().mul(-1.0), 0.8, SUNLIGHT)
+    let wide = t >= 10.0
+    draw_town(r.town, r.land, mut s, panel, Shot {
+        open: t + 3.0, close: t + dt + 3.0, mid: if wide { v(0.0, 0.0, 0.0) } else { q.eye.lerp(q.to, 0.6) }, range: if wide { 400.0 } else { 26.0 }
+        moving: dt > 0.0, beat: 2.0 * TICK, stages: 6, lift: climb(burn), lift_close: climb(burn + dt), burn
+    })
+    if wide {
+        if t < 16.0 { draw_moon(r.land, mut s, v(-7.0, 12.5, 29.0).add(v(236.0, 56.0, -246.0)), 74.0, 0.25, r.shard) }
+        else { draw_moon(r.land, mut s, v(6.5, 2.1, 6.5).add(v(212.0, 196.0, -246.0)), 116.0, 0.35, r.shard) }
+    }
+}

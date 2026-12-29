@@ -1,0 +1,224 @@
+/// The drained seabed: value noise for ground, guaranteed starter patches, richer fields further out.
+namespace esc
+
+pub const T_SALT: u8 = 0
+pub const T_SAND: u8 = 1
+pub const T_SILT: u8 = 2
+pub const T_REEF: u8 = 3
+pub const T_BRINE: u8 = 4
+pub const T_WALL: u8 = 5
+pub const SEEP: u8 = 200
+
+@overflow(wrap)
+fn hash2(x: i64, y: i64, s: u64) -> f64 {
+    let h = x.to_u64() * 0x9E3779B97F4A7C15 ^ y.to_u64() * 0xC2B2AE3D27D4EB4F ^ s
+    h = h ^ (h >> 29)
+    h = h * 0xBF58476D1CE4E5B9
+    h = h ^ (h >> 32)
+    (h % 65536).to_f64() / 65535.0
+}
+fn floor_i(x: f64) -> i64 { std.f64.floor(x).to_i64() }
+fn vnoise(x: f64, y: f64, s: u64) -> f64 {
+    let xi = floor_i(x)
+    let yi = floor_i(y)
+    let fx = x - xi.to_f64()
+    let fy = y - yi.to_f64()
+    let u = fx * fx * (3.0 - 2.0 * fx)
+    let v = fy * fy * (3.0 - 2.0 * fy)
+    let a = hash2(xi, yi, s)
+    let b = hash2(xi + 1, yi, s)
+    let c = hash2(xi, yi + 1, s)
+    let d = hash2(xi + 1, yi + 1, s)
+    (a + (b - a) * u) * (1.0 - v) + (c + (d - c) * u) * v
+}
+pub fn fbm(x: f64, y: f64, s: u64) -> f64 {
+    vnoise(x, y, s) * 0.55 + vnoise(x * 2.1, y * 2.1, s ^ 77) * 0.28 + vnoise(x * 4.3, y * 4.3, s ^ 991) * 0.17
+}
+
+/// Stamps one ragged ore field. Richness peaks in the middle.
+fn patch(mut g: Game, cx: f64, cy: f64, r: f64, kind: u8, peak: f64) {
+    let s = g.seed ^ (cx.to_u64() * 131 + cy.to_u64() * 7919 + kind.to_u64())
+    let x0 = floor_i(cx - r * 1.4)
+    let y0 = floor_i(cy - r * 1.4)
+    let n = floor_i(r * 2.8)
+    for j in 0i64..=n {
+        for i in 0i64..=n {
+            let x = x0 + i
+            let y = y0 + j
+            if x < 4 || y < 4 || x >= W - 4 || y >= H - 4 { continue }
+            let ddx = x.to_f64() + 0.5 - cx
+            let ddy = y.to_f64() + 0.5 - cy
+            let dist = std.f64.sqrt(ddx * ddx + ddy * ddy)
+            let edge = r * (0.72 + 0.55 * fbm(x.to_f64() * 0.16, y.to_f64() * 0.16, s))
+            if dist > edge { continue }
+            let k = at(x, y)
+            g.ground[k] = if g.ground[k] == T_BRINE { T_SAND } else { g.ground[k] }
+            g.ore[k] = kind
+            let q = 60.0 + (peak - 60.0) * (1.0 - dist / edge)
+            g.rich[k] = std.f64.clamp(q, 40.0, 250.0).to_u8()
+        }
+    }
+}
+
+fn clear_of(g: Game, cx: f64, cy: f64, r: f64) -> bool {
+    let n = floor_i(r)
+    for j in (0 - n)..=n {
+        for i in (0 - n)..=n {
+            let x = floor_i(cx) + i
+            let y = floor_i(cy) + j
+            if x < 8 || y < 8 || x >= W - 8 || y >= H - 8 { return false }
+            let k = at(x, y)
+            if g.ore[k] != 0 { return false }
+        }
+    }
+    true
+}
+
+/// Scatters `n` fields of one ore between two distances from the landing site.
+fn scatter(mut g: Game, kind: u8, n: u64, near: f64, far: f64, r0: f64, r1: f64, p0: f64, p1: f64) {
+    let made: u64 = 0
+    let tries: u64 = 0
+    while made < n && tries < 600 {
+        tries = tries + 1
+        let a = (made.to_f64() + rnd(mut g) * 0.9) / n.to_f64() * 6.28318 + kind.to_f64() * 1.7
+        let dist = near + (far - near) * rnd(mut g)
+        let cx = 160.0 + std.f64.cos(a) * dist
+        let cy = 160.0 + std.f64.sin(a) * dist
+        let f = std.f64.clamp(dist / 150.0, 0.0, 1.0)
+        let r = r0 + (r1 - r0) * f
+        if !clear_of(g, cx, cy, r + 3.0) { continue }
+        patch(mut g, cx, cy, r, kind, p0 + (p1 - p0) * f)
+        made = made + 1
+    }
+}
+
+fn pool(mut g: Game, cx: f64, cy: f64, r: f64) {
+    let n = floor_i(r * 1.5)
+    for j in (0 - n)..=n {
+        for i in (0 - n)..=n {
+            let x = floor_i(cx) + i
+            let y = floor_i(cy) + j
+            if x < 4 || y < 4 || x >= W - 4 || y >= H - 4 { continue }
+            let dist = std.f64.sqrt((i * i + j * j).to_f64())
+            if dist < r * (0.7 + 0.6 * fbm(x.to_f64() * 0.13, y.to_f64() * 0.13, g.seed ^ 5)) {
+                g.ground[at(x, y)] = T_BRINE
+                g.ore[at(x, y)] = 0
+            }
+        }
+    }
+}
+
+pub fn generate(mut g: Game) {
+    let s = g.seed
+    for y in 0i64..H {
+        for x in 0i64..W {
+            let k = at(x, y)
+            let fx = x.to_f64()
+            let fy = y.to_f64()
+            let edge = std.num.min(std.num.min(x, y), std.num.min(W - 1 - x, H - 1 - y))
+            if edge < 3 { g.ground[k] = T_WALL; continue }
+            let a = fbm(fx * 0.022, fy * 0.022, s ^ 11)
+            let b = fbm(fx * 0.035, fy * 0.035, s ^ 23)
+            let w = fbm(fx * 0.028, fy * 0.028, s ^ 37)
+            let ddx = fx - 160.0
+            let ddy = fy - 160.0
+            let home = std.f64.sqrt(ddx * ddx + ddy * ddy)
+            g.ground[k] = if w < 0.27 && home > 26.0 { T_BRINE } else if a > 0.6 { T_REEF } else if a < 0.38 { T_SILT } else if b > 0.5 { T_SAND } else { T_SALT }
+        }
+    }
+    // Everything the first hour needs is a short walk from the landing.
+    let turn = rnd(mut g) * 6.28318
+    let c = std.f64.cos(turn)
+    let sn = std.f64.sin(turn)
+    let near: Vec<(f64, f64, f64, u8)> = [(16.0, -9.0, 6.5, 4u8), (19.0, 10.0, 5.5, 5u8), (-3.0, 20.0, 5.0, 3u8), (-15.0, -12.0, 4.5, 2u8)]
+    for p in near { patch(mut g, 160.0 + p.0 * c - p.1 * sn, 160.0 + p.0 * sn + p.1 * c, p.2, p.3, 130.0) }
+    pool(mut g, 160.0 + (-22.0) * c - 6.0 * sn, 160.0 + (-22.0) * sn + 6.0 * c, 6.0)
+    scatter(mut g, 6, 5, 36.0, 105.0, 5.0, 9.0, 110.0, 200.0)
+    scatter(mut g, 4, 8, 48.0, 145.0, 7.0, 12.0, 140.0, 250.0)
+    scatter(mut g, 5, 7, 48.0, 145.0, 7.0, 11.0, 140.0, 250.0)
+    scatter(mut g, 3, 7, 45.0, 145.0, 6.0, 10.0, 130.0, 240.0)
+    scatter(mut g, 2, 5, 45.0, 140.0, 5.0, 8.0, 120.0, 220.0)
+    scatter(mut g, 7, 5, 58.0, 135.0, 6.0, 10.0, 120.0, 230.0)
+    scatter(mut g, 8, 5, 78.0, 145.0, 5.0, 9.0, 110.0, 230.0)
+    scatter(mut g, 9, 3, 100.0, 148.0, 4.0, 7.0, 110.0, 220.0)
+    // Oil seeps come in loose groups.
+    let fields: u64 = 0
+    let tries: u64 = 0
+    while fields < 5 && tries < 400 {
+        tries = tries + 1
+        let a = (fields.to_f64() + rnd(mut g) * 0.8) * 1.2566 + 0.6
+        let dist = if fields == 0 { 46.0 + rnd(mut g) * 8.0 } else { 70.0 + rnd(mut g) * 65.0 }
+        let cx = 160.0 + std.f64.cos(a) * dist
+        let cy = 160.0 + std.f64.sin(a) * dist
+        if !clear_of(g, cx, cy, 9.0) { continue }
+        for j in 0i64..3i64 {
+            for i in 0i64..2i64 {
+                let x = floor_i(cx) - 4 + i * 6 + (rand(mut g) % 3).to_i64()
+                let y = floor_i(cy) - 6 + j * 6 + (rand(mut g) % 3).to_i64()
+                let k = at(x, y)
+                g.ore[k] = SEEP
+                g.rich[k] = (70 + rand(mut g) % 100).to_u8()
+                for q in 0i64..9i64 {
+                    let m = at(x - 1 + q % 3, y - 1 + q / 3)
+                    if g.ground[m] == T_BRINE { g.ground[m] = T_SILT }
+                }
+            }
+        }
+        fields = fields + 1
+    }
+    // Wrecks: three within reach early, the rest reward long walks.
+    let nw: u64 = 0
+    tries = 0
+    while nw < 28 && tries < 2000 {
+        tries = tries + 1
+        let a = rnd(mut g) * 6.28318
+        let dist = if nw < 3 { 26.0 + rnd(mut g) * 16.0 } else { 45.0 + rnd(mut g) * 103.0 }
+        let x = floor_i(160.0 + std.f64.cos(a) * dist)
+        let y = floor_i(160.0 + std.f64.sin(a) * dist)
+        if x < 10 || y < 10 || x > W - 12 || y > H - 12 { continue }
+        let ok = true
+        for j in -1i64..4i64 { for i in -1i64..6i64 { let k = at(x + i, y + j); if g.ore[k] != 0 || g.ground[k] >= T_BRINE || g.occ[k] != 0 { ok = false } } }
+        for w in g.wrecks { let ax = w.x - x; let ay = w.y - y; if ax * ax + ay * ay < 260 { ok = false } }
+        if !ok { continue }
+        g.wrecks.push(Wreck { x, y, d: 0, model: rand(mut g) % 3, open: false, seen: false })
+        for j in 0i64..3i64 { for i in 0i64..5i64 { g.occ[at(x + i, y + j)] = 1000000 + nw } }
+        nw = nw + 1
+    }
+    // Dead kelp forests, coral on the reefs, boulders everywhere else.
+    for y in 4i64..(H - 4) {
+        for x in 4i64..(W - 4) {
+            let k = at(x, y)
+            if g.ore[k] != 0 || g.ground[k] >= T_BRINE || g.occ[k] != 0 { continue }
+            let ddx = x - 160
+            let ddy = y - 160
+            if ddx * ddx + ddy * ddy < 20 { continue }
+            let f = fbm(x.to_f64() * 0.05, y.to_f64() * 0.05, s ^ 101)
+            let r = rnd(mut g)
+            let t = (rand(mut g) % 3).to_u8()
+            if f > 0.57 && r < (f - 0.5) * 1.1 { g.deco[k] = 1 + t; g.dhp[k] = 4 }
+            else if g.ground[k] == T_REEF && r < 0.09 { g.deco[k] = 4 + t; g.dhp[k] = 2 }
+            else if r < 0.006 { g.deco[k] = 7 + t; g.dhp[k] = 6 }
+            else if r > 0.9965 { g.deco[k] = 1 + t; g.dhp[k] = 4 }
+        }
+    }
+    reveal(mut g)
+}
+
+/// Marks the 8 by 8 cells around the player as seen.
+pub fn reveal(mut g: Game) {
+    let cx = floor_i(g.px / 8.0)
+    let cy = floor_i(g.py / 8.0)
+    for j in -4i64..=4i64 {
+        for i in -5i64..=5i64 {
+            let x = cx + i
+            let y = cy + j
+            if x < 0 || y < 0 || x >= 40 || y >= 40 || i * i + j * j > 26 { continue }
+            g.seen[(y * 40 + x).to_u64()] = 1
+        }
+    }
+    for w in mut g.wrecks {
+        let ax = w.x.to_f64() - g.px
+        let ay = w.y.to_f64() - g.py
+        if ax * ax + ay * ay < 1300.0 { w.seen = true }
+    }
+}

@@ -1,0 +1,323 @@
+/// Ambient occlusion by hemisphere rays against the model and the ground.
+/// Large faces are split only where the occlusion bends.
+namespace bloodshot.escapement
+
+@derive(Copy)
+priv struct Facet { a: bloodshot.V3, e: bloodshot.V3, f: bloodshot.V3, mid: bloodshot.V3 }
+@derive(Copy)
+priv struct Node { lo: bloodshot.V3, hi: bloodshot.V3, first: u32, count: u32, next: u32 }
+pub struct Occluder {
+    priv facets: Vec<Facet> = []
+    priv nodes: Vec<Node> = []
+    priv ground: bool = true
+}
+
+pub fn Occluder.take(mut o: Occluder, mesh: bloodshot.Mesh3D, xf: bloodshot.Transform3D) {
+    let i: u64 = 0
+    while i + 2 < mesh.indices.len() {
+        let a = xf.point(mesh.positions[mesh.indices[i].to_u64()])
+        let b = xf.point(mesh.positions[mesh.indices[i + 1].to_u64()])
+        let c = xf.point(mesh.positions[mesh.indices[i + 2].to_u64()])
+        o.facets.push(Facet { a, e: b.sub(a), f: c.sub(a), mid: a.add(b).add(c).mul(1.0 / 3.0) })
+        i += 3
+    }
+}
+
+priv fn axis_of(p: bloodshot.V3, k: u64) -> f32 { if k == 0 { p.x } else if k == 1 { p.y } else { p.z } }
+
+/// Depth-first nodes; `next` is the node after this subtree.
+pub fn Occluder.seal(mut o: Occluder) { if o.facets.len() > 0 { o.split(0, o.facets.len()) } }
+
+priv fn Occluder.split(mut o: Occluder, first: u64, count: u64) {
+    let lo = v(1.0e9, 1.0e9, 1.0e9)
+    let hi = v(-1.0e9, -1.0e9, -1.0e9)
+    let clo = lo
+    let chi = hi
+    for i in first..(first + count) {
+        let q = o.facets[i]
+        lo = lo.min(q.a).min(q.a.add(q.e)).min(q.a.add(q.f))
+        hi = hi.max(q.a).max(q.a.add(q.e)).max(q.a.add(q.f))
+        clo = clo.min(q.mid)
+        chi = chi.max(q.mid)
+    }
+    let me = o.nodes.len()
+    o.nodes.push(Node { lo, hi, first: first.to_u32(), count: count.to_u32(), next: 0u32 })
+    if count > 4 {
+        let d = chi.sub(clo)
+        let k: u64 = if d.x >= d.y && d.x >= d.z { 0 } else if d.y >= d.z { 1 } else { 2 }
+        let cut = 0.5 * (axis_of(clo, k) + axis_of(chi, k))
+        let mid = first
+        for i in first..(first + count) {
+            if axis_of(o.facets[i].mid, k) < cut {
+                let t = o.facets[mid]
+                o.facets[mid] = o.facets[i]
+                o.facets[i] = t
+                mid += 1
+            }
+        }
+        if mid == first || mid == first + count { mid = first + count / 2 }
+        o.nodes[me].count = 0u32
+        o.split(first, mid - first)
+        o.split(mid, first + count - mid)
+    }
+    o.nodes[me].next = o.nodes.len().to_u32()
+}
+
+/// Nearest hit distance along `d`, capped at `far`.
+priv fn Occluder.reach(o: Occluder, p: bloodshot.V3, d: bloodshot.V3, far: f32) -> f32 {
+    let best = far
+    if o.ground && d.y < -1.0e-5 { best = minf(best, maxf(0.0, p.y / -d.y)) }
+    let ix = 1.0 / (if std.f32.abs(d.x) < 1.0e-7 { 1.0e-7 } else { d.x })
+    let iy = 1.0 / (if std.f32.abs(d.y) < 1.0e-7 { 1.0e-7 } else { d.y })
+    let iz = 1.0 / (if std.f32.abs(d.z) < 1.0e-7 { 1.0e-7 } else { d.z })
+    let i: u64 = 0
+    let n = o.nodes.len()
+    while i < n {
+        let q = o.nodes[i]
+        let x0 = (q.lo.x - p.x) * ix
+        let x1 = (q.hi.x - p.x) * ix
+        let y0 = (q.lo.y - p.y) * iy
+        let y1 = (q.hi.y - p.y) * iy
+        let z0 = (q.lo.z - p.z) * iz
+        let z1 = (q.hi.z - p.z) * iz
+        let t0 = maxf(maxf(minf(x0, x1), minf(y0, y1)), maxf(minf(z0, z1), 0.0))
+        let t1 = minf(minf(maxf(x0, x1), maxf(y0, y1)), minf(maxf(z0, z1), best))
+        if t0 > t1 { i = q.next.to_u64(); continue }
+        let b = q.first.to_u64()
+        for k in b..(b + q.count.to_u64()) {
+            let f = o.facets[k]
+            let h = d.cross(f.f)
+            let det = f.e.dot(h)
+            if std.f32.abs(det) < 1.0e-10 { continue }
+            let inv = 1.0 / det
+            let s = p.sub(f.a)
+            let u = s.dot(h) * inv
+            if u < 0.0 || u > 1.0 { continue }
+            let w = s.cross(f.e)
+            let g = d.dot(w) * inv
+            if g < 0.0 || u + g > 1.0 { continue }
+            let t = f.f.dot(w) * inv
+            if t > 1.0e-4 && t < best { best = t }
+        }
+        i += 1
+    }
+    best
+}
+
+priv const RAYS: u64 = 128
+
+priv fn radical(i: u64) -> f32 {
+    let r = 0.0f32
+    let f = 0.5f32
+    let k = i
+    while k > 0 { if k % 2 == 1 { r += f }; f *= 0.5; k /= 2 }
+    r
+}
+
+pub fn Occluder.openness(o: Occluder, p: bloodshot.V3, n: bloodshot.V3, far: f32) -> f32 {
+    let t = n.cross(if std.f32.abs(n.y) < 0.8 { v(0.0, 1.0, 0.0) } else { v(1.0, 0.0, 0.0) }).unit()
+    let b = n.cross(t)
+    let s = p.add(n.mul(0.004))
+    let open = 0.0f32
+    for i in 0..RAYS {
+        let u = (i.to_f32() + 0.5) / RAYS.to_f32()
+        let a = radical(i) * TAU
+        let r = std.f32.sqrt(u)
+        let d = t.mul(r * cosf(a)).add(b.mul(r * sinf(a))).add(n.mul(std.f32.sqrt(1.0 - u)))
+        open += std.f32.sqrt(o.reach(s, d, far) / far)
+    }
+    open / RAYS.to_f32()
+}
+
+pub struct Baked {
+    pub mesh: bloodshot.Mesh3D
+    pub inks: Vec<Ink>
+    pub lanes: Vec<Lane>
+    pub ao: Vec<f32>
+}
+
+/// Light the part's vertices, then split edges whose middle disagrees with their ends.
+pub fn bake_part(p: Part, o: Occluder, far: f32, rounds: u64, shortest: f32) -> Baked {
+    let k = Baked { mesh: p.mesh.clone(), inks: p.inks.clone(), lanes: p.lanes.clone(), ao: [] }
+    for i in 0..k.mesh.positions.len() { k.ao.push(o.openness(k.mesh.positions[i], k.mesh.normals[i], far)) }
+    for _ in 0..rounds {
+        let cuts = Map.new<u64, u32>()
+        let none = 4294967295u32
+        let t: u64 = 0
+        let any = false
+        let source = k.mesh.indices.clone()
+        while t + 2 < source.len() {
+            for e in 0..3 {
+                let a = source[t + e].to_u64()
+                let b = source[t + (e + 1) % 3].to_u64()
+                let key = if a < b { a * 4294967296 + b } else { b * 4294967296 + a }
+                if cuts.contains(key) { continue }
+                let pa = k.mesh.positions[a]
+                let pb = k.mesh.positions[b]
+                let hit = none
+                if pa.distance(pb) > shortest {
+                    let mid = pa.add(pb).mul(0.5)
+                    let sum = k.mesh.normals[a].add(k.mesh.normals[b])
+                    if sum.length() > 0.2 {
+                        let n = sum.unit()
+                        let open = o.openness(mid, n, far)
+                        if std.f32.abs(open - 0.5 * (k.ao[a] + k.ao[b])) > 0.13 {
+                            hit = k.mesh.positions.len().to_u32()
+                            k.mesh.vertex(mid, n, 0.0, 0.0)
+                            let own = k.inks[a]
+                            k.inks.push(own)
+                            let la = k.lanes[a]
+                            let lb = k.lanes[b]
+                            k.lanes.push(Lane { u: 0.5 * (la.u + lb.u), s: 0.5 * (la.s + lb.s) })
+                            k.ao.push(open)
+                            any = true
+                        }
+                    }
+                }
+                cuts.insert(key, hit)
+            }
+            t += 3
+        }
+        if !any { break }
+        let next: Vec<u32> = []
+        t = 0
+        while t + 2 < source.len() {
+            let q = [source[t], source[t + 1], source[t + 2]]
+            let c = [none, none, none]
+            let marks = 0u64
+            for e in 0..3 {
+                let a = q[e].to_u64()
+                let b = q[(e + 1) % 3].to_u64()
+                let key = if a < b { a * 4294967296 + b } else { b * 4294967296 + a }
+                c[e] = cuts.lookup(key) ?? none
+                if c[e] != none { marks += 1 }
+            }
+            t += 3
+            if marks == 0 { for e in 0..3 { next.push(q[e]) } }
+            else if marks == 3 {
+                for e in 0..3 { next.push(q[e]); next.push(c[e]); next.push(c[(e + 2) % 3]) }
+                for e in 0..3 { next.push(c[e]) }
+            } else {
+                // Rotate so that edge 0 is cut, and with two cuts edge 1 as well.
+                let r: u64 = 0
+                for e in 0..3 { if c[e] != none && (marks == 1 || c[(e + 1) % 3] != none) { r = e } }
+                let a = q[r]
+                let b = q[(r + 1) % 3]
+                let d = q[(r + 2) % 3]
+                let ab = c[r]
+                if marks == 1 {
+                    for x in [a, ab, d, ab, b, d] { next.push(x) }
+                } else {
+                    let bd = c[(r + 1) % 3]
+                    for x in [ab, b, bd, a, ab, bd, a, bd, d] { next.push(x) }
+                }
+            }
+        }
+        k.mesh.indices = move next
+    }
+    settle(mut k, o, far)
+    k
+}
+
+/// Corners are often tucked under a trim ring, where a single ray fan reads
+/// pure black and drags the whole face down. So each vertex takes the weighted
+/// openness of the visible surface around it instead.
+priv fn settle(mut k: Baked, o: Occluder, far: f32) {
+    let n = k.mesh.positions.len()
+    let sum: Vec<f32> = Vec.filled(n, 0.0f32)
+    let mass: Vec<f32> = Vec.filled(n, 0.0f32)
+    let spots = [
+        v(0.70, 0.15, 0.15), v(0.15, 0.70, 0.15), v(0.15, 0.15, 0.70)
+        v(0.42, 0.42, 0.16), v(0.16, 0.42, 0.42), v(0.42, 0.16, 0.42), v(0.334, 0.333, 0.333)
+    ]
+    let t: u64 = 0
+    while t + 2 < k.mesh.indices.len() {
+        let a = k.mesh.indices[t].to_u64()
+        let b = k.mesh.indices[t + 1].to_u64()
+        let c = k.mesh.indices[t + 2].to_u64()
+        t += 3
+        let pa = k.mesh.positions[a]
+        let pb = k.mesh.positions[b]
+        let pc = k.mesh.positions[c]
+        let area = pb.sub(pa).cross(pc.sub(pa)).length()
+        if area < 1.0e-9 { continue }
+        for q in spots {
+            let at = pa.mul(q.x).add(pb.mul(q.y)).add(pc.mul(q.z))
+            let dir = k.mesh.normals[a].mul(q.x).add(k.mesh.normals[b].mul(q.y)).add(k.mesh.normals[c].mul(q.z))
+            if dir.length() < 0.05 { continue }
+            let open = o.openness(at, dir.unit(), far)
+            if open < 0.07 { continue }
+            sum[a] += area * q.x * q.x * open
+            sum[b] += area * q.y * q.y * open
+            sum[c] += area * q.z * q.z * open
+            mass[a] += area * q.x * q.x
+            mass[b] += area * q.y * q.y
+            mass[c] += area * q.z * q.z
+        }
+    }
+    for i in 0..n { if mass[i] > 0.0 { k.ao[i] = sum[i] / mass[i] } }
+}
+
+/// Can any upward-looking ray leave this point? The game camera never sees the rest.
+priv fn Occluder.seen(o: Occluder, p: bloodshot.V3, n: bloodshot.V3) -> bool {
+    let s = p.add(n.mul(0.003))
+    for i in 0..72 {
+        let y = 0.16 + 0.84 * (i.to_f32() + 0.5) / 72.0
+        let a = 2.399963 * i.to_f32()
+        let r = std.f32.sqrt(1.0 - y * y)
+        let d = v(r * cosf(a), y, r * sinf(a))
+        if d.dot(n) <= 0.01 { continue }
+        if o.reach(s, d, 60.0) >= 59.0 { return true }
+    }
+    false
+}
+
+/// Drop triangles buried inside other solids or facing the ground.
+pub fn cull(mut p: Part, o: Occluder) {
+    let keep: Vec<u32> = []
+    let t: u64 = 0
+    while t + 2 < p.mesh.indices.len() {
+        let q = [p.mesh.indices[t].to_u64(), p.mesh.indices[t + 1].to_u64(), p.mesh.indices[t + 2].to_u64()]
+        let a = p.mesh.positions[q[0]]
+        let b = p.mesh.positions[q[1]]
+        let c = p.mesh.positions[q[2]]
+        let g = b.sub(a).cross(c.sub(a))
+        t += 3
+        if g.length() < 1.0e-9 { continue }
+        let n = g.unit()
+        let big = maxf(a.distance(b), maxf(b.distance(c), c.distance(a)))
+        let steps: u64 = if big > 0.6 { 7 } else if big > 0.12 { 4 } else { 2 }
+        let ok = false
+        for i in 0..(steps + 1) {
+            for j in 0..(steps + 1 - i) {
+                if ok { break }
+                let u = 0.03 + 0.91 * i.to_f32() / steps.to_f32()
+                let w = 0.03 + 0.91 * j.to_f32() / steps.to_f32()
+                let x = a.add(b.sub(a).mul(u)).add(c.sub(a).mul(w))
+                if o.seen(x, n) { ok = true }
+            }
+            if ok { break }
+        }
+        if ok { for k in 0..3 { keep.push(q[k].to_u32()) } }
+    }
+    // Compact the vertices that are still used.
+    let map: Vec<u32> = Vec.filled(p.mesh.positions.len(), 4294967295u32)
+    let m = bloodshot.Mesh3D {}
+    let inks: Vec<Ink> = []
+    let lanes: Vec<Lane> = []
+    for i in keep {
+        let k = i.to_u64()
+        if map[k] == 4294967295u32 {
+            map[k] = m.positions.len().to_u32()
+            m.vertex(p.mesh.positions[k], p.mesh.normals[k], 0.0, 0.0)
+            let c = p.inks[k]
+            let l = p.lanes[k]
+            inks.push(c)
+            lanes.push(l)
+        }
+        m.indices.push(map[k])
+    }
+    p.mesh = move m
+    p.inks = move inks
+    p.lanes = move lanes
+}

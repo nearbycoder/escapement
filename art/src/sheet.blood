@@ -1,0 +1,99 @@
+/// Contact sheets: the whole catalogue from the game camera, for the eye.
+namespace bloodshot.escapement
+
+priv const PAGES: [str; 9] = [
+    "belt_straight belt_curve belt_curve_l tunnel_in tunnel_out splitter inserter inserter_long inserter_stack inserter_burner / chest_wood chest_iron chest_steel chest_supply chest_demand pump pipe_x pipe_i pipe_l pipe_t / pipe_end pipe_tunnel pole_small pole_medium lamp drone substation player"
+    "burner_drill drill furnace_stone / furnace_steel furnace_arc accumulator / pumpjack metronome boiler"
+    "assembler1 assembler2 assembler3 / chem_plant centrifuge liquefier / autoclave lab tank"
+    "deep_drill refinery / reactor moon_catcher"
+    "engine solar drone_port / wreck_1 wreck_2 wreck_3"
+    "tree_1 tree_2 tree_3 coral_1 coral_2 coral_3 / rock_1 rock_2 rock_3 ore_1 ore_2 ore_3 seep meteor ghost_arrow player"
+    "cradle"
+    "item_driftwood item_stone item_coal item_iron_ore item_copper_ore item_quartz item_bauxite item_rutile / item_uranium_ore item_moonshard item_iron_plate item_copper_plate item_brick item_steel item_glass item_silicon / item_aluminium item_titanium item_lithium item_gear item_copper_wire item_iron_rod item_spring item_bearing / item_motor item_circuit item_adv_circuit item_processor item_chronochip item_concrete item_frame item_plastic"
+    "item_rubber item_sulfur item_battery item_carbon_fiber item_composite item_aerogel item_heat_tile item_superalloy item_solid_fuel / item_fuel_rod item_ruby item_sapphire item_emerald item_ruby2 item_sapphire2 item_emerald2 item_dial_red item_dial_green / item_dial_blue item_dial_amber item_dial_violet item_dial_white item_dial_black item_thruster item_turbopump item_astrolabe item_hull_section / item_life_support item_cryotank item_propellant item_seed_vault item_cryo_pod item_reactor_core item_heat_shield item_memory_core"
+]
+
+pub struct Slot { pub prop: u64, pub at: bloodshot.V3 }
+pub struct Sheet { pub props: Vec<Prop> = [], pub pages: Vec<Vec<Slot>> = [], pub half: Vec<f32> = [], pub mid: Vec<bloodshot.V3> = [] }
+
+/// The exported file as the game sees it: trimmed faces, occlusion in the paint.
+priv fn as_baked(name: str) -> Model {
+    let m = make(name, 1)
+    trim(mut m)
+    let b = bake(m)
+    for i in 0..m.parts.len() {
+        m.parts[i].mesh = b[i].mesh.clone()
+        m.parts[i].lanes = b[i].lanes.clone()
+        let inks: Vec<Ink> = []
+        for k in 0..b[i].inks.len() {
+            let c = b[i].inks[k]
+            let a = b[i].ao[k]
+            inks.push(Ink { rgb: (dim(c.r(), a) << 16) | (dim(c.g(), a) << 8) | dim(c.b(), a), glow: 0u8, rough: 255u8, metal: 0u8, tint: c.tint })
+        }
+        m.parts[i].inks = move inks
+    }
+    m
+}
+
+pub fn build_sheets(mut g: bloodshot.Geometry3D, only: u64, baked: bool) -> Sheet fails { bloodshot.Error } {
+    let s = Sheet {}
+    for k in 0..PAGES.len {
+        let slots: Vec<Slot> = []
+        let wide = 0.0f32
+        let z = 0.0f32
+        for row in PAGES[k].split(" / ") {
+            if k != only { continue }
+            let x = 0.0f32
+            let deep = 0.0f32
+            let start = slots.len()
+            for name in row.split(" ") {
+                let m = if baked { as_baked(name) } else { make(name, 1) }
+                let lo = v(1.0e9, 1.0e9, 1.0e9)
+                let hi = v(-1.0e9, -1.0e9, -1.0e9)
+                for p in m.parts { for q in p.mesh.positions { lo = lo.min(q); hi = hi.max(q) } }
+                let gap = maxf(0.08, 0.16 * (hi.x - lo.x))
+                deep = maxf(deep, hi.z - lo.z + 0.45 * hi.y)
+                slots.push(Slot { prop: s.props.len(), at: v(x - lo.x, 0.0, -0.5 * (hi.z + lo.z)) })
+                x += hi.x - lo.x + gap
+                s.props.push(install(mut g, m)?)
+                if name == "cradle" {
+                    for i in 1..7 {
+                        slots.push(Slot { prop: s.props.len(), at: v(-lo.x, 0.0, 0.0) })
+                        s.props.push(install(mut g, if baked { as_baked("ark_$i") } else { make("ark_$i", 1) })?)
+                    }
+                }
+            }
+            z += deep * 0.5
+            for i in start..slots.len() { slots[i].at = slots[i].at.add(v(-0.5 * x, 0.0, z)) }
+            z += deep * 0.5 + 0.05 * x
+            wide = maxf(wide, x)
+        }
+        s.half.push(maxf(wide * 0.5, z * 0.80 * 0.75))
+        s.mid.push(v(0.0, 0.0, z * 0.5))
+        s.pages.push(move slots)
+    }
+    s
+}
+
+/// The game camera: 55 degrees down, long lens, looking north.
+pub fn draw_sheet(r: Sheet, mut s: bloodshot.Scene3D, floor: bloodshot.MeshId, panel: bloodshot.MeshId, page: u64, aspect: f32, low: bool, phase: f32, baked: bool) {
+    let tall = page == 6
+    let half = if tall { 9.5f32 } else { r.half[page] * 1.04 }
+    let mid = if tall { v(0.0, 7.4, 0.0).add(r.mid[page]) } else { r.mid[page].sub(v(0.0, 0.0, 0.15)) }
+    let down: f32 = if tall { 0.30 } else if low { 0.45 } else { 0.96 }
+    let dist = half / aspect / 0.16 * (if tall { aspect } else { 1.0 })
+    let eye = mid.add(v(if low { dist * 0.35 } else { 0.0 }, dist * sinf(down), dist * cosf(down)))
+    let cam = bloodshot.Camera3D.photograph(eye, mid, dist, 0.024, 0.075, 0.0)
+    s.begin(cam, bloodshot.Trace3D {
+        spp: 48u32, bounces: if baked { 1u32 } else { 5u32 }, denoise_passes: 2u32, sample_key: .Some(77u64)
+        environment: if baked { v(1.1, 1.1, 1.1) } else { v(0.42, 0.50, 0.60) }, zenith: v(0.10, 0.14, 0.2), exposure: 1.0, firefly_limit: 6.0
+    })
+    s.directional(panel, v(if baked { 0.05 } else { 0.62 }, -0.80, if baked { -0.35 } else { -0.42 }).unit(), 1.6, if baked { v(3.2, 3.1, 3.0) } else { v(3.9, 3.5, 2.9) })
+    s.instance(floor, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: bloodshot.V3.srgb(0xD6u8, 0xCCu8, 0xB8u8), roughness: 0.9 })
+    for q in r.pages[page] {
+        let tint = if r.props[q.prop].name.starts_with("ore") { bloodshot.V3.srgb(0x8Au8, 0x9Cu8, 0xB4u8) } else if r.props[q.prop].name.starts_with("belt") || r.props[q.prop].name.starts_with("tunnel") { tier_tint(1) } else { v(1.0, 1.0, 1.0) }
+        let p = Pose { at: bloodshot.Transform3D.at(q.at), phase, tint }
+        put(mut s, r.props[q.prop], p, p, false)
+    }
+}
+priv fn dim(x: u8, a: f32) -> u32 { (x.to_f32() * a).to_u32() }

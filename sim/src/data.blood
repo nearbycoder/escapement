@@ -1,0 +1,422 @@
+/// Every item, building and recipe. Tables are written as compact text and parsed once at start-up.
+namespace esc
+
+pub struct Item { key: str, name: str, stack: u64, fuel: f64, group: u64, desc: str }
+
+pub struct Kind {
+    id: u64, w: i64, h: i64, class: u64
+    kw: f64           // electric draw, or burner draw when `burner`
+    speed: f64
+    cats: u64         // recipe categories it can run
+    slots: u64        // jewel slots
+    size: u64         // chest slots, pole reach, drill reach, inserter length
+    burner: bool
+}
+
+@derive(Copy)
+pub struct Recipe {
+    id: u64, cat: u64, secs: f64
+    in_id: [u64; 6], in_n: [u64; 6], nin: u64
+    out_id: [u64; 3], out_n: [u64; 3], nout: u64
+    fin_id: [u64; 2], fin_n: [f64; 2], nfin: u64
+    fout_id: [u64; 3], fout_n: [f64; 3], nfout: u64
+    start: bool       // known without research
+    alt: bool         // an alternate, found in wrecks
+}
+
+pub struct RecipeText { key: str, name: str }
+
+pub struct Tech {
+    key: str, name: str, desc: str, icon: str
+    branch: u64, era: u64, units: u64, secs: f64
+    pre: str
+    prereq: Vec<u64>
+    unlocks: Vec<u64>             // recipe ids
+    stat: Vec<u64>, amount: Vec<f64>  // bonuses; stat >= 1000 is productivity for item (stat - 1000)
+    repeat: bool
+}
+
+pub struct Stage { name: str, desc: str, item: Vec<u64>, n: Vec<u64> }
+
+/// What a goal or a complication measures.
+pub const G_MADE: u64 = 0
+pub const G_PLACED: u64 = 1
+pub const G_TECH: u64 = 2
+pub const G_STAGE: u64 = 3
+pub const G_RATE: u64 = 4
+pub const G_POWER: u64 = 5
+pub const G_TECHS: u64 = 6
+pub const G_WRECK: u64 = 7
+pub const G_WALK: u64 = 8
+pub const G_BUILT: u64 = 9
+pub const G_JEWEL: u64 = 10
+pub const G_DRONE: u64 = 11
+pub const G_HELD: u64 = 12
+
+pub struct Goal { name: str, hint: str, what: u64, arg: u64, n: u64, reward: u64, rn: u64 }
+
+pub struct Db {
+    items: Vec<Item>
+    kinds: Vec<Kind>
+    recipes: Vec<Recipe>
+    rtext: Vec<RecipeText>
+    techs: Vec<Tech>
+    stages: Vec<Stage>
+    goals: Vec<Goal>
+    feats: Vec<Goal>
+    fluids: Vec<str>
+    by_key: Map<str, u64>
+    recipe_key: Map<str, u64>
+    tech_key: Map<str, u64>
+}
+
+pub const FLUID_KEYS: [str; 10] = ["", "seawater", "crude", "naphtha", "residue", "lubricant", "acid", "hydrogen", "oxygen", "steam"]
+
+fn item(mut d: Db, id: u64, key: str, name: str, stack: u64, fuel: f64, group: u64, desc: str) {
+    d.items[id] = Item { key: key.clone(), name: name.clone(), stack, fuel, group, desc: desc.clone() }
+    d.by_key.insert(key.clone(), id)
+}
+
+fn blank_kind(id: u64) -> Kind {
+    Kind { id, w: 1, h: 1, class: 0, kw: 0.0, speed: 1.0, cats: 0, slots: 0, size: 0, burner: false }
+}
+
+/// Describes a building. `spec` is "WxH" as two digits, for example 33 for three by three.
+fn kind(mut d: Db, id: u64, key: str, name: str, spec: i64, class: u64, k: Kind, desc: str) {
+    let stack: u64 = if id <= PIPE_TUNNEL && class != C_CRAFT { 100 } else { 50 }
+    item(mut d, id, key, name, stack, 0.0, 5, desc)
+    d.kinds[id] = Kind { id, w: spec / 10, h: spec % 10, class, kw: k.kw, speed: k.speed, cats: k.cats, slots: k.slots, size: k.size, burner: k.burner }
+}
+
+pub fn find_item(d: Db, key: str) -> u64 { d.by_key.get(key) ?? 0 }
+
+fn fluid_id(key: str) -> u64 {
+    for i in 1u64..10u64 { if key == FLUID_KEYS[i] { return i } }
+    0
+}
+
+/// Splits "a:2 b:3" into words.
+pub fn words(s: str) -> Vec<str> { if s.is_empty() { [] } else { s.split(" ") } }
+
+fn count_of(w: str) -> (str, u64) {
+    let p = w.split(":")
+    let n: u64 = if p.len() > 1 { std.num.parse_u64(p[1]) ?? 0 } else { 1 }
+    (p[0].clone(), n)
+}
+
+/// Adds a recipe. `~name:amount` is a fluid. `flags`: 1 known from the start, 2 alternate.
+fn recipe(mut d: Db, key: str, cat: u64, secs: f64, ins: str, outs: str, flags: u64, name: str) {
+    let r = Recipe {
+        id: d.recipes.len(), cat, secs, in_id: [0; 6], in_n: [0; 6], nin: 0, out_id: [0; 3], out_n: [0; 3], nout: 0
+        fin_id: [0; 2], fin_n: [0.0; 2], nfin: 0, fout_id: [0; 3], fout_n: [0.0; 3], nfout: 0
+        start: (flags & 1) == 1, alt: (flags & 2) == 2
+    }
+    for w in words(ins) {
+        let c = count_of(w)
+        if c.0.starts_with("~") {
+            let k: str = c.0[1..c.0.len()].clone()
+            r.fin_id[r.nfin] = fluid_id(k)
+            r.fin_n[r.nfin] = c.1.to_f64()
+            r.nfin = r.nfin + 1
+        } else {
+            r.in_id[r.nin] = find_item(d, c.0)
+            r.in_n[r.nin] = c.1
+            r.nin = r.nin + 1
+        }
+    }
+    for w in words(outs) {
+        let c = count_of(w)
+        if c.0.starts_with("~") {
+            let k: str = c.0[1..c.0.len()].clone()
+            r.fout_id[r.nfout] = fluid_id(k)
+            r.fout_n[r.nfout] = c.1.to_f64()
+            r.nfout = r.nfout + 1
+        } else {
+            r.out_id[r.nout] = find_item(d, c.0)
+            r.out_n[r.nout] = c.1
+            r.nout = r.nout + 1
+        }
+    }
+    let shown: str = if !name.is_empty() { name.clone() }
+        else if r.nout > 0 { d.items[r.out_id[0]].name.clone() } else { key.clone() }
+    d.recipe_key.insert(key.clone(), r.id)
+    d.rtext.push(RecipeText { key: key.clone(), name: move shown })
+    d.recipes.push(r)
+}
+
+fn load_items(mut d: Db) {
+    item(mut d, 1, "driftwood", "Driftwood", 100, 2.0, 1, "Kelp-wood left standing when the sea withdrew. Burns, badly.")
+    item(mut d, 2, "stone", "Stone", 100, 0.0, 1, "Seabed rock.")
+    item(mut d, 3, "coal", "Coal", 100, 4.0, 1, "Good fuel, and the start of every plastic.")
+    item(mut d, 4, "iron_ore", "Iron Nodules", 100, 0.0, 1, "Ore that spent ten million years growing in the dark.")
+    item(mut d, 5, "copper_ore", "Copper Ore", 100, 0.0, 1, "Vent-green copper.")
+    item(mut d, 6, "quartz", "Quartz", 100, 0.0, 1, "Glass and silicon begin here.")
+    item(mut d, 7, "bauxite", "Bauxite", 100, 0.0, 1, "Red clay, light metal.")
+    item(mut d, 8, "rutile", "Rutile", 100, 0.0, 1, "Titanium ore from the old trenches.")
+    item(mut d, 9, "uranium_ore", "Uranium Ore", 100, 0.0, 1, "Warm to the touch.")
+    item(mut d, 10, "moonshard", "Moonshard", 100, 0.0, 1, "A piece of the Moon. More arrive every day.")
+    item(mut d, 11, "iron_plate", "Iron Plate", 100, 0.0, 2, "The unit of everything.")
+    item(mut d, 12, "copper_plate", "Copper Plate", 100, 0.0, 2, "Soft, bright, conductive.")
+    item(mut d, 13, "brick", "Brick", 100, 0.0, 2, "Fired seabed.")
+    item(mut d, 14, "steel", "Steel", 100, 0.0, 2, "Iron with patience.")
+    item(mut d, 15, "glass", "Glass", 100, 0.0, 2, "Domes, lenses, dials.")
+    item(mut d, 16, "silicon", "Silicon", 100, 0.0, 2, "Grown, sliced and polished.")
+    item(mut d, 17, "aluminium", "Aluminium", 100, 0.0, 2, "Light enough to leave with.")
+    item(mut d, 18, "titanium", "Titanium", 100, 0.0, 2, "Strong where it is hot.")
+    item(mut d, 19, "lithium", "Lithium", 100, 0.0, 2, "Boiled out of what is left of the sea.")
+    item(mut d, 20, "gear", "Gear", 100, 0.0, 3, "Teeth.")
+    item(mut d, 21, "copper_wire", "Copper Wire", 200, 0.0, 3, "Drawn thin.")
+    item(mut d, 22, "iron_rod", "Iron Rod", 100, 0.0, 3, "Straight, for now.")
+    item(mut d, 23, "spring", "Mainspring", 100, 0.0, 3, "Stored intent.")
+    item(mut d, 24, "bearing", "Bearing", 100, 0.0, 3, "Everything turns on it.")
+    item(mut d, 25, "motor", "Motor", 100, 0.0, 3, "Current in, motion out.")
+    item(mut d, 26, "circuit", "Circuit", 200, 0.0, 3, "A small decision, made quickly.")
+    item(mut d, 27, "adv_circuit", "Advanced Circuit", 200, 0.0, 3, "Many small decisions.")
+    item(mut d, 28, "processor", "Processor", 100, 0.0, 3, "Thinks at the speed of the belt feeding it.")
+    item(mut d, 29, "chronochip", "Chronochip", 100, 0.0, 3, "Keeps time in a falling frame.")
+    item(mut d, 30, "concrete", "Concrete", 200, 0.0, 3, "Something firm to push against.")
+    item(mut d, 31, "frame", "Steel Frame", 100, 0.0, 3, "The bones of large things.")
+    item(mut d, 32, "plastic", "Plastic", 100, 0.0, 3, "The sea's last gift.")
+    item(mut d, 33, "rubber", "Rubber", 100, 0.0, 3, "Seals, gaskets, boots.")
+    item(mut d, 34, "sulfur", "Sulfur", 100, 0.0, 3, "Yellow and rude.")
+    item(mut d, 35, "battery", "Battery", 100, 0.0, 3, "A quiet kind of spring.")
+    item(mut d, 36, "carbon_fiber", "Carbon Fibre", 100, 0.0, 3, "Plastic, burned with care.")
+    item(mut d, 37, "composite", "Composite Panel", 100, 0.0, 3, "Stiffer than it has any right to be.")
+    item(mut d, 38, "aerogel", "Aerogel", 100, 0.0, 3, "Solid smoke. Holds the cold in.")
+    item(mut d, 39, "heat_tile", "Heat Tile", 100, 0.0, 3, "For going through things quickly.")
+    item(mut d, 40, "superalloy", "Superalloy", 100, 0.0, 3, "Survives inside a flame.")
+    item(mut d, 41, "solid_fuel", "Solid Fuel", 100, 12.0, 3, "Three coals in a tin.")
+    item(mut d, 42, "fuel_rod", "Fuel Rod", 20, 0.0, 3, "Two hundred seconds of a small sun.")
+    item(mut d, 43, "ruby", "Ruby Jewel", 50, 0.0, 4, "Fit in a machine: +25% speed, +40% power.")
+    item(mut d, 44, "sapphire", "Sapphire Jewel", 50, 0.0, 4, "Fit in a machine: -30% power.")
+    item(mut d, 45, "emerald", "Emerald Jewel", 50, 0.0, 4, "Fit in a machine: +5% free output, -5% speed, +40% power.")
+    item(mut d, 46, "ruby2", "Flawless Ruby", 50, 0.0, 4, "+50% speed, +70% power.")
+    item(mut d, 47, "sapphire2", "Flawless Sapphire", 50, 0.0, 4, "-50% power.")
+    item(mut d, 48, "emerald2", "Flawless Emerald", 50, 0.0, 4, "+10% free output, -10% speed, +80% power.")
+    item(mut d, 49, "dial_red", "Red Dial", 200, 0.0, 6, "The first complete thought. Observatories read dials to learn.")
+    item(mut d, 50, "dial_green", "Green Dial", 200, 0.0, 6, "Motion and decision, together.")
+    item(mut d, 51, "dial_blue", "Blue Dial", 200, 0.0, 6, "Chemistry with a second hand.")
+    item(mut d, 52, "dial_amber", "Amber Dial", 200, 0.0, 6, "Stored power, measured.")
+    item(mut d, 53, "dial_violet", "Violet Dial", 200, 0.0, 6, "Precision past what eyes can check.")
+    item(mut d, 54, "dial_white", "White Dial", 200, 0.0, 6, "Built to read the same in any gravity.")
+    item(mut d, 55, "dial_black", "Black Dial", 200, 0.0, 6, "Moon-glass. The hands run slightly backwards.")
+    item(mut d, 56, "thruster", "Thruster", 20, 0.0, 7, "One bell. The Ark needs many.")
+    item(mut d, 57, "turbopump", "Turbopump", 20, 0.0, 7, "Drinks a swimming pool a minute.")
+    item(mut d, 58, "astrolabe", "Astrolabe", 20, 0.0, 7, "Knows where up will be.")
+    item(mut d, 59, "hull_section", "Hull Section", 20, 0.0, 7, "Inside on one side, nothing on the other.")
+    item(mut d, 60, "life_support", "Life Support", 20, 0.0, 7, "Breathes for you.")
+    item(mut d, 61, "cryotank", "Cryotank", 20, 0.0, 7, "Keeps the cold cold.")
+    item(mut d, 62, "propellant", "Propellant", 50, 0.0, 7, "Hydrogen and oxygen, kept apart until the last moment.")
+    item(mut d, 63, "seed_vault", "Seed Vault", 10, 0.0, 7, "A forest, folded.")
+    item(mut d, 64, "cryo_pod", "Cryo Pod", 10, 0.0, 7, "Close your eyes here. Open them there.")
+    item(mut d, 65, "reactor_core", "Reactor Core", 5, 0.0, 7, "The mainspring of the Ark.")
+    item(mut d, 66, "heat_shield", "Heat Shield", 20, 0.0, 7, "Burns so that you do not.")
+    item(mut d, 67, "memory_core", "Memory Core", 20, 0.0, 7, "Salvaged from a wreck. Someone once knew a better way to do this.")
+}
+
+fn load_kinds(mut d: Db) {
+    let k = blank_kind(0)
+    kind(mut d, 100, "belt1", "Brass Belt", 11, C_BELT, Kind { speed: 8.0, ..k }, "Carries 15 items a second in two lanes.")
+    kind(mut d, 101, "belt2", "Oxide Belt", 11, C_BELT, Kind { speed: 16.0, ..k }, "Carries 30 items a second.")
+    kind(mut d, 102, "belt3", "Blued Belt", 11, C_BELT, Kind { speed: 24.0, ..k }, "Carries 45 items a second.")
+    kind(mut d, 103, "tunnel1", "Brass Tunnel", 11, C_TUNNEL, Kind { speed: 8.0, size: 5, ..k }, "Place an entrance and an exit up to 5 tiles apart. Belts pass over the gap.")
+    kind(mut d, 104, "tunnel2", "Oxide Tunnel", 11, C_TUNNEL, Kind { speed: 16.0, size: 7, ..k }, "Runs up to 7 tiles underground.")
+    kind(mut d, 105, "tunnel3", "Blued Tunnel", 11, C_TUNNEL, Kind { speed: 24.0, size: 9, ..k }, "Runs up to 9 tiles underground.")
+    kind(mut d, 106, "splitter", "Splitter", 11, C_SPLIT, Kind { speed: 24.0, ..k }, "One belt in, shared between every belt that leads away. Set a filter to send one item forward and the rest aside.")
+    kind(mut d, 107, "inserter_burner", "Clockwork Inserter", 11, C_INS, Kind { speed: 50.0, size: 1, ..k }, "Winds itself. Slow, but it needs no fuel and no power.")
+    kind(mut d, 108, "inserter", "Inserter", 11, C_INS, Kind { kw: 13.0, speed: 36.0, size: 1, ..k }, "Picks up behind, puts down in front.")
+    kind(mut d, 109, "inserter_long", "Long Inserter", 11, C_INS, Kind { kw: 18.0, speed: 25.0, size: 2, ..k }, "Reaches over a tile.")
+    kind(mut d, 110, "inserter_fast", "Fast Inserter", 11, C_INS, Kind { kw: 46.0, speed: 13.0, size: 1, ..k }, "Nearly three times the pace. Takes a filter.")
+    kind(mut d, 111, "inserter_stack", "Stack Inserter", 11, C_INS, Kind { kw: 130.0, speed: 13.0, size: 1, ..k }, "Moves armfuls. Upgraded by research.")
+    kind(mut d, 112, "chest_wood", "Driftwood Crate", 11, C_CHEST, Kind { size: 16, ..k }, "16 stacks.")
+    kind(mut d, 113, "chest_iron", "Iron Chest", 11, C_CHEST, Kind { size: 32, ..k }, "32 stacks.")
+    kind(mut d, 114, "chest_steel", "Steel Vault", 11, C_CHEST, Kind { size: 48, ..k }, "48 stacks.")
+    kind(mut d, 115, "chest_supply", "Supply Chest", 11, C_CHEST, Kind { size: 48, ..k }, "Drones may take anything from here.")
+    kind(mut d, 116, "chest_demand", "Demand Chest", 11, C_CHEST, Kind { size: 48, ..k }, "Choose an item. Drones keep this chest stocked with it.")
+    kind(mut d, 117, "drone_port", "Drone Port", 33, C_PORT, Kind { kw: 120.0, size: 28, ..k }, "Home for couriers. Serves supply and demand chests within 28 tiles.")
+    item(mut d, 118, "drone", "Courier Drone", 50, 0.0, 3, "Put these in a drone port.")
+    kind(mut d, 119, "burner_drill", "Burner Drill", 22, C_DRILL, Kind { kw: 150.0, speed: 0.25, size: 0, burner: true, ..k }, "Digs what it sits on. Drops it out of the front, so aim it at a belt, a chest or a furnace.")
+    kind(mut d, 120, "drill", "Drill", 33, C_DRILL, Kind { kw: 90.0, speed: 0.5, slots: 2, size: 1, ..k }, "Digs a 5 by 5 area. Richer ground, faster digging.")
+    kind(mut d, 121, "deep_drill", "Deep Drill", 55, C_DRILL, Kind { kw: 450.0, speed: 2.5, slots: 4, size: 2, ..k }, "Digs a 9 by 9 area down to the mantle.")
+    kind(mut d, 122, "pumpjack", "Pumpjack", 33, C_PUMPJACK, Kind { kw: 90.0, speed: 10.0, slots: 2, ..k }, "Sits on a seep and lifts crude oil.")
+    kind(mut d, 123, "furnace_stone", "Stone Furnace", 22, C_CRAFT, Kind { kw: 90.0, speed: 1.0, cats: R_FURN, burner: true, ..k }, "Smelts whatever you feed it. Needs fuel.")
+    kind(mut d, 124, "furnace_steel", "Steel Furnace", 22, C_CRAFT, Kind { kw: 90.0, speed: 2.0, cats: R_FURN, burner: true, ..k }, "Twice the heat for the same fuel.")
+    kind(mut d, 125, "furnace_arc", "Arc Furnace", 33, C_CRAFT, Kind { kw: 180.0, speed: 2.0, cats: R_FURN | R_ARC, slots: 2, ..k }, "Runs on lightning. The only furnace hot enough for titanium.")
+    kind(mut d, 126, "assembler1", "Assembler", 33, C_CRAFT, Kind { kw: 75.0, speed: 0.5, cats: R_ASM, ..k }, "Choose a recipe and feed it parts.")
+    kind(mut d, 127, "assembler2", "Fine Assembler", 33, C_CRAFT, Kind { kw: 150.0, speed: 0.75, cats: R_ASM | R_ASMF, slots: 2, ..k }, "Half again as fast. Takes one fluid.")
+    kind(mut d, 128, "assembler3", "Grand Assembler", 33, C_CRAFT, Kind { kw: 375.0, speed: 1.25, cats: R_ASM | R_ASMF, slots: 4, ..k }, "A small orchestra.")
+    kind(mut d, 129, "chem_plant", "Chemical Plant", 33, C_CRAFT, Kind { kw: 210.0, speed: 1.0, cats: R_CHEM, slots: 3, ..k }, "Fluids in at the back, out at the front.")
+    kind(mut d, 130, "refinery", "Refinery", 55, C_CRAFT, Kind { kw: 420.0, speed: 1.0, cats: R_REFINE, slots: 3, ..k }, "Takes crude apart.")
+    kind(mut d, 131, "centrifuge", "Centrifuge", 33, C_CRAFT, Kind { kw: 350.0, speed: 1.0, cats: R_CENT, slots: 2, ..k }, "Patience at forty thousand turns a minute.")
+    kind(mut d, 132, "liquefier", "Liquefier", 33, C_CRAFT, Kind { kw: 400.0, speed: 1.0, cats: R_LIQ, slots: 2, ..k }, "Splits water, then chills it until it pours.")
+    kind(mut d, 133, "autoclave", "Autoclave", 33, C_CRAFT, Kind { kw: 300.0, speed: 1.0, cats: R_AUTO, slots: 3, ..k }, "Heat, pressure, jewels.")
+    kind(mut d, 134, "lab", "Observatory", 33, C_LAB, Kind { kw: 60.0, speed: 1.0, slots: 2, ..k }, "Reads dials and turns them into knowledge. Observatories pass dials on through inserters.")
+    kind(mut d, 135, "pump", "Tide Pump", 11, C_PUMP, Kind { speed: 1200.0, ..k }, "Place on the edge of a brine pool. One pump is enough for a whole power station.")
+    kind(mut d, 136, "pipe", "Pipe", 11, C_PIPE, Kind { size: 100, ..k }, "Joins every pipe and fitting beside it. One fluid per network.")
+    kind(mut d, 137, "pipe_tunnel", "Pipe Tunnel", 11, C_PTUN, Kind { size: 10, ..k }, "Place two facing apart, up to 10 tiles.")
+    kind(mut d, 138, "tank", "Tank", 33, C_TANK, Kind { size: 25000, ..k }, "Holds 25,000.")
+    kind(mut d, 139, "boiler", "Boiler", 32, C_BOILER, Kind { kw: 1800.0, burner: true, ..k }, "Fuel and seawater in, steam out. Feeds two engines.")
+    kind(mut d, 140, "engine", "Steam Engine", 35, C_ENGINE, Kind { speed: 900.0, ..k }, "900 kW. Steam passes through to the next one.")
+    kind(mut d, 141, "solar", "Solar Panel", 33, C_SOLAR, Kind { speed: 60.0, ..k }, "60 kW at noon. Nothing at midnight.")
+    kind(mut d, 142, "accumulator", "Accumulator", 22, C_ACCU, Kind { speed: 300.0, size: 5, ..k }, "Holds 5 MJ. Takes in spare power and gives it back.")
+    kind(mut d, 143, "reactor", "Reactor", 55, C_REACTOR, Kind { speed: 40000.0, ..k }, "40 MW from fuel rods and seawater.")
+    kind(mut d, 144, "pole_small", "Driftwood Pole", 11, C_POLE, Kind { size: 7, speed: 2.0, ..k }, "Reaches 7 tiles, powers 5 by 5.")
+    kind(mut d, 145, "pole_medium", "Steel Pole", 11, C_POLE, Kind { size: 9, speed: 3.0, ..k }, "Reaches 9 tiles, powers 7 by 7.")
+    kind(mut d, 146, "substation", "Substation", 22, C_POLE, Kind { size: 18, speed: 8.0, ..k }, "Reaches 18 tiles, powers 18 by 18.")
+    kind(mut d, 147, "metronome", "Metronome", 33, C_BEACON, Kind { kw: 480.0, size: 4, slots: 2, ..k }, "Every machine within 4 tiles keeps its beat: +30% speed, plus half of any jewels fitted here.")
+    kind(mut d, 148, "moon_catcher", "Moon Catcher", 55, C_CATCHER, Kind { kw: 1500.0, speed: 0.1, slots: 2, ..k }, "Calls the Moon down a pebble at a time.")
+    kind(mut d, 149, "lamp", "Lamp", 11, C_LAMP, Kind { kw: 5.0, ..k }, "For the long nights.")
+    kind(mut d, 150, "cradle", "The Cradle", 99, C_CRADLE, k, "The Ark is built here. Hand it parts, or feed it with inserters.")
+}
+
+fn load_recipes(mut d: Db) {
+    d.recipes.push(Recipe { id: 0, cat: 0, secs: 1.0, in_id: [0; 6], in_n: [0; 6], nin: 0, out_id: [0; 3], out_n: [0; 3], nout: 0
+        fin_id: [0; 2], fin_n: [0.0; 2], nfin: 0, fout_id: [0; 3], fout_n: [0.0; 3], nfout: 0, start: false, alt: false })
+    d.rtext.push(RecipeText { key: "none", name: "None" })
+    // Smelting. Furnaces pick single-ingredient recipes by themselves.
+    recipe(mut d, "iron_plate", R_FURN, 3.2, "iron_ore:1", "iron_plate:1", 1, "")
+    recipe(mut d, "copper_plate", R_FURN, 3.2, "copper_ore:1", "copper_plate:1", 1, "")
+    recipe(mut d, "brick", R_FURN, 3.2, "stone:2", "brick:1", 1, "")
+    recipe(mut d, "steel", R_FURN, 16.0, "iron_plate:5", "steel:1", 0, "")
+    recipe(mut d, "glass", R_FURN, 3.2, "quartz:2", "glass:1", 0, "")
+    recipe(mut d, "silicon", R_FURN, 6.4, "quartz:2 coal:1", "silicon:1", 0, "")
+    recipe(mut d, "aluminium", R_FURN, 6.4, "bauxite:2 coal:1", "aluminium:1", 0, "")
+    recipe(mut d, "titanium", R_ARC, 12.0, "rutile:2 coal:1", "titanium:1", 0, "")
+    recipe(mut d, "superalloy", R_ARC, 20.0, "titanium:2 steel:2 aluminium:1", "superalloy:1", 0, "")
+    // Parts.
+    recipe(mut d, "gear", R_ASM, 0.5, "iron_plate:2", "gear:1", 1, "")
+    recipe(mut d, "copper_wire", R_ASM, 0.5, "copper_plate:1", "copper_wire:2", 1, "")
+    recipe(mut d, "iron_rod", R_ASM, 0.5, "iron_plate:1", "iron_rod:2", 1, "")
+    recipe(mut d, "circuit", R_ASM, 0.5, "iron_plate:1 copper_wire:3", "circuit:1", 1, "")
+    recipe(mut d, "motor", R_ASM, 3.0, "gear:2 iron_rod:1 copper_wire:3", "motor:1", 0, "")
+    recipe(mut d, "spring", R_ASM, 1.0, "steel:1", "spring:2", 0, "")
+    recipe(mut d, "bearing", R_ASM, 2.0, "steel:1 gear:1", "bearing:2", 0, "")
+    recipe(mut d, "frame", R_ASM, 3.0, "steel:2 iron_rod:4", "frame:1", 0, "")
+    recipe(mut d, "concrete", R_ASM, 5.0, "stone:5 iron_rod:1", "concrete:5", 0, "")
+    recipe(mut d, "adv_circuit", R_ASM, 6.0, "circuit:2 plastic:2 copper_wire:4", "adv_circuit:1", 0, "")
+    recipe(mut d, "processor", R_ASMF, 10.0, "circuit:12 adv_circuit:2 silicon:2 ~acid:5", "processor:1", 0, "")
+    recipe(mut d, "chronochip", R_ASM, 15.0, "processor:2 moonshard:1 battery:1 spring:2", "chronochip:1", 0, "")
+    // Chemistry.
+    recipe(mut d, "crude_basic", R_REFINE, 5.0, "~crude:100", "~naphtha:45 ~residue:40", 0, "Simple Distillation")
+    recipe(mut d, "crude_adv", R_REFINE, 5.0, "~crude:100 ~seawater:50", "~naphtha:80 ~residue:30 ~hydrogen:20", 0, "Deep Distillation")
+    recipe(mut d, "cracking", R_CHEM, 2.0, "~residue:40 ~seawater:30", "~naphtha:30", 0, "Residue Cracking")
+    recipe(mut d, "plastic", R_CHEM, 1.0, "coal:1 ~naphtha:20", "plastic:2", 0, "")
+    recipe(mut d, "sulfur", R_CHEM, 1.0, "~naphtha:30 ~seawater:30", "sulfur:2", 0, "")
+    recipe(mut d, "acid", R_CHEM, 1.0, "sulfur:5 iron_plate:1 ~seawater:100", "~acid:50", 0, "Acid")
+    recipe(mut d, "rubber", R_CHEM, 2.0, "coal:1 ~residue:20", "rubber:2", 0, "")
+    recipe(mut d, "lubricant", R_CHEM, 1.0, "~residue:10", "~lubricant:10", 0, "Lubricant")
+    recipe(mut d, "lithium", R_CHEM, 4.0, "stone:1 ~seawater:200", "lithium:1", 0, "")
+    recipe(mut d, "battery", R_CHEM, 4.0, "lithium:1 iron_plate:1 copper_plate:1 ~acid:20", "battery:1", 0, "")
+    recipe(mut d, "solid_fuel", R_CHEM, 2.0, "~naphtha:20", "solid_fuel:1", 0, "")
+    recipe(mut d, "aerogel", R_CHEM, 5.0, "silicon:2 ~naphtha:20", "aerogel:1", 0, "")
+    recipe(mut d, "electrolysis", R_LIQ, 2.0, "~seawater:100", "~hydrogen:60 ~oxygen:30", 0, "Electrolysis")
+    recipe(mut d, "propellant", R_LIQ, 12.0, "aluminium:2 solid_fuel:2 ~hydrogen:60 ~oxygen:30", "propellant:1", 0, "")
+    recipe(mut d, "carbon_fiber", R_AUTO, 6.0, "plastic:2 coal:4", "carbon_fiber:2", 0, "")
+    recipe(mut d, "composite", R_AUTO, 8.0, "carbon_fiber:4 rubber:2 titanium:1", "composite:1", 0, "")
+    recipe(mut d, "heat_tile", R_AUTO, 8.0, "aerogel:1 brick:4 silicon:2", "heat_tile:1", 0, "")
+    recipe(mut d, "ruby", R_AUTO, 15.0, "aluminium:4 quartz:5 adv_circuit:2", "ruby:1", 0, "")
+    recipe(mut d, "sapphire", R_AUTO, 15.0, "aluminium:4 glass:5 adv_circuit:2", "sapphire:1", 0, "")
+    recipe(mut d, "emerald", R_AUTO, 15.0, "aluminium:4 silicon:4 adv_circuit:2", "emerald:1", 0, "")
+    recipe(mut d, "ruby2", R_AUTO, 40.0, "ruby:4 moonshard:4 processor:2", "ruby2:1", 0, "")
+    recipe(mut d, "sapphire2", R_AUTO, 40.0, "sapphire:4 moonshard:4 processor:2", "sapphire2:1", 0, "")
+    recipe(mut d, "emerald2", R_AUTO, 40.0, "emerald:4 moonshard:4 processor:2", "emerald2:1", 0, "")
+    recipe(mut d, "fuel_rod", R_CENT, 30.0, "uranium_ore:20 aluminium:2", "fuel_rod:1", 0, "")
+    // Dials.
+    recipe(mut d, "dial_red", R_ASM, 5.0, "copper_plate:1 gear:1", "dial_red:1", 1, "")
+    recipe(mut d, "dial_green", R_ASM, 6.0, "motor:1 circuit:1", "dial_green:1", 0, "")
+    recipe(mut d, "dial_blue", R_ASM, 24.0, "adv_circuit:3 bearing:2 glass:2 sulfur:1", "dial_blue:2", 0, "")
+    recipe(mut d, "dial_amber", R_ASM, 20.0, "battery:2 frame:1 aluminium:3", "dial_amber:2", 0, "")
+    recipe(mut d, "dial_violet", R_ASM, 21.0, "processor:1 composite:1 spring:4", "dial_violet:2", 0, "")
+    recipe(mut d, "dial_white", R_ASM, 30.0, "chronochip:1 superalloy:1 heat_tile:2", "dial_white:3", 0, "")
+    recipe(mut d, "dial_black", R_ASM, 40.0, "astrolabe:1 fuel_rod:1 moonshard:6", "dial_black:6", 0, "")
+    // Ark parts.
+    recipe(mut d, "cryotank", R_ASM, 15.0, "aluminium:8 steel:6 aerogel:4", "cryotank:1", 0, "")
+    recipe(mut d, "turbopump", R_ASMF, 15.0, "bearing:8 motor:4 titanium:4 ~lubricant:20", "turbopump:1", 0, "")
+    recipe(mut d, "thruster", R_ASM, 25.0, "superalloy:4 turbopump:1 heat_tile:4 pipe:10", "thruster:1", 0, "")
+    recipe(mut d, "hull_section", R_ASM, 15.0, "aluminium:10 frame:4 composite:2", "hull_section:1", 0, "")
+    recipe(mut d, "heat_shield", R_ASM, 20.0, "heat_tile:6 composite:2 titanium:4", "heat_shield:1", 0, "")
+    recipe(mut d, "astrolabe", R_ASM, 20.0, "chronochip:1 glass:4 spring:4 processor:2", "astrolabe:1", 0, "")
+    recipe(mut d, "life_support", R_ASM, 20.0, "pipe:8 motor:2 adv_circuit:5 rubber:4 battery:2", "life_support:1", 0, "")
+    recipe(mut d, "seed_vault", R_ASM, 40.0, "driftwood:20 glass:20 hull_section:1 life_support:1", "seed_vault:1", 0, "")
+    recipe(mut d, "cryo_pod", R_ASM, 30.0, "glass:10 life_support:1 processor:4 battery:4", "cryo_pod:1", 0, "")
+    recipe(mut d, "reactor_core", R_ASM, 60.0, "fuel_rod:10 superalloy:20 heat_shield:2 processor:20", "reactor_core:1", 0, "")
+    // Buildings.
+    recipe(mut d, "belt1", R_ASM, 0.5, "gear:1 iron_plate:1", "belt1:2", 1, "")
+    recipe(mut d, "belt2", R_ASM, 0.5, "gear:5 belt1:1", "belt2:1", 0, "")
+    recipe(mut d, "belt3", R_ASMF, 0.5, "bearing:4 belt2:1 ~lubricant:10", "belt3:1", 0, "")
+    recipe(mut d, "tunnel1", R_ASM, 1.0, "iron_plate:10 belt1:5", "tunnel1:2", 0, "")
+    recipe(mut d, "tunnel2", R_ASM, 2.0, "gear:30 tunnel1:2", "tunnel2:2", 0, "")
+    recipe(mut d, "tunnel3", R_ASMF, 2.0, "bearing:20 tunnel2:2 ~lubricant:40", "tunnel3:2", 0, "")
+    recipe(mut d, "splitter", R_ASM, 1.0, "circuit:3 iron_plate:4 belt1:3", "splitter:1", 0, "")
+    recipe(mut d, "inserter_burner", R_ASM, 0.5, "iron_plate:1 gear:1", "inserter_burner:1", 1, "")
+    recipe(mut d, "inserter", R_ASM, 0.5, "circuit:1 gear:1 iron_plate:1", "inserter:1", 1, "")
+    recipe(mut d, "inserter_long", R_ASM, 0.5, "inserter:1 gear:1 iron_rod:2", "inserter_long:1", 0, "")
+    recipe(mut d, "inserter_fast", R_ASM, 0.5, "inserter:1 circuit:2 motor:1", "inserter_fast:1", 0, "")
+    recipe(mut d, "inserter_stack", R_ASM, 1.0, "inserter_fast:1 adv_circuit:1 bearing:4 frame:1", "inserter_stack:1", 0, "")
+    recipe(mut d, "chest_wood", R_ASM, 0.5, "driftwood:4", "chest_wood:1", 1, "")
+    recipe(mut d, "chest_iron", R_ASM, 0.5, "iron_plate:8", "chest_iron:1", 0, "")
+    recipe(mut d, "chest_steel", R_ASM, 0.5, "steel:8", "chest_steel:1", 0, "")
+    recipe(mut d, "chest_supply", R_ASM, 1.0, "chest_steel:1 adv_circuit:1 circuit:3", "chest_supply:1", 0, "")
+    recipe(mut d, "chest_demand", R_ASM, 1.0, "chest_steel:1 adv_circuit:1 circuit:3", "chest_demand:1", 0, "")
+    recipe(mut d, "drone_port", R_ASM, 10.0, "frame:10 adv_circuit:20 battery:10 concrete:20", "drone_port:1", 0, "")
+    recipe(mut d, "drone", R_ASM, 5.0, "motor:4 battery:2 adv_circuit:2 aluminium:2", "drone:1", 0, "")
+    recipe(mut d, "burner_drill", R_ASM, 2.0, "gear:3 furnace_stone:1 iron_plate:3", "burner_drill:1", 1, "")
+    recipe(mut d, "drill", R_ASM, 2.0, "circuit:3 gear:5 iron_plate:10", "drill:1", 0, "")
+    recipe(mut d, "deep_drill", R_ASM, 10.0, "drill:4 titanium:20 bearing:20 processor:2", "deep_drill:1", 0, "")
+    recipe(mut d, "pumpjack", R_ASM, 5.0, "steel:5 gear:10 circuit:5 pipe:10", "pumpjack:1", 0, "")
+    recipe(mut d, "furnace_stone", R_ASM, 0.5, "stone:5", "furnace_stone:1", 1, "")
+    recipe(mut d, "furnace_steel", R_ASM, 3.0, "steel:6 brick:10", "furnace_steel:1", 0, "")
+    recipe(mut d, "furnace_arc", R_ASM, 5.0, "steel:10 adv_circuit:5 brick:10 glass:5", "furnace_arc:1", 0, "")
+    recipe(mut d, "assembler1", R_ASM, 0.5, "circuit:3 gear:5 iron_plate:9", "assembler1:1", 0, "")
+    recipe(mut d, "assembler2", R_ASM, 0.5, "assembler1:1 motor:3 circuit:3 steel:2", "assembler2:1", 0, "")
+    recipe(mut d, "assembler3", R_ASM, 2.0, "assembler2:2 processor:2 bearing:10 aluminium:5", "assembler3:1", 0, "")
+    recipe(mut d, "chem_plant", R_ASM, 5.0, "steel:5 gear:5 circuit:5 pipe:5", "chem_plant:1", 0, "")
+    recipe(mut d, "refinery", R_ASM, 8.0, "steel:15 gear:10 circuit:10 pipe:10 brick:10", "refinery:1", 0, "")
+    recipe(mut d, "centrifuge", R_ASM, 8.0, "steel:30 titanium:10 bearing:20 processor:4 concrete:50", "centrifuge:1", 0, "")
+    recipe(mut d, "liquefier", R_ASM, 8.0, "steel:10 aluminium:20 adv_circuit:10 pipe:20 aerogel:5", "liquefier:1", 0, "")
+    recipe(mut d, "autoclave", R_ASM, 8.0, "steel:20 brick:20 adv_circuit:5 pipe:10 aluminium:10", "autoclave:1", 0, "")
+    recipe(mut d, "lab", R_ASM, 2.0, "gear:10 circuit:10 belt1:4", "lab:1", 1, "")
+    recipe(mut d, "pump", R_ASM, 0.5, "circuit:2 pipe:1 gear:1", "pump:1", 1, "")
+    recipe(mut d, "pipe", R_ASM, 0.5, "iron_plate:1", "pipe:1", 1, "")
+    recipe(mut d, "pipe_tunnel", R_ASM, 0.5, "pipe:10 iron_plate:5", "pipe_tunnel:2", 1, "")
+    recipe(mut d, "tank", R_ASM, 3.0, "iron_plate:20 steel:5", "tank:1", 0, "")
+    recipe(mut d, "boiler", R_ASM, 0.5, "furnace_stone:1 pipe:4", "boiler:1", 1, "")
+    recipe(mut d, "engine", R_ASM, 0.5, "gear:8 iron_plate:10 pipe:5", "engine:1", 1, "")
+    recipe(mut d, "solar", R_ASM, 10.0, "silicon:5 circuit:10 steel:4 glass:4", "solar:1", 0, "")
+    recipe(mut d, "accumulator", R_ASM, 10.0, "battery:5 iron_plate:4", "accumulator:1", 0, "")
+    recipe(mut d, "reactor", R_ASM, 20.0, "concrete:300 steel:200 superalloy:20 processor:20 pipe:50", "reactor:1", 0, "")
+    recipe(mut d, "pole_small", R_ASM, 0.5, "driftwood:1 copper_wire:2", "pole_small:2", 1, "")
+    recipe(mut d, "pole_medium", R_ASM, 0.5, "steel:2 iron_rod:4 copper_plate:2", "pole_medium:1", 0, "")
+    recipe(mut d, "substation", R_ASM, 0.5, "steel:10 adv_circuit:5 copper_plate:5", "substation:1", 0, "")
+    recipe(mut d, "metronome", R_ASM, 15.0, "processor:5 spring:20 adv_circuit:10 frame:5", "metronome:1", 0, "")
+    recipe(mut d, "moon_catcher", R_ASM, 20.0, "titanium:40 processor:10 battery:20 concrete:100 copper_wire:200", "moon_catcher:1", 0, "")
+    recipe(mut d, "lamp", R_ASM, 0.5, "circuit:1 copper_wire:3 iron_plate:1", "lamp:1", 0, "")
+    recipe(mut d, "cradle", R_ASM, 10.0, "concrete:100 frame:20 motor:10", "cradle:1", 0, "")
+    // Alternates: each trades one scarcity for another.
+    recipe(mut d, "alt_iron", R_FURN, 3.2, "iron_ore:2 coal:1", "iron_plate:3", 2, "Coke Iron")
+    recipe(mut d, "alt_copper", R_FURN, 6.4, "copper_ore:3 iron_ore:1", "copper_plate:4", 2, "Fluxed Copper")
+    recipe(mut d, "alt_steel", R_FURN, 12.0, "iron_ore:4 coal:4", "steel:1", 2, "Direct-Cast Steel")
+    recipe(mut d, "alt_gear", R_ASM, 2.0, "steel:1", "gear:5", 2, "Stamped Steel Gears")
+    recipe(mut d, "alt_wire", R_ASM, 2.0, "copper_plate:2 rubber:1", "copper_wire:12", 2, "Sheathed Wire")
+    recipe(mut d, "alt_rod", R_ASM, 1.0, "steel:1", "iron_rod:12", 2, "Steel Rods")
+    recipe(mut d, "alt_circuit", R_ASM, 4.0, "copper_wire:8 silicon:1", "circuit:6", 2, "Etched Circuits")
+    recipe(mut d, "alt_motor", R_ASM, 6.0, "bearing:1 copper_wire:4 iron_plate:1", "motor:2", 2, "Bearing Motor")
+    recipe(mut d, "alt_bearing", R_ASM, 4.0, "steel:1 glass:1", "bearing:5", 2, "Glass-Race Bearings")
+    recipe(mut d, "alt_frame", R_ASM, 6.0, "aluminium:4 iron_rod:4", "frame:2", 2, "Aluminium Frame")
+    recipe(mut d, "alt_concrete", R_ASM, 5.0, "brick:2 stone:6", "concrete:12", 2, "Hydraulic Concrete")
+    recipe(mut d, "alt_adv", R_ASM, 8.0, "circuit:3 glass:2 plastic:1", "adv_circuit:2", 2, "Glass-Board Circuits")
+    recipe(mut d, "alt_processor", R_ASMF, 12.0, "adv_circuit:4 silicon:4 ~acid:10", "processor:2", 2, "Stacked Processor")
+    recipe(mut d, "alt_plastic", R_CHEM, 4.0, "driftwood:2 coal:1 ~residue:20", "plastic:4", 2, "Kelp Polymer")
+    recipe(mut d, "alt_battery", R_CHEM, 4.0, "sulfur:4 aluminium:1 copper_plate:2 ~seawater:50", "battery:2", 2, "Seawater Cell")
+    recipe(mut d, "alt_silicon", R_FURN, 9.6, "quartz:3 driftwood:1", "silicon:3", 2, "Charcoal Silicon")
+    recipe(mut d, "alt_aluminium", R_ARC, 8.0, "bauxite:3 lithium:1", "aluminium:4", 2, "Lithium-Bath Aluminium")
+    recipe(mut d, "alt_titanium", R_ARC, 14.0, "rutile:3 aluminium:1", "titanium:3", 2, "Thermite Titanium")
+    recipe(mut d, "alt_fiber", R_AUTO, 8.0, "coal:6 rubber:1", "carbon_fiber:4", 2, "Pitch Fibre")
+    recipe(mut d, "alt_composite", R_AUTO, 10.0, "carbon_fiber:3 aluminium:2 plastic:2", "composite:2", 2, "Laminated Panel")
+    recipe(mut d, "alt_aerogel", R_CHEM, 8.0, "glass:3 ~hydrogen:20", "aerogel:2", 2, "Hydrogen Aerogel")
+    recipe(mut d, "alt_superalloy", R_ARC, 24.0, "titanium:3 moonshard:1 aluminium:3", "superalloy:3", 2, "Lunar Superalloy")
+    recipe(mut d, "alt_red", R_ASM, 10.0, "copper_wire:4 iron_rod:2 brick:1", "dial_red:3", 2, "Ceramic Red Dial")
+    recipe(mut d, "alt_green", R_ASM, 12.0, "motor:1 circuit:2 glass:1", "dial_green:3", 2, "Glass Green Dial")
+    recipe(mut d, "alt_blue", R_ASM, 24.0, "adv_circuit:3 rubber:2 spring:2", "dial_blue:3", 2, "Sprung Blue Dial")
+    recipe(mut d, "alt_fuel", R_CHEM, 4.0, "coal:4 ~residue:10", "solid_fuel:3", 2, "Briquettes")
+}

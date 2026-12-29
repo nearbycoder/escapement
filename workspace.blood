@@ -1,0 +1,2 @@
+/// ESCAPEMENT: a clockwork factory game. The simulation is Blood, compiled to WebAssembly.
+Workspace { members: ["sim"], toolchain: "0.0.24" }

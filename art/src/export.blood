@@ -1,0 +1,185 @@
+/// Writes site/assets/models.bin and models.json from the catalogue.
+namespace bloodshot.escapement
+
+priv struct Tank { verts: std.bytes.Bytes, index: std.bytes.Bytes, vcount: u64 = 0, icount: u64 = 0, counts: Vec<u64> = [], anims: Vec<str> = [], name: str = "", height: f32 = 0.0, note: str = "" }
+
+priv fn byte_of(x: f32) -> u8 { std.f32.clamp(x + 0.5, 0.0, 255.0).to_u8() }
+priv fn i8_of(x: f32) -> u8 {
+    let k = std.f32.clamp(x * 127.0, -127.0, 127.0)
+    let i = (if k < 0.0 { k - 0.5 } else { k + 0.5 }).to_i64()
+    (if i < 0 { i + 256 } else { i }).to_u8()
+}
+priv fn num(x: f32) -> str {
+    let k = (std.f32.abs(x) * 10000.0 + 0.5).to_u64()
+    let frac = "${k % 10000}"
+    while frac.len() < 4 { frac = "0$frac" }
+    let sign = if x < 0.0 && k > 0 { "-" } else { "" }
+    "$sign${k / 10000}.$frac"
+}
+priv fn vec_json(p: bloodshot.V3) -> str { "[${num(p.x)},${num(p.y)},${num(p.z)}]" }
+
+pub fn anim_json(a: Anim) -> str {
+    match a {
+        .Static => "\"anim\":\"static\""
+        .Spin { pivot, axis, rate } => "\"anim\":\"spin\",\"pivot\":${vec_json(pivot)},\"axis\":${vec_json(axis)},\"rate\":${num(rate)}"
+        .Bob { axis, rate, amp } => "\"anim\":\"bob\",\"axis\":${vec_json(axis)},\"rate\":${num(rate)},\"amp\":${num(amp)}"
+        .Swing { pivot, axis, rate, amp } => "\"anim\":\"swing\",\"pivot\":${vec_json(pivot)},\"axis\":${vec_json(axis)},\"rate\":${num(rate)},\"amp\":${num(amp)}"
+        .Aux { pivot, axis, rate } => "\"anim\":\"aux\",\"pivot\":${vec_json(pivot)},\"axis\":${vec_json(axis)},\"rate\":${num(rate)}"
+    }
+}
+
+/// How far occlusion looks, and how finely big faces may be split.
+priv fn reach_of(name: str) -> (f32, f32) {
+    if name.starts_with("item_") { (0.22, 0.5) }
+    else if name.starts_with("ark_") || name == "cradle" { (1.8, 0.7) }
+    else if name.starts_with("belt") || name.starts_with("pipe") || name.starts_with("tunnel") || name == "splitter" { (0.5, 0.9) }
+    else { (1.0, 0.34) }
+}
+
+/// Tiles butt against their neighbours, so shade them as if those were there.
+priv fn neighbours(name: str, mut o: Occluder) {
+    let i = Model.new("n", 1)
+    if name.starts_with("belt_straight") {
+        belt_straight(mut i)
+        for p in i.parts { o.take(p.mesh, at(0.0, 0.0, 1.0)); o.take(p.mesh, at(0.0, 0.0, -1.0)) }
+    }
+    if name.starts_with("belt_curve") {
+        belt_straight(mut i)
+        let s: f32 = if name == "belt_curve_l" { -1.0 } else { 1.0 }
+        for p in i.parts { o.take(p.mesh, at(0.0, 0.0, -1.0)); o.take(p.mesh, at(s, 0.0, 0.0).yaw(PI * 0.5)) }
+    }
+}
+
+pub fn trim(mut m: Model) {
+    // Hidden faces go first, judged only against geometry that never moves.
+    let rock = Occluder {}
+    for p in m.parts { if p.anim is .Static { rock.take(p.mesh, bloodshot.Transform3D {}) } }
+    rock.seal()
+    for i in 0..m.parts.len() {
+        if m.parts[i].mesh.indices.is_empty() { continue }
+        if m.parts[i].anim is .Static { cull(mut m.parts[i], rock) } else {
+            let own = Occluder { ground: false }
+            own.take(m.parts[i].mesh, bloodshot.Transform3D {})
+            own.seal()
+            cull(mut m.parts[i], own)
+        }
+    }
+}
+
+/// Bake a trimmed model part by part, in the order the file stores them.
+pub fn bake(m: Model) -> Vec<Baked> {
+    let (far, shortest) = reach_of(m.name)
+    let still = Occluder {}
+    for p in m.parts { if p.anim is .Static | .Spin { .. } | .Bob { .. } { still.take(p.mesh, bloodshot.Transform3D {}) } }
+    neighbours(m.name, mut still)
+    still.ground = m.name != "drone"
+    still.seal()
+    let out: Vec<Baked> = []
+    for p in m.parts {
+        let own = p.anim is .Aux { .. } | .Swing { .. }
+        let arm = Occluder { ground: false }
+        if own { arm.take(p.mesh, bloodshot.Transform3D {}); arm.seal() }
+        let tile = m.name.starts_with("belt")
+        out.push(if own { bake_part(p, arm, far * 0.6, 1, shortest) } else { bake_part(p, still, far, if tile { 0 } else { 2 }, shortest) })
+    }
+    out
+}
+
+priv fn Tank.model(mut t: Tank, mut m: Model) {
+    trim(mut m)
+    let local = 0u64
+    let baked = bake(m)
+    for pi in 0..m.parts.len() {
+        let p = m.parts[pi]
+        let k = baked[pi]
+        if k.mesh.indices.is_empty() { continue }
+        let ids: Vec<u32> = []
+        for i in 0..k.mesh.positions.len() {
+            let q = k.mesh.positions[i]
+            let n = k.mesh.normals[i]
+            let c = k.inks[i]
+            let ln = k.lanes[i]
+            ids.push(local.to_u32())
+            local += 1
+            t.verts.push_u32_le(std.f32.to_bits(q.x))
+            t.verts.push_u32_le(std.f32.to_bits(q.y))
+            t.verts.push_u32_le(std.f32.to_bits(q.z))
+            t.verts.push_byte(i8_of(n.x))
+            t.verts.push_byte(i8_of(n.y))
+            t.verts.push_byte(i8_of(n.z))
+            t.verts.push_byte(0u8)
+            t.verts.push_byte(c.r())
+            t.verts.push_byte(c.g())
+            t.verts.push_byte(c.b())
+            t.verts.push_byte(byte_of(k.ao[i] * 255.0))
+            t.verts.push_byte(c.metal)
+            t.verts.push_byte(c.rough)
+            t.verts.push_byte(c.glow)
+            t.verts.push_byte(c.tint)
+            t.verts.push_u32_le(std.f32.to_bits(ln.u))
+            t.verts.push_u32_le(std.f32.to_bits(ln.s))
+        }
+        for i in k.mesh.indices { t.index.push_u32_le(ids[i.to_u64()]) }
+        t.icount += k.mesh.indices.len()
+        t.counts.push(k.mesh.indices.len())
+        t.anims.push(anim_json(p.anim))
+    }
+    t.vcount = local
+    t.name = m.name.clone()
+    t.height = m.height()
+}
+
+/// One finished model, ready to append.
+priv fn crate_up(name: str) -> Tank {
+    let t = Tank { verts: std.bytes.Bytes.new(), index: std.bytes.Bytes.new() }
+    let m = make(name, 1)
+    let raw = m.triangles()
+    t.model(mut m)
+    let lo = v(1.0e9, 1.0e9, 1.0e9)
+    let hi = v(-1.0e9, -1.0e9, -1.0e9)
+    for p in m.parts { for q in p.mesh.positions { lo = lo.min(q); hi = hi.max(q) } }
+    t.note = "$name tris=${t.icount / 3} raw=$raw parts=${m.parts.len()} x=${num(lo.x)}..${num(hi.x)} y=${num(lo.y)}..${num(hi.y)} z=${num(lo.z)}..${num(hi.z)}"
+    t
+}
+
+pub fn export_models(dir: str, only: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { bloodshot.Error } {
+    let names: Vec<str> = []
+    for n in catalogue() { if only.is_empty() || n.contains(only) { names.push(n.clone()) } }
+    let crates = std.tasks.par_map(names.view_of()) { n => crate_up(n) }
+    let verts = std.bytes.Bytes.new()
+    let index = std.bytes.Bytes.new()
+    let vcount = 0u64
+    let icount = 0u64
+    let body = ""
+    for t in crates {
+        let parts = ""
+        let start = icount
+        for i in 0..t.counts.len() {
+            let sep = if i == 0 { "" } else { "," }
+            parts.push("$sep{\"ioff\":$start,\"icount\":${t.counts[i]},${t.anims[i]}}")
+            start += t.counts[i]
+        }
+        let sep = if body.is_empty() { "" } else { ",\n" }
+        body.push("$sep  \"${t.name}\":{\"vbase\":$vcount,\"vcount\":${t.vcount},\"height\":${num(t.height)},\"parts\":[$parts]}")
+        verts.push_bytes(t.verts.view_of())
+        index.push_bytes(t.index.view_of())
+        vcount += t.vcount
+        icount += t.icount
+        std.sys.Stdio.eprintln(t.note)
+    }
+    let vb = verts.len()
+    let ib = index.len()
+    let all = Bytes_join(verts, index)
+    let json = "{\"vertexBytes\":$vb,\"indexBytes\":$ib,\"models\":{\n$body\n}}\n"
+    try {
+        std.sys.Fs.write("$dir/models.bin.tmp", all)?
+        std.sys.Fs.write("$dir/models.json.tmp", std.bytes.of_str(json))?
+    } catch { std.sys.IoError { .. } => fail bloodshot.err(bloodshot.ErrorKind.Io, "cannot write models to $dir") }
+    std.sys.Stdio.eprintln("total tris=${icount / 3} vertices=$vcount bytes=${vb + ib}")
+}
+priv fn Bytes_join(a: std.bytes.Bytes, b: std.bytes.Bytes) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(a.len() + b.len())
+    out.push_bytes(a.view_of())
+    out.push_bytes(b.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}

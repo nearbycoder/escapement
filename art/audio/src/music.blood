@@ -1,0 +1,98 @@
+/// The players: how a chord is bowed, a tune is struck, a clock ticks. `loops.blood` has the notes.
+namespace bloodshot.escapement_audio
+
+/// Bow a chord. Two bows overlap inside every chord and the last one leaves over the next, so the
+/// pad breathes without ever running dry at a change.
+fn bow_chord(mut e: bloodshot.Ensemble, s: Song, beat: f64, beats: f64, notes: [f32], level_db: f32) {
+    let sec = 60.0 / s.bpm
+    let len = beats * sec
+    for i in 0..notes.len {
+        let x = i.to_f64()
+        let start = s.at(beat - (0.70 + 0.10 * wobble(beat + x)) / sec)
+        let turn = len * (0.50 + 0.05 * wobble(beat * 0.3 + x * 2.0))
+        let stroke = bloodshot.Swell {
+            start_s: start, crest_s: start + turn * 0.62, end_s: start + turn + len * 0.27, hz: hz(notes[i])
+            level_db: level_db - 1.2 * i.to_f32()
+            pan: (-0.55 + 1.1 * x / std.num.max(notes.len.to_f64() - 1.0, 1.0)).to_f32()
+        }
+        e.bow(stroke)
+        e.bow(bloodshot.Swell { start_s: start + turn - len * 0.20, crest_s: start + turn + len * 0.22, end_s: start + len + 1.9, ..stroke })
+    }
+}
+
+/// A sung or bowed line. Notes overlap slightly, so the phrase stays on one breath.
+fn line_swell(s: Song, beat: f64, n: Note, level_db: f32, pan: f32) -> bloodshot.Swell {
+    let sec = 60.0 / s.bpm
+    let len = n.dur * sec
+    let start = s.at(beat + n.beat - 0.05 / sec)
+    bloodshot.Swell {
+        start_s: start
+        crest_s: start + std.num.min(0.10 + len * 0.22, 0.55)
+        end_s: start + len + 0.32
+        hz: hz(n.midi), level_db, pan
+    }
+}
+
+fn bow_line(mut e: bloodshot.Ensemble, s: Song, beat: f64, notes: [Note], level_db: f32, pan: f32) {
+    for n in notes { e.bow(line_swell(s, beat, n, level_db, pan)) }
+}
+
+fn horn_line(mut e: bloodshot.Ensemble, s: Song, beat: f64, notes: [Note], shift: f32, level_db: f32, pan: f32) {
+    for n in notes {
+        let m = Note { midi: n.midi + shift, ..n }
+        e.brass(line_swell(s, beat, m, level_db, pan), 0.0, 0.06)
+    }
+}
+
+fn bar_line(mut tr: audio.sfx.Track, s: Song, bar: Bar, beat: f64, notes: [Note], shift: f32, vel: f64, pan: f64) {
+    for i in 0..notes.len {
+        let n = notes[i]
+        let b = beat + n.beat
+        // Lean on the long notes; leave the passing ones light.
+        let v = vel * (0.80 + 0.10 * std.num.min(n.dur, 2.0) + 0.05 * wobble(b))
+        strike_bar(mut tr, s.at(b) + 0.004 * (1.0 + wobble(b + 0.7)), bar, n.midi + shift, v, pan)
+    }
+}
+
+/// Broken chords in eighth notes. `cells` picks a chord tone per eighth ('.' rests).
+fn ostinato(mut tr: audio.sfx.Track, s: Song, beat: f64, notes: [f32], cells: str, vel: f64) {
+    for i in 0..cells.len {
+        let ch = cells.byte(i)
+        if ch == '.' { continue }
+        let m = notes[(ch - '0').to_u64()]
+        let b = beat + i.to_f64() * 0.5
+        let accent = if i % 8 == 0 { 1.0 } else if i % 4 == 0 { 0.86 } else if i % 2 == 0 { 0.76 } else { 0.64 }
+        let pan = audio.clamp_f64((m.to_f64() - 62.0) / 24.0, -0.45, 0.45)
+        strike_bar(mut tr, s.at(b) + 0.003 * (1.0 + wobble(b)), Bar.marimba(), m, vel * accent * (1.0 + 0.07 * wobble(b * 1.7)), pan)
+    }
+}
+
+fn new_score(s: Song) -> audio.Score {
+    let sc = audio.Score.new(audio.Groove.straight(s.bpm), audio.Key.major(2u8), s.total_ns())
+    sc.sidechain_pump_db(0.0)
+    sc
+}
+
+/// The tick-tock: two small blocks of boxwood, high then low, struck on the grid.
+fn tick(mut sc: audio.Score, s: Song, beat: f64, high: bool, vel: f32) {
+    sc.modal_hit(audio.ModalSpec {
+        at_ns: ns(s.at(beat)), midi: if high { 81.0 } else { 76.0 }, vel
+        pan: if high { -0.16 } else { 0.16 }
+        material: .Wood, tight: 0.66, bright: 0.16, room: 0.0
+    })
+}
+
+fn bass(mut sc: audio.Score, s: Song, beat: f64, midi: f32, vel: f32) {
+    sc.string_pluck(audio.PluckSpec { room: 0.0, bright: 0.08, damping: 0.36, ..audio.PluckSpec.upright_bass(ns(s.at(beat)), midi, vel) })
+}
+
+/// A rolled harp chord on nylon strings.
+fn harp(mut sc: audio.Score, s: Song, beat: f64, notes: [f32], vel: f32, roll_s: f64) {
+    for i in 0..notes.len {
+        let x = i.to_f64()
+        sc.string_pluck(audio.PluckSpec {
+            at_ns: ns(s.at(beat) + x * roll_s), midi: notes[i], vel: vel * (1.0 - 0.05 * x.to_f32())
+            pan: (-0.3 + 0.18 * x).to_f32(), damping: 0.22, bright: 0.30, pick_pos: 0.36, room: 0.0
+        })
+    }
+}

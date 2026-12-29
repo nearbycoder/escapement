@@ -1,0 +1,291 @@
+/// Notation, tuned bars and stem mixing for the ESCAPEMENT soundtrack.
+/// Everything is synthesised: no recordings, no sample packs.
+namespace bloodshot.escapement_audio
+
+/// One written note, in beats from the start of its phrase.
+@derive(Copy)
+pub struct Note {
+    beat: f64
+    dur: f64
+    midi: f32
+}
+
+/// "F#4" -> 66. An unknown letter traps on the table lookup, so a typo cannot pass silently.
+pub fn pitch(name: str) -> f32 {
+    let table: [i32; 7] = [9i32, 11i32, 0i32, 2i32, 4i32, 5i32, 7i32]
+    let semi = table[(name.byte(0) - 'A').to_u64()]
+    let i: u64 = 1
+    if name.byte(1) == '#' { semi += 1i32; i = 2 }
+    if name.byte(1) == 'b' { semi -= 1i32; i = 2 }
+    let octave = (name.byte(i) - '0').to_i32()
+    ((octave + 1i32) * 12i32 + semi).to_f32()
+}
+
+pub fn hz(midi: f32) -> f64 { audio.midi_to_hz(midi).to_f64() }
+
+/// Space-separated note names, low to high.
+pub fn chord(text: str) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for name in text.split(" ") { out.push(pitch(name)) }
+    out
+}
+
+/// "A4/1 D5/.5 -/2": pitch or rest, then a length in beats. The phrase must fill `beats`.
+pub fn phrase(text: str, beats: f64) -> Vec<Note> {
+    let out: Vec<Note> = []
+    let at: f64 = 0.0
+    for cell in text.split(" ") {
+        let slash = cell.find("/") ?? 0
+        let dur = std.num.parse_f64(cell[slash + 1..cell.len()]) ?? -1000.0
+        if cell.byte(0) != '-' { out.push(Note { beat: at, dur, midi: pitch(cell[0..slash]) }) }
+        at += dur
+    }
+    assert (at - beats).abs() < 0.001
+    out
+}
+
+/// A loop at a fixed tempo. Every event is placed on a track `tail_s` longer than the loop, and
+/// that tail is folded back over the start, so nothing is cut at the seam.
+@derive(Copy)
+pub struct Song {
+    bpm: f64
+    beats: f64
+    tail_s: f64
+}
+
+pub fn Song.loop_s(s: Song) -> f64 { s.beats * 60.0 / s.bpm }
+
+pub fn Song.total_ns(s: Song) -> u64 { ns(s.loop_s() + s.tail_s) }
+
+/// Seconds for a beat. A pickup before beat 0 belongs to the end of the previous pass.
+pub fn Song.at(s: Song, beat: f64) -> f64 {
+    let t = beat * 60.0 / s.bpm
+    if t < 0.0 { t + s.loop_s() } else { t }
+}
+
+pub fn Song.track(s: Song) -> audio.sfx.Track { audio.sfx.Track.new(s.total_ns(), audio.SR) }
+
+pub fn ns(t_s: f64) -> u64 { (std.num.max(t_s, 0.0) * 1_000_000_000.0 + 0.5).to_u64() }
+
+/// Small repeatable irregularity in -1..1, so a phrase breathes the same way in every build.
+pub fn wobble(k: f64) -> f64 { std.f64.sin(k * 12.9898 + 4.1) * 0.6 + std.f64.sin(k * 78.233) * 0.4 }
+
+/// Partials of one struck bar: frequency ratio, level, and ring relative to the fundamental.
+@derive(Copy)
+pub struct Bar {
+    ratio: [f64; 4]
+    level: [f64; 4]
+    ring: [f64; 4]
+    /// T60 of the fundamental at D4, and how many semitones halve it.
+    t60_s: f64
+    halve_st: f64
+    attack_ms: f64
+    /// Level and cutoff of the mallet's contact noise.
+    thud: f64
+    thud_hz: f64
+}
+
+/// Rosewood marimba bar: the undercut arch tunes the partials to 1, 4 and about 10.
+pub fn Bar.marimba() -> Bar {
+    Bar {
+        ratio: [1.0, 3.98, 9.9, 0.0], level: [1.0, 0.16, 0.025, 0.0], ring: [1.0, 0.24, 0.09, 1.0]
+        t60_s: 1.15, halve_st: 15.0, attack_ms: 2.6, thud: 0.10, thud_hz: 520.0
+    }
+}
+
+/// Soft celesta: felt hammers on steel plates over a wooden box.
+pub fn Bar.celesta() -> Bar {
+    Bar {
+        ratio: [1.0, 2.001, 3.01, 5.2], level: [1.0, 0.10, 0.07, 0.012], ring: [1.0, 0.6, 0.35, 0.16]
+        t60_s: 3.4, halve_st: 17.0, attack_ms: 3.4, thud: 0.03, thud_hz: 700.0
+    }
+}
+
+/// Bowed-soft vibraphone for the night: the same tuned bar in metal, with a long ring.
+pub fn Bar.vibes() -> Bar {
+    Bar {
+        ratio: [1.0, 4.0, 10.0, 0.0], level: [1.0, 0.07, 0.006, 0.0], ring: [1.0, 0.45, 0.2, 1.0]
+        t60_s: 6.5, halve_st: 20.0, attack_ms: 6.0, thud: 0.02, thud_hz: 400.0
+    }
+}
+
+/// Strikes a bar. Harder hits are brighter as well as louder, like a yarn mallet.
+pub fn strike_bar(mut tr: audio.sfx.Track, t_s: f64, bar: Bar, midi: f32, vel: f64, pan: f64) {
+    let sr = tr.sample_rate.to_f64()
+    let start = (t_s * sr + 0.5).to_u64()
+    let total = tr.frames()
+    let f0 = hz(midi)
+    let t60 = bar.t60_s * std.f64.pow(2.0, (62.0 - midi.to_f64()) / bar.halve_st)
+    let angle = (audio.clamp_f64(pan, -1.0, 1.0) + 1.0) * 0.25 * std.f64.PI
+    let gl = std.f64.cos(angle)
+    let gr = std.f64.sin(angle)
+    let attack = bar.attack_ms * 0.001 * sr
+    for k in 0..4u64 {
+        let f = f0 * bar.ratio[k]
+        if f < 20.0 || f > 9000.0 { continue }
+        let bright = if k == 0 { 1.0 } else { 0.35 + 0.75 * vel }
+        let amp = vel * bar.level[k] * bright * 0.5
+        let ring_s = t60 * bar.ring[k]
+        let r = std.f64.exp(-6.9078 / (ring_s * sr))
+        let c = std.f64.cos(std.f64.TAU * f / sr) * r
+        let s = std.f64.sin(std.f64.TAU * f / sr) * r
+        let re = amp
+        let im: f64 = 0.0
+        let len = (ring_s * 1.25 * sr).to_u64()
+        let release = len.to_f64() * 0.2
+        for i in 0..len {
+            if start + i >= total { break }
+            let x = i.to_f64()
+            let a = if x < attack { 0.5 - 0.5 * std.f64.cos(std.f64.PI * x / attack) } else { 1.0 }
+            let left = (len - i).to_f64()
+            let z = if left < release { left / release } else { 1.0 }
+            let y = im * a * z
+            let j = (start + i) * 2
+            tr.samples[j] = tr.samples[j] + (y * gl).to_f32()
+            tr.samples[j + 1] = tr.samples[j + 1] + (y * gr).to_f32()
+            let next = re * c - im * s
+            im = re * s + im * c
+            re = next
+        }
+    }
+    puff(mut tr, t_s, bar.thud_hz, 14.0, bar.thud * vel, pan)
+}
+
+/// A short, round burst of low-passed noise: the felt, the dust, the wood fibre.
+pub fn puff(mut tr: audio.sfx.Track, t_s: f64, cutoff_hz: f64, dur_ms: f64, level: f64, pan: f64) {
+    let sr = tr.sample_rate.to_f64()
+    let start = (t_s * sr + 0.5).to_u64()
+    let total = tr.frames()
+    let len = (dur_ms * 0.001 * sr).to_u64()
+    let k = 1.0 - std.f64.exp(-std.f64.TAU * cutoff_hz / sr)
+    // Compensate so the perceived level does not collapse as the cutoff falls.
+    let make = level * std.f64.sqrt(6000.0 / std.num.max(cutoff_hz, 40.0))
+    let angle = (audio.clamp_f64(pan, -1.0, 1.0) + 1.0) * 0.25 * std.f64.PI
+    let gl = std.f64.cos(angle)
+    let gr = std.f64.sin(angle)
+    let a: f64 = 0.0
+    let b: f64 = 0.0
+    for i in 0..len {
+        if start + i >= total { break }
+        let u = i.to_f64() / len.to_f64()
+        let rise = if u < 0.12 { u / 0.12 } else { 1.0 }
+        let env = rise * (1.0 - u) * (1.0 - u) * (1.0 - u)
+        a += k * (tr.white_noise() - a)
+        b += k * (a - b)
+        let y = b * env * make
+        let j = (start + i) * 2
+        tr.samples[j] = tr.samples[j] + (y * gl).to_f32()
+        tr.samples[j + 1] = tr.samples[j + 1] + (y * gr).to_f32()
+    }
+}
+
+/// Dry and reverb-send buses. Each stem is set to a loudness, not to a guessed fader position.
+pub struct Desk {
+    dry: audio.sfx.Track
+    send: audio.sfx.Track
+}
+
+pub fn Desk.new(total_ns: u64) -> Desk {
+    Desk {
+        dry: audio.sfx.Track.new(total_ns, audio.SR)
+        send: audio.sfx.Track.new(total_ns, audio.SR)
+    }
+}
+
+/// Lays a stem at `lufs` integrated loudness, with its reverb send `send_db` relative to that.
+pub fn Desk.lay(mut d: Desk, name: str, stem: audio.Buffer, lufs: f32, send_db: f32)
+    needs { std.sys.Stdio }
+{
+    let m = audio.measure_lufs(stem.samples.view_of(), audio.SR)
+    let was = m.integrated_lufs
+    let gain = lufs - was
+    let peak = m.true_peak_dbtp + gain
+    std.sys.Stdio.eprintln("  stem $name: ${was} LUFS, gain ${gain} dB, peak ${peak} dBTP")
+    assert was > -90.0
+    d.dry.mix_buffer(stem, 0, gain)
+    d.send.mix_buffer(stem, 0, gain + send_db)
+}
+
+/// Adds the hall. The tracks already contain the tail, so the room rings out inside them.
+pub fn Desk.close(move d: Desk, decay_s: f32, return_db: f32) -> audio.sfx.Track {
+    let Desk { dry, send } = move d
+    let wet = bloodshot.run_fdn_interleaved(send.samples.view_of(), audio.SR, bloodshot.AuxReverbConfig {
+        decay_s, predelay_ms: 26.0, damp: 0.66, size: 1.0, early_level: 0.20
+        input_hpf_hz: 110.0, lf_ratio: 1.1, lf_xover_hz: 260.0, mod_depth: 6.0
+    }, false)
+    dry.mix_buffer(wet, 0, return_db)
+    move dry
+}
+
+/// Folds everything after the loop point back over the head. The last half second of the tail
+/// fades, so whatever is left of the room does not stop dead.
+pub fn fold(tr: audio.sfx.Track, loop_frames: u64) -> audio.Buffer {
+    let out = audio.Buffer.silent(audio.SR, loop_frames)
+    let n = tr.frames()
+    for i in 0..n {
+        let j = (i % loop_frames) * 2
+        let g = std.num.min((n - i).to_f32() / 24000.0, 1.0)
+        out.samples[j] = out.samples[j] + tr.samples[i * 2] * g
+        out.samples[j + 1] = out.samples[j + 1] + tr.samples[i * 2 + 1] * g
+    }
+    out
+}
+
+/// Removes DC and everything under the lowest note. The filter first runs over the last second,
+/// so it is already settled when the loop begins.
+pub fn trim_lows(mut buf: audio.Buffer, cutoff_hz: f64) {
+    let k = 1.0 - std.f64.exp(-std.f64.TAU * cutoff_hz / buf.sample_rate.to_f64())
+    let n = buf.frames()
+    for ch in 0..2u64 {
+        let a: f64 = 0.0
+        let b: f64 = 0.0
+        for i in (n - 48000)..n {
+            let x = buf.samples[i * 2 + ch].to_f64()
+            a += k * (x - a)
+            b += k * (x - a - b)
+        }
+        for i in 0..n {
+            let x = buf.samples[i * 2 + ch].to_f64()
+            a += k * (x - a)
+            let y = x - a
+            b += k * (y - b)
+            buf.samples[i * 2 + ch] = (y - b).to_f32()
+        }
+    }
+}
+
+/// Broad, gentle lift above about 1.2 kHz: enough to hear wood and bow, not enough to hiss.
+pub fn lift(mut buf: audio.Buffer, amount: f64) {
+    let k = 1.0 - std.f64.exp(-std.f64.TAU * 1200.0 / buf.sample_rate.to_f64())
+    let n = buf.frames()
+    for ch in 0..2u64 {
+        let a: f64 = 0.0
+        for i in (n - 4800)..n { a += k * (buf.samples[i * 2 + ch].to_f64() - a) }
+        for i in 0..n {
+            let x = buf.samples[i * 2 + ch].to_f64()
+            a += k * (x - a)
+            buf.samples[i * 2 + ch] = (x + amount * (x - a)).to_f32()
+        }
+    }
+}
+
+/// One-pole low-pass, twice, on a finished buffer: takes the glare off without ringing.
+pub fn soften(mut buf: audio.Buffer, cutoff_hz: f64, cyclic: bool) {
+    let k = 1.0 - std.f64.exp(-std.f64.TAU * cutoff_hz / buf.sample_rate.to_f64())
+    let n = buf.frames()
+    for ch in 0..2u64 {
+        let a: f64 = 0.0
+        let b: f64 = 0.0
+        if cyclic {
+            for i in (n - 4800)..n {
+                a += k * (buf.samples[i * 2 + ch].to_f64() - a)
+                b += k * (a - b)
+            }
+        }
+        for i in 0..n {
+            a += k * (buf.samples[i * 2 + ch].to_f64() - a)
+            b += k * (a - b)
+            buf.samples[i * 2 + ch] = b.to_f32()
+        }
+    }
+}

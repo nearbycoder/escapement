@@ -1,0 +1,312 @@
+/// One-shots, tuned to D major pentatonic so they sit inside any of the three loops.
+/// Contacts start 1 ms into the file: the picture never waits for the sound.
+namespace bloodshot.escapement_audio
+
+const T0: f64 = 0.001
+
+fn cue_track(dur_s: f64) -> audio.sfx.Track { audio.sfx.Track.new(ns(dur_s), audio.SR) }
+
+/// A dull wooden body: marimba bar with the ring damped by a hand.
+fn block(mut tr: audio.sfx.Track, t_s: f64, midi: f32, vel: f64, ring: f64) {
+    let m = Bar.marimba()
+    strike_bar(mut tr, t_s, Bar { t60_s: m.t60_s * ring, attack_ms: 1.4, ..m }, midi, vel, 0.0)
+}
+
+/// The contact itself: Bloodshot's inharmonic wood modes, short and dark, over the tuned body.
+fn knock(mut tr: audio.sfx.Track, t_s: f64, hz: f64, dur_ms: f64, gain: f64) {
+    tr.strike(ns(t_s), audio.sfx.ModalMaterial.Wood, hz, dur_ms, 0.55, 0.0, gain)
+}
+
+/// A small brass part touching another. Quiet, and always behind the wood.
+fn brass_touch(mut tr: audio.sfx.Track, t_s: f64, midi: f32, vel: f64, ring_s: f64) {
+    strike_bar(mut tr, t_s, Bar {
+        ratio: [1.0, 2.76, 5.40, 0.0], level: [1.0, 0.30, 0.08, 0.0], ring: [1.0, 0.5, 0.25, 1.0]
+        t60_s: ring_s * std.f64.pow(2.0, (midi.to_f64() - 62.0) / 17.0), halve_st: 17.0
+        attack_ms: 0.8, thud: 0.0, thud_hz: 800.0
+    }, midi, vel, 0.0)
+}
+
+/// One pawl dropping into a ratchet tooth.
+fn pawl(mut tr: audio.sfx.Track, t_s: f64, midi: f32, vel: f64) {
+    block(mut tr, t_s, midi, vel * 0.6, 0.12)
+    knock(mut tr, t_s, hz(midi) * 1.5, 26.0, 0.85 * vel)
+}
+
+/// Low-passed noise under a slow envelope: exhaust, wind, falling rock.
+/// Cutoff glides from `f0` to `f1`; the level peaks at `peak_s`.
+fn rumble(mut tr: audio.sfx.Track, t_s: f64, dur_s: f64, peak_s: f64, f0: f64, f1: f64, level: f64) {
+    let sr = tr.sample_rate.to_f64()
+    let start = (t_s * sr).to_u64()
+    let len = std.num.min((dur_s * sr).to_u64(), tr.frames() - start)
+    let a: f64 = 0.0
+    let b: f64 = 0.0
+    let slow: f64 = 0.0
+    let dc: f64 = 0.0
+    for i in 0..len {
+        let t = i.to_f64() / sr
+        let u = t / dur_s
+        let up = audio.clamp_f64(t / peak_s, 0.0, 1.0)
+        let down = audio.clamp_f64((dur_s - t) / (dur_s - peak_s), 0.0, 1.0)
+        let env = up * up * (3.0 - 2.0 * up) * down * down
+        let f = f0 * std.f64.pow(f1 / f0, u)
+        let k = 1.0 - std.f64.exp(-std.f64.TAU * f / sr)
+        a += k * (tr.white_noise() - a)
+        b += k * (a - b)
+        dc += 0.004 * (b - dc)
+        slow += 0.0012 * (tr.white_noise() - slow)
+        let y = (b - dc) * env * level * (1.0 + 9.0 * slow) * std.f64.sqrt(6000.0 / f)
+        let j = (start + i) * 2
+        tr.samples[j] = tr.samples[j] + y.to_f32()
+        tr.samples[j + 1] = tr.samples[j + 1] + y.to_f32()
+    }
+}
+
+/// How one cue is finished: tone, optional room, and its place in the game mix.
+@derive(Copy)
+pub struct CueSpec {
+    /// Low-pass on the whole cue.
+    tone_hz: f64 = 6000.0
+    room_s: f32 = 0.0
+    room_db: f32 = 0.0
+    /// Loudest 400 ms in the game, after the suggested gain.
+    target_lufs: f32 = -32.0
+    /// Suggested random playback-rate spread, so repeats never machine-gun.
+    vary: f64 = 0.0
+}
+
+pub fn cue_spec(name: str) -> CueSpec {
+    match name {
+        "click" => CueSpec { tone_hz: 6000.0, target_lufs: -40.0, vary: 0.03 }
+        "place" => CueSpec { tone_hz: 6000.0, target_lufs: -31.0, vary: 0.06 }
+        "remove" => CueSpec { tone_hz: 6000.0, target_lufs: -32.0, vary: 0.06 }
+        "rotate" => CueSpec { tone_hz: 6000.0, target_lufs: -35.0, vary: 0.04 }
+        "craft" => CueSpec { target_lufs: -31.0, vary: 0.02 }
+        "pickup" => CueSpec { target_lufs: -35.0, vary: 0.06 }
+        "mine_stone" => CueSpec { tone_hz: 6000.0, target_lufs: -31.0, vary: 0.08 }
+        "mine_ore" => CueSpec { tone_hz: 6000.0, target_lufs: -31.0, vary: 0.08 }
+        "chop" => CueSpec { tone_hz: 6000.0, target_lufs: -31.0, vary: 0.08 }
+        "error" => CueSpec { tone_hz: 3400.0, target_lufs: -31.0 }
+        "unlock" => CueSpec { room_s: 1.1, room_db: -9.0, target_lufs: -27.0 }
+        "research_done" => CueSpec { room_s: 1.6, room_db: -7.0, target_lufs: -25.0 }
+        "stage_done" => CueSpec { tone_hz: 7000.0, room_s: 2.0, room_db: -7.0, target_lufs: -21.0 }
+        "launch" => CueSpec { tone_hz: 7000.0, room_s: 2.4, room_db: -8.0, target_lufs: -18.0 }
+        "meteor" => CueSpec { tone_hz: 5000.0, room_s: 1.4, room_db: -9.0, target_lufs: -24.0, vary: 0.05 }
+        _ => CueSpec {}
+    }
+}
+
+/// The same bowed or blown note shape the loops use, in seconds.
+fn held(start: f64, crest: f64, end: f64, midi: f32, level_db: f32, pan: f32) -> bloodshot.Swell {
+    bloodshot.Swell { start_s: start, crest_s: crest, end_s: end, hz: hz(midi), level_db, pan }
+}
+
+fn draw(name: str) -> Option<audio.sfx.Track> {
+    let cel = Bar.celesta()
+    match name {
+        // A fingertip on a boxwood key.
+        "click" => {
+            let tr = cue_track(0.09)
+            block(mut tr, T0, pitch("A4"), 0.42, 0.055)
+            knock(mut tr, T0, 620.0, 32.0, 0.62)
+            puff(mut tr, T0, 1500.0, 9.0, 0.09, 0.0)
+            .Some(move tr)
+        }
+        // Wood set down on felt, with a hint of brass settling into its seat.
+        "place" => {
+            let tr = cue_track(0.32)
+            block(mut tr, T0, pitch("D3"), 0.50, 0.17)
+            block(mut tr, T0 + 0.003, pitch("A3"), 0.56, 0.17)
+            knock(mut tr, T0, 330.0, 62.0, 1.7)
+            puff(mut tr, T0, 900.0, 26.0, 0.20, 0.0)
+            brass_touch(mut tr, T0 + 0.034, pitch("D5"), 0.07, 0.22)
+            .Some(move tr)
+        }
+        // The same block lifted: contact first, then a lighter, higher release.
+        "remove" => {
+            let tr = cue_track(0.30)
+            puff(mut tr, T0, 900.0, 45.0, 0.12, 0.0)
+            block(mut tr, T0, pitch("A3"), 0.42, 0.12)
+            knock(mut tr, T0, 340.0, 40.0, 0.60)
+            block(mut tr, T0 + 0.062, pitch("E4"), 0.50, 0.14)
+            knock(mut tr, T0 + 0.062, 520.0, 36.0, 0.62)
+            .Some(move tr)
+        }
+        // Two pawl clicks and the stop.
+        "rotate" => {
+            let tr = cue_track(0.22)
+            pawl(mut tr, T0, pitch("E4"), 0.42)
+            pawl(mut tr, T0 + 0.034, pitch("F#4"), 0.46)
+            pawl(mut tr, T0 + 0.074, pitch("A4"), 0.72)
+            .Some(move tr)
+        }
+        // A short winding, then a finished part dropped in the tray.
+        "craft" => {
+            let tr = cue_track(0.75)
+            for i in 0..4u64 { pawl(mut tr, T0 + i.to_f64() * 0.036, pitch("D4"), 0.42 + 0.06 * i.to_f64()) }
+            block(mut tr, T0 + 0.165, pitch("D4"), 0.62, 0.40)
+            block(mut tr, T0 + 0.235, pitch("A4"), 0.72, 0.50)
+            brass_touch(mut tr, T0 + 0.236, pitch("A5"), 0.06, 0.30)
+            .Some(move tr)
+        }
+        "pickup" => {
+            let tr = cue_track(0.26)
+            block(mut tr, T0, pitch("E4"), 0.40, 0.14)
+            knock(mut tr, T0, 520.0, 24.0, 0.26)
+            block(mut tr, T0 + 0.036, pitch("B4"), 0.58, 0.24)
+            knock(mut tr, T0 + 0.036, 760.0, 24.0, 0.26)
+            .Some(move tr)
+        }
+        // Pick on limestone: a dull body and falling grit.
+        "mine_stone" => {
+            let tr = cue_track(0.42)
+            block(mut tr, T0, pitch("B2"), 0.42, 0.10)
+            knock(mut tr, T0, 262.0, 50.0, 1.6)
+            block(mut tr, T0, pitch("F#3"), 0.50, 0.09)
+            puff(mut tr, T0, 1500.0, 70.0, 0.42, 0.0)
+            for i in 0..6u64 {
+                let x = i.to_f64()
+                puff(mut tr, 0.050 + 0.026 * x + 0.004 * x * x + 0.012 * wobble(x), 1500.0 + 300.0 * wobble(x + 9.0), 16.0 + 3.0 * x, 0.17 * (1.0 + 0.4 * wobble(x + 5.0)) / (1.0 + 0.5 * x), 0.0)
+            }
+            .Some(move tr)
+        }
+        // The same blow, but the seam rings.
+        "mine_ore" => {
+            let tr = cue_track(0.48)
+            block(mut tr, T0, pitch("D3"), 0.42, 0.10)
+            knock(mut tr, T0, 300.0, 46.0, 1.5)
+            puff(mut tr, T0, 1600.0, 55.0, 0.34, 0.0)
+            brass_touch(mut tr, T0 + 0.002, pitch("A4"), 0.17, 0.34)
+            brass_touch(mut tr, T0 + 0.002, pitch("D5"), 0.09, 0.26)
+            for i in 0..4u64 {
+                let x = i.to_f64()
+                puff(mut tr, 0.060 + x * 0.040 + 0.010 * wobble(x + 3.0), 1900.0, 18.0, 0.12 / (1.0 + 0.6 * x), 0.0)
+            }
+            .Some(move tr)
+        }
+        // An axe in kelp-wood: hollow log, then a fibre letting go.
+        "chop" => {
+            let tr = cue_track(0.34)
+            block(mut tr, T0, pitch("A3"), 0.60, 0.13)
+            knock(mut tr, T0, 412.0, 60.0, 1.7)
+            puff(mut tr, T0, 2000.0, 26.0, 0.40, 0.0)
+            puff(mut tr, T0 + 0.050, 1500.0, 60.0, 0.15, 0.0)
+            .Some(move tr)
+        }
+        // Two muted knocks, falling a third: "no", said politely.
+        "error" => {
+            let tr = cue_track(0.42)
+            block(mut tr, T0, pitch("A3"), 0.62, 0.13)
+            knock(mut tr, T0, 330.0, 40.0, 0.42)
+            block(mut tr, T0 + 0.125, pitch("F3"), 0.74, 0.16)
+            knock(mut tr, T0 + 0.125, 262.0, 48.0, 0.50)
+            .Some(move tr)
+        }
+        // A latch turns over and the lid opens on a fifth.
+        "unlock" => {
+            let tr = cue_track(1.5)
+            pawl(mut tr, T0, pitch("A3"), 0.55)
+            pawl(mut tr, T0 + 0.075, pitch("D4"), 0.62)
+            strike_bar(mut tr, T0 + 0.16, cel, pitch("D5"), 0.50, 0.0)
+            strike_bar(mut tr, T0 + 0.25, cel, pitch("A5"), 0.44, 0.0)
+            block(mut tr, T0 + 0.16, pitch("D4"), 0.40, 0.7)
+            .Some(move tr)
+        }
+        // The motif, wound up quickly and allowed to ring.
+        "research_done" => {
+            let tr = cue_track(2.6)
+            let tune = ["A4", "D5", "E5", "F#5"]
+            for i in 0..4u64 {
+                let t = T0 + i.to_f64() * 0.115
+                let v = if i == 3 { 0.66 } else { 0.50 }
+                strike_bar(mut tr, t, cel, pitch(tune[i]), v, 0.0)
+                strike_bar(mut tr, t, Bar.marimba(), pitch(tune[i]) - 12.0, v * 0.9, 0.0)
+            }
+            for name in ["D3", "A3", "D4"] { strike_bar(mut tr, T0 + 0.345, Bar.marimba(), pitch(name), 0.40, 0.0) }
+            .Some(move tr)
+        }
+        // The motif on horns over a full chord: one stage of the Ark is standing.
+        "stage_done" => {
+            let e = bloodshot.Ensemble.new(ns(4.4))
+            let tune = ["A3", "D4", "E4", "F#4"]
+            let at: [f64; 4] = [0.0, 0.30, 0.45, 0.60]
+            let len: [f64; 4] = [0.34, 0.22, 0.22, 1.9]
+            for i in 0..4u64 {
+                let m = pitch(tune[i])
+                let t = T0 + at[i]
+                e.brass(held(t, t + std.num.min(0.07 + len[i] * 0.12, 0.2), t + len[i] + 0.25, m, -9.0, -0.15), 0.0, 0.06)
+                strike_bar(mut e.track, t, Bar.marimba(), m + 12.0, 0.30, 0.1)
+                strike_bar(mut e.track, t, cel, m + 12.0, 0.15, 0.2)
+            }
+            for name in ["D3", "A3", "D4", "A4"] { e.bow(held(0.40, 1.0, 3.3, pitch(name), -13.0, 0.15)) }
+            e.drum(T0 + 0.60, 73.42, 0.9, -11.0)
+            .Some(move e.track)
+        }
+        // Ignition, a long lift, and the sea floor falling quiet.
+        "launch" => {
+            let e = bloodshot.Ensemble.new(ns(9.0))
+            pawl(mut e.track, T0, pitch("D4"), 0.30)
+            e.drum(0.18, 55.0, 1.6, -9.0)
+            rumble(mut e.track, 0.10, 8.2, 2.2, 150.0, 420.0, 0.34)
+            rumble(mut e.track, 0.50, 6.6, 2.8, 700.0, 1500.0, 0.07)
+            let rise = ["D3", "A3", "D4", "F#4", "A4"]
+            for i in 0..5u64 {
+                e.bow(held(0.8 + 0.5 * i.to_f64(), 3.6, 7.6, pitch(rise[i]), -12.0, 0.1))
+            }
+            for name in ["D3", "A3", "D4"] { e.brass(held(2.0, 3.6, 7.0, pitch(name), -14.0, -0.1), 0.0, 0.06) }
+            e.drum(3.5, 73.42, 1.4, -11.0)
+            .Some(move e.track)
+        }
+        // A stone falls out of the sky some way off, then lands in sand.
+        "meteor" => {
+            let e = bloodshot.Ensemble.new(ns(2.8))
+            rumble(mut e.track, 0.0, 1.05, 0.92, 1500.0, 320.0, 0.24)
+            e.drum(0.95, 49.0, 0.9, -6.0)
+            puff(mut e.track, 0.95, 420.0, 420.0, 0.42, 0.0)
+            for i in 0..7u64 {
+                let x = i.to_f64()
+                puff(mut e.track, 1.10 + x * 0.085 + 0.03 * wobble(x + 2.0), 1000.0, 40.0, 0.09 / (1.0 + 0.5 * x), 0.0)
+            }
+            .Some(move e.track)
+        }
+        // Single sustained notes, to check that each player is in tune.
+        "probe_bow" => {
+            let e = bloodshot.Ensemble.new(ns(3.0))
+            e.bow(held(0.1, 0.8, 2.9, pitch("A3"), -12.0, 0.0))
+            .Some(move e.track)
+        }
+        "probe_horn" => {
+            let e = bloodshot.Ensemble.new(ns(3.0))
+            e.brass(held(0.1, 0.8, 2.9, pitch("A3"), -12.0, 0.0), 0.0, 0.06)
+            .Some(move e.track)
+        }
+        _ => .None
+    }
+}
+
+/// Synthesises one cue as a mono pair, toned, faded out and peaking at -4 dBFS.
+pub fn cue(name: str) -> Option<audio.Buffer> {
+    let spec = cue_spec(name)
+    let .Some(tr) = draw(name) else { return .None }
+    if spec.room_s > 0.0 {
+        let wet = bloodshot.run_fdn_interleaved(tr.samples.view_of(), audio.SR, bloodshot.AuxReverbConfig {
+            decay_s: spec.room_s, predelay_ms: 14.0, damp: 0.66, size: 0.8, input_hpf_hz: 150.0
+        }, false)
+        tr.mix_buffer(wet, 0, spec.room_db)
+    }
+    let buf = tr.to_buffer()
+    soften(mut buf, spec.tone_hz, false)
+    let n = buf.frames()
+    let fade = std.num.min(n / 4, 14400)
+    let peak: f32 = 0.0
+    for i in 0..n {
+        let left = n - 1 - i
+        let u = if left < fade { left.to_f32() / fade.to_f32() } else { 1.0 }
+        let y = 0.5 * (buf.samples[i * 2] + buf.samples[i * 2 + 1]) * u * u * (3.0 - 2.0 * u)
+        buf.samples[i * 2] = y
+        buf.samples[i * 2 + 1] = y
+        if y.abs() > peak { peak = y.abs() }
+    }
+    let gain = audio.db_to_lin(-4.0) / std.num.max(peak, 0.000001)
+    for i in 0..buf.samples.len() { buf.samples[i] = buf.samples[i] * gain }
+    .Some(buf)
+}

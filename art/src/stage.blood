@@ -1,0 +1,102 @@
+/// Puts catalogue models in front of the Bloodshot camera: the same parts, the
+/// same animation rules the game uses, finer edges.
+namespace bloodshot.escapement
+
+/// A slab of one finish. Matte paint is per vertex; glow and tint need their own draw.
+pub struct Piece {
+    pub mesh: bloodshot.MeshId
+    pub mat: bloodshot.Material3D
+    pub anim: Anim
+    pub tint: f32
+}
+pub struct Prop { pub name: str, pub pieces: Vec<Piece> }
+
+pub fn linear(i: Ink) -> bloodshot.V3 { bloodshot.V3.srgb(i.r(), i.g(), i.b()) }
+
+priv fn group_of(i: Ink) -> u64 {
+    if i.glow > 1u8 { return 1000000000000 + i.rgb.to_u64() * 256 + i.glow.to_u64() }
+    let gloss: u64 = if i.metal < 60u8 && i.rough < 60u8 { 2 } else if i.metal < 60u8 && i.rough < 125u8 { 1 } else { 0 }
+    gloss * 1000 + i.tint.to_u64()
+}
+
+pub fn install(mut g: bloodshot.Geometry3D, m: Model) -> Prop fails { bloodshot.Error } {
+    let out = Prop { name: m.name.clone(), pieces: [] }
+    for p in m.parts {
+        let keys: Vec<u64> = []
+        for i in p.inks { let k = group_of(i); if !keys.contains(k) { keys.push(k) } }
+        for key in keys {
+            let q = bloodshot.Mesh3D {}
+            let paint: Vec<bloodshot.Paint3D> = []
+            let map: Vec<u32> = Vec.filled(p.mesh.positions.len(), 4294967295u32)
+            let sample = BRASS
+            for i in p.mesh.indices {
+                let k = i.to_u64()
+                if group_of(p.inks[k]) != key { continue }
+                if map[k] == 4294967295u32 {
+                    map[k] = q.positions.len().to_u32()
+                    let c = p.inks[k]
+                    sample = c
+                    q.vertex(p.mesh.positions[k], p.mesh.normals[k], 0.0, 0.0)
+                    paint.push(bloodshot.Paint3D { tint: linear(c), source: p.mesh.positions[k], roughness_delta: c.rough.to_f32() / 255.0 - 0.5, metallic_delta: c.metal.to_f32() / 255.0 })
+                }
+                q.indices.push(map[k])
+            }
+            if q.indices.is_empty() { continue }
+            let glow = key >= 1000000000000
+            let mat = bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.5, metallic: 0.0 }
+            if glow {
+                let e = linear(sample).mul(0.010 * sample.glow.to_f32())
+                mat = bloodshot.Material3D { albedo: linear(sample), roughness: 0.4, emission: e }
+            } else if key / 1000 == 1 {
+                mat.clearcoat = 0.35
+                mat.coat_roughness = 0.16
+            } else if key / 1000 == 2 {
+                mat.clearcoat = 1.0
+                mat.coat_roughness = 0.05
+            }
+            let mesh = if glow { g.add(move q) } else { g.painted_mesh(move q, paint)? }
+            out.pieces.push(Piece { mesh, mat, anim: p.anim, tint: sample.tint.to_f32() / 255.0 })
+        }
+    }
+    out
+}
+
+/// The game's animation contract, applied to one part.
+pub fn motion(a: Anim, phase: f32, aux: f32) -> bloodshot.Transform3D {
+    match a {
+        .Static => bloodshot.Transform3D {}
+        .Spin { pivot, axis, rate } => about(pivot, axis, phase * rate)
+        .Bob { axis, rate, amp } => bloodshot.Transform3D.at(axis.mul(sinf(phase * rate) * amp))
+        .Swing { pivot, axis, rate, amp } => about(pivot, axis, sinf(phase * rate) * amp)
+        .Aux { pivot, axis, rate } => about(pivot, axis, aux * rate)
+    }
+}
+priv fn about(p: bloodshot.V3, axis: bloodshot.V3, a: f32) -> bloodshot.Transform3D {
+    let r = bloodshot.Transform3D {}.rotated_about(axis, a)
+    bloodshot.Transform3D { origin: p.sub(r.vector(p)), ..r }
+}
+
+@derive(Copy)
+pub struct Pose {
+    pub at: bloodshot.Transform3D
+    pub phase: f32 = 0.6
+    pub aux: f32 = 0.0
+    pub tint: bloodshot.V3 = bloodshot.V3 { x: 1.0, y: 1.0, z: 1.0 }
+}
+
+pub fn put(mut s: bloodshot.Scene3D, p: Prop, open: Pose, close: Pose, moving: bool) {
+    for q in p.pieces {
+        let mat = q.mat.clone()
+        if q.tint > 0.0 {
+            let k = v(1.0, 1.0, 1.0).lerp(open.tint, q.tint)
+            mat.albedo = v(mat.albedo.x * k.x, mat.albedo.y * k.y, mat.albedo.z * k.z)
+        }
+        let a = bloodshot.Transform3D.compose(open.at, motion(q.anim, open.phase, open.aux))
+        if moving {
+            let b = bloodshot.Transform3D.compose(close.at, motion(q.anim, close.phase, close.aux))
+            s.moving_instance(q.mesh, a, b, mat)
+        } else { s.instance(q.mesh, a, mat) }
+    }
+}
+
+pub fn tier_tint(t: u64) -> bloodshot.V3 { linear(if t == 1 { BRASS } else if t == 2 { RED } else { ink(0x4A72AA, 0u8, 0u8) }) }

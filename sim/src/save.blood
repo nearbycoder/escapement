@@ -1,0 +1,290 @@
+/// Saves. Terrain comes back from the seed; everything the player changed is written out.
+/// Recipes and research are stored by name so tables can grow between versions.
+namespace esc
+
+pub const SAVE_VERSION: u64 = 1
+
+fn pu(mut b: Vec<u8>, x0: u64) {
+    let x = x0
+    while x >= 128 { b.push(((x & 127) | 128).to_u8()); x = x >> 7 }
+    b.push(x.to_u8())
+}
+fn pi(mut b: Vec<u8>, x: i64) { pu(mut b, if x < 0 { (0 - x).to_u64() * 2 + 1 } else { x.to_u64() * 2 }) }
+fn pf(mut b: Vec<u8>, x: f64) { let v = x.to_f32().to_bits(); for s in 0u32..4u32 { b.push(((v >> (s * 8)) & 255).to_u8()) } }
+fn ps(mut b: Vec<u8>, s: str) { pu(mut b, s.len()); for i in 0u64..s.len() { b.push(s.byte(i)) } }
+fn pv(mut b: Vec<u8>, v: Vec<u64>) { pu(mut b, v.len()); for x in v { pu(mut b, x) } }
+
+/// A cursor that never reads past the end: after a short file it returns zeros and sets `bad`.
+@derive(Copy) pub struct Rd { at: u64, bad: bool }
+fn byte(d: [u8], mut r: Rd) -> u64 {
+    if r.at >= d.len() { r.bad = true; return 0 }
+    let v = d[r.at].to_u64()
+    r.at = r.at + 1
+    v
+}
+fn gu(d: [u8], mut r: Rd) -> u64 {
+    let v: u64 = 0
+    let s: u64 = 0
+    while s < 63 {
+        let c = byte(d, mut r)
+        v = v | ((c & 127) << s)
+        if c < 128 { return v }
+        s = s + 7
+    }
+    r.bad = true
+    0
+}
+fn gi(d: [u8], mut r: Rd) -> i64 { let v = gu(d, mut r); if (v & 1) == 1 { 0 - (v >> 1).to_i64() } else { (v >> 1).to_i64() } }
+fn gf(d: [u8], mut r: Rd) -> f64 {
+    let v: u32 = 0
+    for s in 0u32..4u32 { v = v | (byte(d, mut r).to_u32() << (s * 8)) }
+    let f = std.f32.from_bits(v).to_f64()
+    if std.f64.is_finite(f) { f } else { 0.0 }
+}
+fn gs(d: [u8], mut r: Rd) -> str {
+    let n = gu(d, mut r)
+    let v: Vec<u8> = []
+    if n > 200 { r.bad = true; return "" }
+    for _i in 0..n { v.push(byte(d, mut r).to_u8()) }
+    std.text.from_utf8(v) ?? ""
+}
+fn gv(d: [u8], mut r: Rd, max: u64) -> Vec<u64> {
+    let n = gu(d, mut r)
+    let v: Vec<u64> = []
+    if n > max { r.bad = true; return v }
+    for _i in 0..n { v.push(gu(d, mut r)) }
+    v
+}
+fn fit(mut to: Vec<u64>, v: Vec<u64>) { for i in 0u64..std.num.min(to.len(), v.len()) { to[i] = v[i] } }
+
+pub fn save(g: Game) -> Vec<u8> {
+    let b: Vec<u8> = []
+    for c in [69u8, 83u8, 67u8, 49u8] { b.push(c) }
+    pu(mut b, SAVE_VERSION)
+    pu(mut b, g.seed & 0xFFFFFFFFFFFF)
+    pu(mut b, g.tick)
+    pu(mut b, g.rng >> 1)
+    pu(mut b, g.db.recipes.len())
+    for r in g.db.rtext { ps(mut b, r.key) }
+    for k in g.known { b.push(if k { 1u8 } else { 0u8 }) }
+    pu(mut b, g.db.techs.len())
+    for i in 0u64..g.db.techs.len() { ps(mut b, g.db.techs[i].key); pu(mut b, g.done[i]); pf(mut b, g.tprog[i]) }
+    pv(mut b, g.queue)
+    pf(mut b, g.px); pf(mut b, g.py); pf(mut b, g.walked); pf(mut b, g.next_fall)
+    pv(mut b, g.inv)
+    pu(mut b, g.jobs.len())
+    for j in g.jobs { pu(mut b, j.recipe); pu(mut b, j.left); pu(mut b, if j.busy { 1 } else { 0 }); pf(mut b, j.prog) }
+    pv(mut b, g.offer)
+    pu(mut b, g.spent_core); pu(mut b, g.stage); pv(mut b, g.ark); pf(mut b, g.launch_t); pu(mut b, if g.escaped { 1 } else { 0 }); pu(mut b, g.escaped_at)
+    pu(mut b, g.goal); pu(mut b, g.opened); pu(mut b, g.deliveries)
+    pu(mut b, g.feats.len())
+    for f in g.feats { b.push(if f { 1u8 } else { 0u8 }) }
+    pv(mut b, g.made); pv(mut b, g.used); pv(mut b, g.placed)
+    // Decoration, run-length coded.
+    let i: u64 = 0
+    while i < g.deco.len() {
+        let n: u64 = 1
+        while i + n < g.deco.len() && g.deco[i + n] == g.deco[i] && g.dhp[i + n] == g.dhp[i] { n = n + 1 }
+        pu(mut b, n)
+        b.push(g.deco[i])
+        b.push(g.dhp[i])
+        i = i + n
+    }
+    for s in g.seen { b.push(s) }
+    pu(mut b, g.wrecks.len())
+    for w in g.wrecks { b.push(if w.open { 1u8 } else { 0u8 }); b.push(if w.seen { 1u8 } else { 0u8 }) }
+    pu(mut b, g.shards.len())
+    for s in g.shards { pf(mut b, s.x); pf(mut b, s.y); pu(mut b, s.n); pf(mut b, s.t) }
+    pu(mut b, g.ghosts.len())
+    for q in g.ghosts { pu(mut b, q.kind); pi(mut b, q.x); pi(mut b, q.y); pu(mut b, q.d); pu(mut b, q.recipe); pu(mut b, q.filter); pu(mut b, q.mode); pu(mut b, q.clock) }
+    // Drones in the air are set down: cargo to the player's pack, drones to their port.
+    pu(mut b, g.flights.len())
+    for f in g.flights { pu(mut b, f.item); pu(mut b, f.n); let p = g.ents[f.port]; pi(mut b, p.x); pi(mut b, p.y) }
+    pu(mut b, g.nent)
+    for e in g.ents {
+        if e.kind == 0 { continue }
+        pu(mut b, e.kind); pi(mut b, e.x); pi(mut b, e.y); pu(mut b, e.d)
+        pu(mut b, e.recipe)
+        pu(mut b, (if e.lock { 1 } else { 0 }) + (if e.busy { 2 } else { 0 }))
+        pf(mut b, e.prog); pf(mut b, e.bar)
+        for q in 0u64..7u64 { pu(mut b, e.inp[q]) }
+        for q in 0u64..3u64 { pu(mut b, e.out[q]) }
+        for q in 0u64..2u64 { pf(mut b, e.fin[q]) }
+        for q in 0u64..3u64 { pf(mut b, e.fout[q]) }
+        pu(mut b, e.fuel); pu(mut b, e.fuel_n); pf(mut b, e.heat); pu(mut b, e.clock)
+        for q in 0u64..4u64 { pu(mut b, e.jw[q]) }
+        pf(mut b, e.aux); pu(mut b, e.held); pu(mut b, e.held_n); pu(mut b, e.filter); pu(mut b, e.mode); pu(mut b, e.made); pf(mut b, e.phase)
+        // Fluid: this building's share of each network it touches.
+        for s in 0u64..5u64 {
+            let f = e.fnet[s]
+            let live = f > 0 && f < g.fnets.len() && g.fnets[f].cap > 0.0
+            pu(mut b, if live { g.fnets[f].fluid } else { 0 })
+            if live && g.fnets[f].fluid > 0 { pf(mut b, g.fnets[f].amt / g.fnets[f].cap) }
+        }
+        let c = g.db.kinds[e.kind].class
+        if beltlike(c) {
+            let q = g.belts[e.sub]
+            for l in 0u64..2u64 { pu(mut b, q.n[l]); for j in 0u64..q.n[l] { pu(mut b, q.it[l * 4 + j]); pi(mut b, q.pos[l * 4 + j]) } }
+        }
+        if c == C_CHEST {
+            let n = g.chests[e.sub].id.len()
+            pu(mut b, n)
+            for j in 0u64..n { pu(mut b, g.chests[e.sub].id[j]); if g.chests[e.sub].id[j] > 0 { pu(mut b, g.chests[e.sub].n[j]) } }
+        }
+    }
+    b
+}
+
+/// Rebuilds a game from a save. `.None` for anything that is not a readable save.
+pub fn load(d: [u8]) -> Option<Game> {
+    let r = Rd { at: 0, bad: false }
+    if d.len() < 40 || d[0] != 69 || d[1] != 83 || d[2] != 67 || d[3] != 49 { return .None }
+    r.at = 4
+    let ver = gu(d, mut r)
+    if ver == 0 || ver > SAVE_VERSION { return .None }
+    let g = new_game(gu(d, mut r))
+    g.tick = gu(d, mut r)
+    g.rng = (gu(d, mut r) << 1) | 1
+    let nr = gu(d, mut r)
+    if nr > 2000 { return .None }
+    let remap: Vec<u64> = []
+    for _i in 0..nr { let k = gs(d, mut r); remap.push(g.db.recipe_key.get(k) ?? 0) }
+    for i in 0u64..nr { if byte(d, mut r) == 1 { g.known[remap[i]] = true } }
+    g.known[0] = false
+    let nt = gu(d, mut r)
+    if nt > 2000 { return .None }
+    let tmap: Vec<u64> = []
+    for _i in 0..nt {
+        let k = gs(d, mut r)
+        let n = gu(d, mut r)
+        let p = gf(d, mut r)
+        let t = g.db.tech_key.get(k) ?? 9999
+        tmap.push(t)
+        if t < g.db.techs.len() {
+            for _q in 0..std.num.min(n, 200) { finish_tech(mut g, t) }
+            g.tprog[t] = p
+        }
+    }
+    g.events.clear()
+    for q in gv(d, mut r, 500) { if q < tmap.len() && tmap[q] < g.db.techs.len() { g.queue.push(tmap[q]) } }
+    g.px = gf(d, mut r); g.py = gf(d, mut r); g.walked = gf(d, mut r); g.next_fall = gf(d, mut r)
+    fit(mut g.inv, gv(d, mut r, 1000))
+    let nj = gu(d, mut r)
+    if nj > 200 { return .None }
+    for _i in 0..nj {
+        let rc = gu(d, mut r)
+        let left = gu(d, mut r)
+        let busy = gu(d, mut r) == 1
+        let p = gf(d, mut r)
+        if rc < nr && remap[rc] > 0 && left > 0 { g.jobs.push(Job { recipe: remap[rc], left, busy, prog: p }) }
+    }
+    for q in gv(d, mut r, 10) { if q < nr && remap[q] > 0 { g.offer.push(remap[q]) } }
+    g.spent_core = gu(d, mut r)
+    g.stage = std.num.min(gu(d, mut r), 6)
+    fit(mut g.ark, gv(d, mut r, 20))
+    g.launch_t = gf(d, mut r)
+    g.escaped = gu(d, mut r) == 1
+    g.escaped_at = gu(d, mut r)
+    g.goal = gu(d, mut r); g.opened = gu(d, mut r); g.deliveries = gu(d, mut r)
+    let nf = gu(d, mut r)
+    if nf > 500 { return .None }
+    for i in 0u64..nf { let v = byte(d, mut r) == 1; if i < g.feats.len() { g.feats[i] = v } }
+    fit(mut g.made, gv(d, mut r, 1000))
+    fit(mut g.used, gv(d, mut r, 1000))
+    fit(mut g.placed, gv(d, mut r, 1000))
+    let i: u64 = 0
+    while i < g.deco.len() && !r.bad {
+        let n = gu(d, mut r)
+        let a = byte(d, mut r).to_u8()
+        let h = byte(d, mut r).to_u8()
+        if n == 0 { r.bad = true }
+        for q in i..std.num.min(i + n, g.deco.len()) { g.deco[q] = a; g.dhp[q] = h }
+        i = i + n
+    }
+    for q in 0u64..1600u64 { g.seen[q] = byte(d, mut r).to_u8() }
+    let nw = gu(d, mut r)
+    if nw > 200 { return .None }
+    for q in 0u64..nw { let a = byte(d, mut r) == 1; let s = byte(d, mut r) == 1; if q < g.wrecks.len() { g.wrecks[q].open = a; g.wrecks[q].seen = s } }
+    let ns = gu(d, mut r)
+    if ns > 500 { return .None }
+    for _i in 0..ns { let x = gf(d, mut r); let y = gf(d, mut r); let n = gu(d, mut r); let t = gf(d, mut r); g.shards.push(Shard { x, y, n, t }) }
+    let ng = gu(d, mut r)
+    if ng > 10000 { return .None }
+    for _i in 0..ng {
+        let q = Ghost { kind: gu(d, mut r), x: gi(d, mut r), y: gi(d, mut r), d: gu(d, mut r), recipe: gu(d, mut r), filter: gu(d, mut r), mode: gu(d, mut r), clock: gu(d, mut r) }
+        if q.kind >= B0 && q.kind < NITEM && q.d < 4 && q.filter < NITEM { q.recipe = if q.recipe < nr { remap[q.recipe] } else { 0 }; g.ghosts.push(q) }
+    }
+    let nfl = gu(d, mut r)
+    if nfl > 20000 { return .None }
+    let home: Vec<(i64, i64)> = []
+    for _i in 0..nfl {
+        let item = gu(d, mut r)
+        let n = gu(d, mut r)
+        let hx = gi(d, mut r)
+        let hy = gi(d, mut r)
+        if item < NITEM { inv_force(mut g, item, n) }
+        home.push((hx, hy))
+    }
+    let ne = gu(d, mut r)
+    if ne > 100000 { return .None }
+    let held: Vec<(u64, f64)> = []      // fluid type and fill fraction per ent slot
+    for _i in 0..ne {
+        if r.bad { return .None }
+        let kind = gu(d, mut r)
+        let x = gi(d, mut r)
+        let y = gi(d, mut r)
+        let dir = gu(d, mut r) % 4
+        let rc = gu(d, mut r)
+        if kind < B0 || kind >= NITEM || g.db.kinds[kind].class == C_NONE { return .None }
+        let f = foot(g.db.kinds[kind], dir)
+        if !inside(x, y) || !inside(x + f.0 - 1, y + f.1 - 1) { return .None }
+        let id = put(mut g, Ghost { kind, x, y, d: dir, recipe: 0, filter: 0, mode: 0, clock: 100 })
+        let e = g.ents[id]
+        e.recipe = if rc < nr { remap[rc] } else { 0 }
+        let fl = gu(d, mut r)
+        e.lock = (fl & 1) == 1
+        e.busy = (fl & 2) == 2
+        e.prog = gf(d, mut r); e.bar = gf(d, mut r)
+        for q in 0u64..7u64 { e.inp[q] = gu(d, mut r) }
+        for q in 0u64..3u64 { e.out[q] = gu(d, mut r) }
+        for q in 0u64..2u64 { e.fin[q] = gf(d, mut r) }
+        for q in 0u64..3u64 { e.fout[q] = gf(d, mut r) }
+        e.fuel = gu(d, mut r) % NITEM; e.fuel_n = gu(d, mut r); e.heat = gf(d, mut r); e.clock = std.num.clamp(gu(d, mut r), 25, 250)
+        for q in 0u64..4u64 { e.jw[q] = gu(d, mut r) % NITEM }
+        e.aux = gf(d, mut r); e.held = gu(d, mut r) % NITEM; e.held_n = gu(d, mut r); e.filter = gu(d, mut r) % NITEM; e.mode = gu(d, mut r); e.made = gu(d, mut r); e.phase = gf(d, mut r)
+        g.ents[id] = e
+        for _s in 0u64..5u64 { let t = gu(d, mut r) % 10; let v = if t > 0 { gf(d, mut r) } else { 0.0 }; held.push((t, v)) }
+        let c = g.db.kinds[kind].class
+        if beltlike(c) {
+            for l in 0u64..2u64 {
+                let n = gu(d, mut r)
+                if n > 4 { return .None }
+                g.belts[e.sub].n[l] = n
+                for j in 0u64..n { g.belts[e.sub].it[l * 4 + j] = gu(d, mut r) % NITEM; g.belts[e.sub].pos[l * 4 + j] = gi(d, mut r) }
+            }
+        }
+        if c == C_CHEST {
+            let n = gu(d, mut r)
+            if n > 500 { return .None }
+            for j in 0u64..n {
+                let it = gu(d, mut r) % NITEM
+                let cnt = if it > 0 { gu(d, mut r) } else { 0 }
+                if it > 0 && j < g.chests[e.sub].id.len() { g.chests[e.sub].id[j] = it; g.chests[e.sub].n[j] = cnt }
+            }
+        }
+    }
+    if r.bad { return .None }
+    for h in home {
+        let o = who(g, h.0, h.1)
+        if o > 0 && g.ents[o - 1].kind == DRONE_PORT { g.ents[o - 1].inp[0] = g.ents[o - 1].inp[0] + 1 } else { inv_force(mut g, DRONE, 1) }
+    }
+    for q in 0u64..g.ents.len() { if g.ents[q].kind == CHEST_DEMAND { g.ents[q].seek = 0 } }
+    g.dirty_belt = true; g.dirty_power = true; g.dirty_fluid = true; g.dirty_mods = true
+    settle(mut g)
+    for q in 0u64..held.len() {
+        let f = g.ents[q / 5].fnet[q % 5]
+        if f > 0 && held[q].0 > 0 && g.fnets[f].fluid == 0 { g.fnets[f].fluid = held[q].0; g.fnets[f].amt = held[q].1 * g.fnets[f].cap }
+    }
+    g.world_rev = 1
+    .Some(move g)
+}

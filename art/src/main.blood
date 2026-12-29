@@ -1,0 +1,97 @@
+/// ESCAPEMENT. Models, icons, textures, key art and trailer for the factory game.
+namespace bloodshot.escapement
+
+pub struct Studio {
+    pub mode: str
+    pub page: u64
+    pub low: bool
+    pub baked: bool
+    pub sheet: Sheet
+    pub icons: IconSet
+    pub reel: Option<Reel>
+    pub floor: bloodshot.MeshId
+    pub panel: bloodshot.MeshId
+}
+
+impl bloodshot.Painter for Studio {
+    fn draw(r: Studio, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        v.stack("escapement", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let t = bloodshot.secs(sample.t_ns)
+            if r.mode == "sheet" {
+                draw_sheet(r.sheet, mut stage.scene3d, r.floor, r.panel, r.page, stage.canvas.w / stage.canvas.h, r.low, 0.6 + t, r.baked)
+                stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { log_contrast: 1.12 })
+            } else if r.mode == "icon" {
+                draw_icon(r.icons, mut stage.scene3d, r.floor, r.panel, (sample.t_ns * 60 + 500000000) / 1000000000)
+                stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { log_contrast: 1.14 })
+            } else {
+                match r.reel {
+                    .Some(k) => {
+                        if r.mode == "key" || r.mode == "mobile" { draw_key(k, mut stage.scene3d, r.panel, r.mode == "mobile") }
+                        else if r.mode == "beauty" { draw_beauty(k, mut stage.scene3d, r.panel, r.page) }
+                        else { draw_film(k, mut stage.scene3d, r.panel, t, stage.shutter_s) }
+                        stage.set_cinema_grade(film_grade())
+                    }
+                    .None => {}
+                }
+            }
+        }
+    }
+}
+
+priv fn build(mode: str, page: u64, low: bool, baked: bool) -> bloodshot.Scene<Studio> needs { std.tasks.Tasks } fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let ground = bloodshot.Mesh3D {}
+    ground.push_quad([v(-200.0, 0.0, 200.0), v(200.0, 0.0, 200.0), v(200.0, 0.0, -200.0), v(-200.0, 0.0, -200.0)], bloodshot.UV3D { u: 0.0, v: 0.0 }, bloodshot.UV3D { u: 1.0, v: 1.0 })
+    let floor = g.add(move ground)
+    let panel = g.add(bloodshot.Mesh3D.panel())
+    let rig = Studio {
+        mode: mode.clone(), page, low, baked, floor, panel
+        sheet: if mode == "sheet" { build_sheets(mut g, page, baked)? } else { Sheet {} }
+        icons: if mode == "icon" { build_icons(mut g)? } else { IconSet {} }
+        reel: if mode == "sheet" || mode == "icon" { .None } else { .Some(build_reel(mut g, if mode == "key" || mode == "mobile" { 2 } else { 3 })?) }
+    }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("All")
+    seq.seek(bloodshot.sec(FILM_S.to_f64()))
+    bloodshot.Scene<Studio> {
+        title: "ESCAPEMENT", duration_ns: bloodshot.sec(FILM_S.to_f64()), rig: move rig, geometry: move g
+        spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: []
+        cuts: if mode == "film" { [bloodshot.sec(CUTS[0].to_f64()), bloodshot.sec(CUTS[1].to_f64()), bloodshot.sec(CUTS[2].to_f64()), bloodshot.sec(CUTS[3].to_f64())] } else { [] }
+    }
+}
+
+pub fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost, std.tasks.Tasks
+} {
+    if args.len() >= 2 && (args[0] == "export" || args[0] == "ground" || args[0] == "pack") {
+        return try {
+            if args[0] == "export" { export_models(args[1], if args.len() > 2 { args[2].clone() } else { "" })? }
+            else if args[0] == "ground" { write_ground(args[1])? }
+            else { pack_icons(args[1], args[2])? }
+            0u8
+        } catch { e => { std.sys.Stdio.eprintln("escapement: ${e.detail}"); 1u8 } }
+    }
+    if args.len() == 1 && args[0] == "icon-count" { std.sys.Stdio.eprintln("${icon_ids().len()}"); return 0u8 }
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        let mode = params.choice(bloodshot.ChoiceParam {
+            name: "MODE", initial: "sheet", choices: ["sheet", "icon", "matte", "key", "mobile", "beauty", "film"]
+            help: "Which picture to make."
+        })?
+        let page = params.integer(bloodshot.IntParam { name: "PAGE", initial: 0, min: 0, max: 200, help: "Contact sheet or beauty shot number." })?
+        let low = params.boolean(bloodshot.BoolParam { name: "LOW", initial: false, help: "Look across the sheet from a low angle." })?
+        let baked = params.boolean(bloodshot.BoolParam { name: "BAKED", initial: false, help: "Show the exported triangles with their baked occlusion only." })?
+        match params.finish()? {
+            .Some(opts) => bloodshot.run_scene_cli(build(mode, page.to_u64(), low, baked)?, opts)
+            .None => 0u8
+        }
+    } catch {
+        e => { std.sys.Stdio.eprintln("escapement: ${e.detail}"); 1u8 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost, std.tasks.PoolTasks } { run(std.os.args()) }
+}

@@ -1,0 +1,110 @@
+/// Moving items along belts. A tile is 256 units long and items keep 64 units apart, four to a lane.
+namespace esc
+
+pub const GAP: i64 = 64
+
+/// Puts an item on a lane at `p` if there is room around it.
+pub fn belt_put(mut b: Belt, lane: u64, item: u64, p: i64) -> bool {
+    let n = b.n[lane]
+    if n >= 4 { return false }
+    let o = lane * 4
+    let i: u64 = 0
+    while i < n && b.pos[o + i] > p { i = i + 1 }
+    if i > 0 && b.pos[o + i - 1] - p < GAP { return false }
+    if i < n && p - b.pos[o + i] < GAP { return false }
+    let q = n
+    while q > i { b.it[o + q] = b.it[o + q - 1]; b.pos[o + q] = b.pos[o + q - 1]; q = q - 1 }
+    b.it[o + i] = item
+    b.pos[o + i] = p
+    b.n[lane] = n + 1
+    true
+}
+pub fn belt_del(mut b: Belt, lane: u64, i: u64) -> u64 {
+    let o = lane * 4
+    let item = b.it[o + i]
+    for q in i..(b.n[lane] - 1) { b.it[o + q] = b.it[o + q + 1]; b.pos[o + q] = b.pos[o + q + 1] }
+    b.n[lane] = b.n[lane] - 1
+    item
+}
+
+/// Hands the front item of a lane to the next tile. Returns false when there is no room.
+fn hand_on(mut g: Game, dst: u64, lane: u64, join: u64, item: u64, over: i64) -> bool {
+    let s = g.ents[dst - 1].sub
+    if join == 0 {
+        let n = g.belts[s].n[lane]
+        let p = over
+        if n >= 4 { return false }
+        if n > 0 {
+            let last = g.belts[s].pos[lane * 4 + n - 1]
+            if last < GAP { return false }
+            p = std.num.min(p, last - GAP)
+        }
+        g.belts[s].it[lane * 4 + n] = item
+        g.belts[s].pos[lane * 4 + n] = p
+        g.belts[s].n[lane] = n + 1
+        true
+    } else {
+        belt_put(mut g.belts[s], join - 1, item, 112)
+    }
+}
+
+/// Picks where a splitter sends its next item: ent + 1, or 0 to wait.
+fn split_target(mut g: Game, b: u64, item: u64, lane: u64) -> u64 {
+    let i = g.belts[b].ent
+    let e = g.ents[i]
+    for q in 0u64..3u64 {
+        // Direction order rotates so outputs share evenly. A priority or filter pins the front.
+        let turn = if e.mode == 1 || e.filter != 0 { q } else { (q + g.belts[b].rr) % 3 }
+        let d = if turn == 0 { e.d } else if turn == 1 { (e.d + 1) % 4 } else { (e.d + 3) % 4 }
+        if e.filter != 0 && (turn == 0) != (item == e.filter) { continue }
+        let o = who(g, e.x + dx(d), e.y + dy(d))
+        if o == 0 { continue }
+        let t = g.ents[o - 1]
+        let c = g.db.kinds[t.kind].class
+        let ok = (c == C_BELT && t.d == d) || (c == C_TUNNEL && t.d == d && t.mode == 0) || (c == C_SPLIT && turn == 0)
+        if !ok { continue }
+        let s = t.sub
+        let n = g.belts[s].n[lane]
+        if n >= 4 || (n > 0 && g.belts[s].pos[lane * 4 + n - 1] < GAP) { continue }
+        g.belts[b].rr = (g.belts[b].rr + 1 + q) % 3
+        return o
+    }
+    0
+}
+
+pub fn step_belts(mut g: Game) {
+    for bi in 0u64..g.border.len() {
+        let b = g.border[bi]
+        if g.belts[b].n[0] + g.belts[b].n[1] == 0 { continue }
+        let i = g.belts[b].ent
+        let split = g.ents[i].kind == SPLITTER
+        let spd = g.belts[b].spd
+        for lane in 0u64..2u64 {
+            let o = lane * 4
+            let n = g.belts[b].n[lane]
+            if n == 0 { continue }
+            let nxt = g.belts[b].nxt
+            let p = g.belts[b].pos[o] + spd
+            let gone = false
+            if p >= 256 {
+                let item = g.belts[b].it[o]
+                if split {
+                    let t = split_target(mut g, b, item, lane)
+                    if t > 0 { gone = hand_on(mut g, t, lane, 0, item, p - 256) }
+                } else if nxt > 0 { gone = hand_on(mut g, nxt, lane, g.belts[b].join, item, p - 256) }
+            }
+            if gone { let _ = belt_del(mut g.belts[b], lane, 0) }
+            else {
+                let stop: i64 = if nxt > 0 || split { 255 } else { 224 }
+                g.belts[b].pos[o] = std.num.max(g.belts[b].pos[o], std.num.min(p, stop))
+            }
+            let m = g.belts[b].n[lane]
+            let from: u64 = if gone { 0 } else { 1 }
+            for q in from..m {
+                let want = g.belts[b].pos[o + q] + spd
+                let lim: i64 = if q == 0 { 255 } else { g.belts[b].pos[o + q - 1] - GAP }
+                g.belts[b].pos[o + q] = std.num.max(g.belts[b].pos[o + q], std.num.min(want, lim))
+            }
+        }
+    }
+}

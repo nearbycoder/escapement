@@ -1,0 +1,86 @@
+/// Bounces one ESCAPEMENT sound: `escapement_audio <name> <out-dir>`.
+/// Writes `<name>.wav` for encoding and `<name>.json`, its entry in the sound table. Loops also
+/// write `<name>.loop.wav`, the bare loop, for seam checks.
+namespace bloodshot.escapement_audio
+
+/// Wrapped audio on each side of the loop region. Any AAC delay up to this length stays seamless.
+const PAD_S: f64 = 1.0
+
+fn gain_for(target: f32, measured: f32) -> f64 {
+    let g = audio.db_to_lin(target - measured).to_f64()
+    audio.clamp_f64((g * 100.0 + 0.5).to_u64().to_f64() / 100.0, 0.01, 1.0)
+}
+
+fn save(dir: str, name: str, buf: audio.Buffer) needs { std.sys.Fs } fails { bloodshot.Error } {
+    bloodshot.write_wav_i24("$dir/$name.wav", buf)?
+}
+
+fn text(path: str, body: str) needs { std.sys.Fs } fails { bloodshot.Error } {
+    try { std.sys.write_text(path, body)? } catch {
+        std.sys.IoError { .. } => fail bloodshot.err(bloodshot.ErrorKind.Audio, "cannot write $path")
+    }
+}
+
+/// Unrolls the loop: its last second, the loop, then its first second again.
+fn padded(loop_buf: audio.Buffer) -> audio.Buffer {
+    let n = loop_buf.frames()
+    let pad = audio.ns_to_frame(ns(PAD_S), audio.SR)
+    let out = audio.Buffer.silent(audio.SR, n + 2 * pad)
+    for i in 0..(n + 2 * pad) {
+        let src = (n - pad + i) % n
+        out.samples[i * 2] = loop_buf.samples[src * 2]
+        out.samples[i * 2 + 1] = loop_buf.samples[src * 2 + 1]
+    }
+    out
+}
+
+fn music(dir: str, name: str, song: Song, buf: audio.Buffer, game_lufs: f32)
+    needs { std.sys.Fs } fails { bloodshot.Error }
+{
+    let q = audio.analyze_qa_loop(buf, -18.0, 6.0, -1.0, .Some(0.05))
+    save(dir, "$name.loop", buf)?
+    save(dir, name, padded(buf))?
+    let end = PAD_S + song.loop_s()
+    let total = end + PAD_S
+    let gain = gain_for(game_lufs, q.integrated_lufs)
+    text("$dir/$name.json", "{ \"file\": \"$name.m4a\", \"loop\": true, \"duration\": ${total}, \"loopStart\": ${PAD_S}, \"loopEnd\": ${end}, \"bpm\": ${song.bpm}, \"gain\": ${gain}, \"lufs\": ${q.integrated_lufs}, \"peakDb\": ${q.true_peak_dbtp} }")?
+}
+
+fn bounce(name: str, dir: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { bloodshot.Error } {
+    match name {
+        "music_day" => music(dir, name, day_song(), music_day(), -26.0)?
+        "music_deep" => music(dir, name, deep_song(), music_deep(), -26.0)?
+        "music_launch" => music(dir, name, launch_song(), music_launch(), -20.0)?
+        _ => {
+            let .Some(buf) = cue(name) else { return false }
+            let spec = cue_spec(name)
+            // Pad short cues to the 400 ms window the loudness meter needs.
+            let window = audio.sfx.Track.new(ns(1.0) + audio.frame_to_ns(buf.frames(), audio.SR), audio.SR)
+            window.mix_buffer(buf, ns(0.4), 0.0)
+            let m = audio.measure_lufs(window.samples.view_of(), audio.SR)
+            let gain = gain_for(spec.target_lufs, m.max_momentary_lufs)
+            let secs = buf.frames().to_f64() / 48000.0
+            save(dir, name, buf)?
+            text("$dir/$name.json", "{ \"file\": \"$name.m4a\", \"loop\": false, \"duration\": ${secs}, \"gain\": ${gain}, \"rateJitter\": ${spec.vary}, \"lufs\": ${m.max_momentary_lufs}, \"peakDb\": ${m.true_peak_dbtp} }")?
+        }
+    }
+    true
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if args.len() != 2 {
+            std.sys.Stdio.eprintln("usage: escapement_audio <name> <out-dir>")
+            return 2u8
+        }
+        try {
+            if bounce(args[0], args[1])? { 0u8 } else {
+                std.sys.Stdio.eprintln("unknown sound: ${args[0]}")
+                2u8
+            }
+        } catch {
+            e => { std.sys.Stdio.eprintln("escapement_audio: ${e.detail}"); 1u8 }
+        }
+    }
+}

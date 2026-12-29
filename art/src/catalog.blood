@@ -1,0 +1,99 @@
+/// Every model name in the brief and the function that builds it.
+namespace bloodshot.escapement
+
+pub const BUILDINGS: str = "belt_straight belt_curve belt_curve_l tunnel_in tunnel_out splitter inserter inserter_long inserter_stack inserter_burner chest_wood chest_iron chest_steel chest_supply chest_demand drone_port drone burner_drill drill deep_drill pumpjack furnace_stone furnace_steel furnace_arc assembler1 assembler2 assembler3 chem_plant refinery centrifuge liquefier autoclave lab pump pipe_x pipe_i pipe_l pipe_t pipe_end pipe_tunnel tank boiler engine solar accumulator reactor pole_small pole_medium substation metronome moon_catcher lamp cradle ark_1 ark_2 ark_3 ark_4 ark_5 ark_6 player tree_1 tree_2 tree_3 coral_1 coral_2 coral_3 rock_1 rock_2 rock_3 ore_1 ore_2 ore_3 seep wreck_1 wreck_2 wreck_3 meteor ghost_arrow"
+pub const ITEMS: str = "driftwood stone coal iron_ore copper_ore quartz bauxite rutile uranium_ore moonshard iron_plate copper_plate brick steel glass silicon aluminium titanium lithium gear copper_wire iron_rod spring bearing motor circuit adv_circuit processor chronochip concrete frame plastic rubber sulfur battery carbon_fiber composite aerogel heat_tile superalloy solid_fuel fuel_rod ruby sapphire emerald ruby2 sapphire2 emerald2 dial_red dial_green dial_blue dial_amber dial_violet dial_white dial_black thruster turbopump astrolabe hull_section life_support cryotank propellant seed_vault cryo_pod reactor_core heat_shield memory_core"
+
+pub fn words(s: str) -> Vec<str> { s.split(" ") }
+pub fn catalogue() -> Vec<str> {
+    let all = words(BUILDINGS)
+    for w in words(ITEMS) { all.push("item_$w") }
+    all
+}
+
+pub fn make(name: str, detail: u64) -> Model {
+    let m = Model.new(name, detail)
+    if name.starts_with("item_") { item(mut m, name[5..name.len()]); return m }
+    match name {
+        "belt_straight" => belt_straight(mut m)
+        "belt_curve" => belt_curve(mut m, false)
+        "belt_curve_l" => belt_curve(mut m, true)
+        "tunnel_in" => tunnel(mut m, true)
+        "tunnel_out" => tunnel(mut m, false)
+        "splitter" => splitter(mut m)
+        "inserter" => inserter(mut m)
+        "inserter_long" => inserter_long(mut m)
+        "inserter_stack" => inserter_stack(mut m)
+        "inserter_burner" => inserter_burner(mut m)
+        "chest_wood" => chest_wood(mut m)
+        "chest_iron" => chest_iron(mut m)
+        "chest_steel" => chest_steel(mut m)
+        "chest_supply" => chest_supply(mut m)
+        "chest_demand" => chest_demand(mut m)
+        "drone_port" => drone_port(mut m)
+        "drone" => drone(mut m)
+        "burner_drill" => burner_drill(mut m)
+        "drill" => drill(mut m)
+        "deep_drill" => deep_drill(mut m)
+        "pumpjack" => pumpjack(mut m)
+        "furnace_stone" => furnace_stone(mut m)
+        "furnace_steel" => furnace_steel(mut m)
+        "furnace_arc" => furnace_arc(mut m)
+        "assembler1" => assembler(mut m, 1)
+        "assembler2" => assembler(mut m, 2)
+        "assembler3" => assembler(mut m, 3)
+        "chem_plant" => chem_plant(mut m)
+        "refinery" => refinery(mut m)
+        "centrifuge" => centrifuge(mut m)
+        "liquefier" => liquefier(mut m)
+        "autoclave" => autoclave(mut m)
+        "lab" => lab(mut m)
+        "pump" => pump(mut m)
+        "pipe_x" => pipe_x(mut m)
+        "pipe_i" => pipe_i(mut m)
+        "pipe_l" => pipe_l(mut m)
+        "pipe_t" => pipe_t(mut m)
+        "pipe_end" => pipe_end(mut m)
+        "pipe_tunnel" => pipe_tunnel(mut m)
+        "tank" => tank(mut m)
+        "boiler" => boiler(mut m)
+        "engine" => engine(mut m)
+        "solar" => solar(mut m)
+        "accumulator" => accumulator(mut m)
+        "reactor" => reactor(mut m)
+        "pole_small" => pole_small(mut m)
+        "pole_medium" => pole_medium(mut m)
+        "substation" => substation(mut m)
+        "metronome" => metronome(mut m)
+        "moon_catcher" => moon_catcher(mut m)
+        "lamp" => lamp(mut m)
+        "cradle" => cradle(mut m)
+        "ark_1" => ark(mut m, 1)
+        "ark_2" => ark(mut m, 2)
+        "ark_3" => ark(mut m, 3)
+        "ark_4" => ark(mut m, 4)
+        "ark_5" => ark(mut m, 5)
+        "ark_6" => ark(mut m, 6)
+        "player" => player(mut m)
+        "tree_1" => tree(mut m, 0)
+        "tree_2" => tree(mut m, 1)
+        "tree_3" => tree(mut m, 2)
+        "coral_1" => coral(mut m, 0)
+        "coral_2" => coral(mut m, 1)
+        "coral_3" => coral(mut m, 2)
+        "rock_1" => boulder(mut m, 0)
+        "rock_2" => boulder(mut m, 1)
+        "rock_3" => boulder(mut m, 2)
+        "ore_1" => ore(mut m, 0)
+        "ore_2" => ore(mut m, 1)
+        "ore_3" => ore(mut m, 2)
+        "seep" => seep(mut m)
+        "wreck_1" => wreck(mut m, 0)
+        "wreck_2" => wreck(mut m, 1)
+        "wreck_3" => wreck(mut m, 2)
+        "meteor" => meteor(mut m)
+        "ghost_arrow" => ghost_arrow(mut m)
+        _ => {}
+    }
+    m
+}

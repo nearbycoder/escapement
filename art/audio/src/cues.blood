@@ -1,10 +1,8 @@
-/// One-shots, tuned to D major pentatonic so they sit inside any of the three loops.
+/// The hand's sounds: buttons, building, digging, walking. All tuned to D major pentatonic, so they sit inside any song.
 /// Contacts start 1 ms into the file: the picture never waits for the sound.
 namespace bloodshot.escapement_audio
 
 const T0: f64 = 0.001
-
-fn cue_track(dur_s: f64) -> audio.sfx.Track { audio.sfx.Track.new(ns(dur_s), audio.SR) }
 
 /// A dull wooden body: marimba bar with the ring damped by a hand.
 fn block(mut tr: audio.sfx.Track, t_s: f64, midi: f32, vel: f64, ring: f64) {
@@ -17,296 +15,526 @@ fn knock(mut tr: audio.sfx.Track, t_s: f64, hz: f64, dur_ms: f64, gain: f64) {
     tr.strike(ns(t_s), audio.sfx.ModalMaterial.Wood, hz, dur_ms, 0.55, 0.0, gain)
 }
 
-/// A small brass part touching another. Quiet, and always behind the wood.
-fn brass_touch(mut tr: audio.sfx.Track, t_s: f64, midi: f32, vel: f64, ring_s: f64) {
-    strike_bar(mut tr, t_s, Bar {
-        ratio: [1.0, 2.76, 5.40, 0.0], level: [1.0, 0.30, 0.08, 0.0], ring: [1.0, 0.5, 0.25, 1.0]
-        t60_s: ring_s * std.f64.pow(2.0, (midi.to_f64() - 62.0) / 17.0), halve_st: 17.0
-        attack_ms: 0.8, thud: 0.0, thud_hz: 800.0
-    }, midi, vel, 0.0)
-}
-
-/// One pawl dropping into a ratchet tooth.
+/// One pawl dropping into a ratchet tooth: wood for the weight, steel for the edge.
 fn pawl(mut tr: audio.sfx.Track, t_s: f64, midi: f32, vel: f64) {
-    block(mut tr, t_s, midi, vel * 0.6, 0.12)
-    knock(mut tr, t_s, hz(midi) * 1.5, 26.0, 0.85 * vel)
+    block(mut tr, t_s, midi, vel * 0.5, 0.12)
+    knock(mut tr, t_s, hz(midi) * 1.5, 26.0, 0.7 * vel)
+    hit(mut tr, t_s, steel(1560.0, 0.022).view_of(), 0.30 * vel, 0.1, 0.0)
 }
 
-/// Low-passed noise under a slow envelope: exhaust, wind, falling rock.
-/// Cutoff glides from `f0` to `f1`; the level peaks at `peak_s`.
-fn rumble(mut tr: audio.sfx.Track, t_s: f64, dur_s: f64, peak_s: f64, f0: f64, f1: f64, level: f64) {
-    let sr = tr.sample_rate.to_f64()
-    let start = (t_s * sr).to_u64()
-    let len = std.num.min((dur_s * sr).to_u64(), tr.frames() - start)
-    let a: f64 = 0.0
-    let b: f64 = 0.0
-    let slow: f64 = 0.0
-    let dc: f64 = 0.0
-    for i in 0..len {
-        let t = i.to_f64() / sr
-        let u = t / dur_s
-        let up = audio.clamp_f64(t / peak_s, 0.0, 1.0)
-        let down = audio.clamp_f64((dur_s - t) / (dur_s - peak_s), 0.0, 1.0)
-        let env = up * up * (3.0 - 2.0 * up) * down * down
-        let f = f0 * std.f64.pow(f1 / f0, u)
-        let k = 1.0 - std.f64.exp(-std.f64.TAU * f / sr)
-        a += k * (tr.white_noise() - a)
-        b += k * (a - b)
-        dc += 0.004 * (b - dc)
-        slow += 0.0012 * (tr.white_noise() - slow)
-        let y = (b - dc) * env * level * (1.0 + 9.0 * slow) * std.f64.sqrt(6000.0 / f)
-        let j = (start + i) * 2
-        tr.samples[j] = tr.samples[j] + y.to_f32()
-        tr.samples[j + 1] = tr.samples[j + 1] + y.to_f32()
-    }
+/// A building meeting the ground. `mass` 0 a belt .. 1 a factory hall.
+fn seat(mut tr: audio.sfx.Track, t_s: f64, mass: f64, vel: f64) {
+    let low = 146.83 * std.f64.pow(0.375, mass)
+    hit(mut tr, t_s, wood(low * 2.0, 0.07 + 0.10 * mass).view_of(), 0.55 * vel, 1.2 + 1.6 * mass, 0.0)
+    hit(mut tr, t_s, iron(low, 0.13 + 0.42 * mass).view_of(), 0.60 * vel, 2.0 + 2.0 * mass, 0.0)
+    hit(mut tr, t_s + 0.002, enamel(760.0 * std.f64.pow(0.36, mass), 0.055 + 0.13 * mass).view_of(), 0.26 * vel, 0.5, 0.0)
+    grit(mut tr, t_s, Grit { f0: 950.0 - 500.0 * mass, f1: 330.0, q: 0.6, up_ms: 1.0, t60_ms: 60.0 + 260.0 * mass, level: 0.26 * vel }, 0.0)
 }
 
-/// How one cue is finished: tone, optional room, and its place in the game mix.
+/// How one cue is finished, and its place in the game.
 @derive(Copy)
 pub struct CueSpec {
-    /// Low-pass on the whole cue.
-    tone_hz: f64 = 6000.0
+    /// How many different takes the file holds, and how long each is.
+    takes: u64 = 1
+    dur_s: f64
+    tone_hz: f64 = 15000.0
     room_s: f32 = 0.0
     room_db: f32 = 0.0
-    /// Loudest 400 ms in the game, after the suggested gain.
-    target_lufs: f32 = -32.0
-    /// Suggested random playback-rate spread, so repeats never machine-gun.
-    vary: f64 = 0.0
+    /// Loudest 400 ms as it leaves the speakers with every slider where it starts. Songs sit near -23.
+    lufs: f32
+    /// Random pitch, in semitones either way, on top of the takes.
+    drift: f64 = 0.1
+    /// Room and width need two channels; nearly everything else is one.
+    stereo: bool = false
+}
+
+pub fn cue_names() -> Vec<str> {
+    "click tick open close tab toggle deny hold stow turn queue copy fed taken place_s place_m place_l place_xl bolt lift lift_l link swing chop chop_done rock rock_done ore ore_done coral coral_done hull hull_open unbolt pop craft step_salt step_sand step_silt step_reef step_metal buckle t_pawl t_press t_arm t_servo t_chuff t_drill t_tock t_pump t_dial t_spark first best stamp wind feat core stage era power_down power_up alarm moon_warn moon_fall moon_land shard launch release gull buoy groan chain reefs hullcall".split(" ")
 }
 
 pub fn cue_spec(name: str) -> CueSpec {
     match name {
-        "click" => CueSpec { tone_hz: 6000.0, target_lufs: -40.0, vary: 0.03 }
-        "place" => CueSpec { tone_hz: 6000.0, target_lufs: -31.0, vary: 0.06 }
-        "remove" => CueSpec { tone_hz: 6000.0, target_lufs: -32.0, vary: 0.06 }
-        "rotate" => CueSpec { tone_hz: 6000.0, target_lufs: -35.0, vary: 0.04 }
-        "craft" => CueSpec { target_lufs: -31.0, vary: 0.02 }
-        "pickup" => CueSpec { target_lufs: -35.0, vary: 0.06 }
-        "mine_stone" => CueSpec { tone_hz: 6000.0, target_lufs: -31.0, vary: 0.08 }
-        "mine_ore" => CueSpec { tone_hz: 6000.0, target_lufs: -31.0, vary: 0.08 }
-        "chop" => CueSpec { tone_hz: 6000.0, target_lufs: -31.0, vary: 0.08 }
-        "error" => CueSpec { tone_hz: 3400.0, target_lufs: -31.0 }
-        "unlock" => CueSpec { room_s: 1.1, room_db: -9.0, target_lufs: -27.0 }
-        "research_done" => CueSpec { room_s: 1.6, room_db: -7.0, target_lufs: -25.0 }
-        "stage_done" => CueSpec { tone_hz: 7000.0, room_s: 2.0, room_db: -7.0, target_lufs: -21.0 }
-        "launch" => CueSpec { tone_hz: 7000.0, room_s: 2.4, room_db: -8.0, target_lufs: -18.0 }
-        "meteor" => CueSpec { tone_hz: 5000.0, room_s: 1.4, room_db: -9.0, target_lufs: -24.0, vary: 0.05 }
-        _ => CueSpec {}
+        // Interface: small, near, dry.
+        "click" => CueSpec { takes: 3, dur_s: 0.13, lufs: -31.0 }
+        "tick" => CueSpec { takes: 3, dur_s: 0.06, lufs: -43.0 }
+        "open" => CueSpec { takes: 2, dur_s: 0.30, lufs: -30.0 }
+        "close" => CueSpec { takes: 2, dur_s: 0.28, lufs: -31.0 }
+        "tab" => CueSpec { takes: 3, dur_s: 0.12, lufs: -33.0 }
+        "toggle" => CueSpec { takes: 2, dur_s: 0.16, lufs: -30.0 }
+        "deny" => CueSpec { takes: 2, dur_s: 0.36, lufs: -27.0, drift: 0.0 }
+        "hold" => CueSpec { takes: 3, dur_s: 0.26, lufs: -31.0 }
+        "stow" => CueSpec { takes: 2, dur_s: 0.26, lufs: -33.0 }
+        "turn" => CueSpec { takes: 3, dur_s: 0.26, lufs: -29.0 }
+        "queue" => CueSpec { takes: 2, dur_s: 0.30, lufs: -28.0 }
+        "copy" => CueSpec { dur_s: 0.40, lufs: -30.0 }
+        "fed" => CueSpec { takes: 3, dur_s: 0.42, lufs: -28.0 }
+        "taken" => CueSpec { takes: 3, dur_s: 0.40, lufs: -27.0 }
+        // Building.
+        "place_s" => CueSpec { takes: 3, dur_s: 0.34, lufs: -26.0 }
+        "place_m" => CueSpec { takes: 3, dur_s: 0.62, lufs: -22.5 }
+        "place_l" => CueSpec { takes: 2, dur_s: 1.15, room_s: 0.7, room_db: -14.0, lufs: -19.0 }
+        "place_xl" => CueSpec { dur_s: 2.8, room_s: 1.5, room_db: -10.0, lufs: -15.0, drift: 0.0, stereo: true }
+        "bolt" => CueSpec { takes: 3, dur_s: 0.40, lufs: -29.0 }
+        "lift" => CueSpec { takes: 3, dur_s: 0.34, lufs: -26.0 }
+        "lift_l" => CueSpec { takes: 2, dur_s: 0.80, lufs: -22.0 }
+        "link" => CueSpec { takes: 3, dur_s: 0.42, lufs: -27.0, drift: 0.0 }
+        // Digging and cutting.
+        "swing" => CueSpec { takes: 3, dur_s: 0.22, lufs: -35.0 }
+        "chop" => CueSpec { takes: 4, dur_s: 0.36, lufs: -23.0 }
+        "chop_done" => CueSpec { takes: 2, dur_s: 1.25, lufs: -19.0 }
+        "rock" => CueSpec { takes: 4, dur_s: 0.42, lufs: -23.0 }
+        "rock_done" => CueSpec { takes: 2, dur_s: 1.10, lufs: -19.0 }
+        "ore" => CueSpec { takes: 4, dur_s: 0.46, lufs: -23.5 }
+        "ore_done" => CueSpec { takes: 2, dur_s: 0.80, lufs: -21.0 }
+        "coral" => CueSpec { takes: 4, dur_s: 0.34, lufs: -24.0 }
+        "coral_done" => CueSpec { takes: 2, dur_s: 0.90, lufs: -20.0 }
+        "hull" => CueSpec { takes: 4, dur_s: 0.80, lufs: -23.0 }
+        "hull_open" => CueSpec { dur_s: 3.2, room_s: 1.6, room_db: -9.0, lufs: -17.0, drift: 0.0, stereo: true }
+        "unbolt" => CueSpec { takes: 3, dur_s: 0.22, lufs: -27.0 }
+        "pop" => CueSpec { takes: 4, dur_s: 0.22, lufs: -30.0 }
+        "craft" => CueSpec { takes: 3, dur_s: 0.80, lufs: -25.0 }
+        // Walking: under everything.
+        "step_salt" => CueSpec { takes: 4, dur_s: 0.16, lufs: -37.0, drift: 0.5 }
+        "step_sand" => CueSpec { takes: 4, dur_s: 0.17, lufs: -38.0, drift: 0.5 }
+        "step_silt" => CueSpec { takes: 4, dur_s: 0.17, lufs: -38.0, drift: 0.5 }
+        "step_reef" => CueSpec { takes: 4, dur_s: 0.16, lufs: -37.0, drift: 0.5 }
+        "step_metal" => CueSpec { takes: 4, dur_s: 0.20, lufs: -36.0, drift: 0.3 }
+        "buckle" => CueSpec { takes: 3, dur_s: 0.14, lufs: -45.0, drift: 0.3 }
+        // Machine strokes. The game mixes these by distance and by how many are talking.
+        "t_pawl" => CueSpec { takes: 3, dur_s: 0.22, lufs: -33.0, drift: 0.0 }
+        "t_press" => CueSpec { takes: 3, dur_s: 0.22, lufs: -31.0 }
+        "t_arm" => CueSpec { takes: 3, dur_s: 0.14, lufs: -36.0 }
+        "t_servo" => CueSpec { takes: 3, dur_s: 0.22, lufs: -41.0 }
+        "t_chuff" => CueSpec { takes: 3, dur_s: 0.46, lufs: -28.0 }
+        "t_drill" => CueSpec { takes: 3, dur_s: 0.34, lufs: -31.0 }
+        "t_tock" => CueSpec { takes: 2, dur_s: 0.30, lufs: -26.0, drift: 0.0 }
+        "t_pump" => CueSpec { takes: 3, dur_s: 0.36, lufs: -31.0 }
+        "t_dial" => CueSpec { takes: 2, dur_s: 0.90, lufs: -38.0, drift: 0.0 }
+        "t_spark" => CueSpec { takes: 3, dur_s: 0.30, lufs: -31.0 }
+        // Rewards climb from a glint to a bell tower.
+        "first" => CueSpec { dur_s: 1.4, room_s: 1.0, room_db: -10.0, lufs: -26.0, drift: 0.0 }
+        "best" => CueSpec { dur_s: 1.3, room_s: 0.9, room_db: -12.0, lufs: -25.0, drift: 0.0 }
+        "stamp" => CueSpec { dur_s: 0.50, lufs: -20.0, drift: 0.0 }
+        "wind" => CueSpec { dur_s: 0.95, lufs: -26.0, drift: 0.0 }
+        "feat" => CueSpec { dur_s: 2.6, room_s: 1.4, room_db: -8.0, lufs: -20.0, drift: 0.0, stereo: true }
+        "core" => CueSpec { dur_s: 4.2, room_s: 2.4, room_db: -5.0, lufs: -20.0, drift: 0.0, stereo: true }
+        "era" => CueSpec { dur_s: 5.0, room_s: 2.2, room_db: -6.0, lufs: -16.0, drift: 0.0, stereo: true }
+        "stage" => CueSpec { takes: 2, dur_s: 7.0, room_s: 2.8, room_db: -6.0, lufs: -12.5, drift: 0.0, stereo: true }
+        // Power and trouble.
+        "power_down" => CueSpec { dur_s: 2.0, lufs: -21.0, drift: 0.0 }
+        "power_up" => CueSpec { dur_s: 1.5, lufs: -22.0, drift: 0.0 }
+        "alarm" => CueSpec { dur_s: 1.3, room_s: 0.7, room_db: -14.0, lufs: -25.0, drift: 0.0 }
+        // The Moon.
+        "moon_warn" => CueSpec { dur_s: 5.0, room_s: 3.0, room_db: -4.0, lufs: -20.0, drift: 0.0, stereo: true }
+        "moon_fall" => CueSpec { takes: 2, dur_s: 3.0, lufs: -24.0, drift: 0.4 }
+        "moon_land" => CueSpec { takes: 3, dur_s: 1.4, room_s: 1.2, room_db: -12.0, lufs: -17.0, drift: 0.0 }
+        "shard" => CueSpec { takes: 2, dur_s: 1.1, room_s: 0.9, room_db: -12.0, lufs: -26.0, drift: 0.0 }
+        // Leaving.
+        "release" => CueSpec { dur_s: 2.2, room_s: 2.6, room_db: -7.0, lufs: -14.0, drift: 0.0, stereo: true }
+        "launch" => CueSpec { dur_s: 13.0, room_s: 2.8, room_db: -9.0, lufs: -11.0, drift: 0.0, stereo: true }
+        // Far away.
+        "gull" => CueSpec { takes: 3, dur_s: 2.4, tone_hz: 5200.0, room_s: 2.6, room_db: -2.0, lufs: -40.0, drift: 0.8 }
+        "buoy" => CueSpec { takes: 2, dur_s: 4.2, tone_hz: 2600.0, room_s: 3.0, room_db: -2.0, lufs: -40.0, drift: 0.0 }
+        "groan" => CueSpec { takes: 2, dur_s: 3.4, tone_hz: 3000.0, room_s: 1.8, room_db: -4.0, lufs: -33.0, drift: 1.0 }
+        "chain" => CueSpec { takes: 2, dur_s: 1.0, tone_hz: 8000.0, room_s: 0.8, room_db: -8.0, lufs: -39.0, drift: 0.8 }
+        "reefs" => CueSpec { takes: 3, dur_s: 0.9, room_s: 0.5, room_db: -12.0, lufs: -40.0, drift: 0.8 }
+        "hullcall" => CueSpec { takes: 2, dur_s: 6.0, tone_hz: 1800.0, room_s: 4.0, room_db: 0.0, lufs: -38.0, drift: 0.6 }
+        _ => CueSpec { dur_s: 1.0, lufs: -30.0 }
     }
 }
 
-/// The same bowed or blown note shape the loops use, in seconds.
-fn held(start: f64, crest: f64, end: f64, midi: f32, level_db: f32, pan: f32) -> bloodshot.Swell {
-    bloodshot.Swell { start_s: start, crest_s: crest, end_s: end, hz: hz(midi), level_db, pan }
+/// Take `k` of one cue, on its own track.
+fn draw(name: str, k: u64, dur_s: f64) -> Option<audio.sfx.Track> {
+    let tr = audio.sfx.Track.new(ns(dur_s), audio.SR)
+    for _ in 0..(k * 64 + name.len) { let _ = tr.white_noise() }
+    if work_stroke(name, k, mut tr) || by_hand(name, k, mut tr) || step(name, mut tr) || far_off(name, k, mut tr) { return .Some(move tr) }
+    reward(name, k, dur_s)
 }
 
-fn draw(name: str) -> Option<audio.sfx.Track> {
-    let cel = Bar.celesta()
+fn by_hand(name: str, k: u64, mut tr: audio.sfx.Track) -> bool {
+    // Takes differ in where the thing was struck, never enough to change its size.
+    let v = 1.0 + 0.05 * wobble(k.to_f64() * 2.7 + 0.9)
+    let w = 1.0 + 0.05 * wobble(k.to_f64() * 5.1 + 2.0)
     match name {
-        // A fingertip on a boxwood key.
+        // An enamel key on a brass dome.
         "click" => {
-            let tr = cue_track(0.09)
-            block(mut tr, T0, pitch("A4"), 0.42, 0.055)
-            knock(mut tr, T0, 620.0, 32.0, 0.62)
-            puff(mut tr, T0, 1500.0, 9.0, 0.09, 0.0)
-            .Some(move tr)
+            hit(mut tr, T0, enamel(820.0 * v, 0.040).view_of(), 0.34, 0.5, 0.0)
+            hit(mut tr, T0, wood(440.0, 0.045).view_of(), 0.40, 0.8, 0.0)
+            hit(mut tr, T0 + 0.009, steel(1380.0 * w, 0.020).view_of(), 0.30, 0.1, 0.0)
         }
-        // Wood set down on felt, with a hint of brass settling into its seat.
-        "place" => {
-            let tr = cue_track(0.32)
-            block(mut tr, T0, pitch("D3"), 0.50, 0.17)
-            block(mut tr, T0 + 0.003, pitch("A3"), 0.56, 0.17)
-            knock(mut tr, T0, 330.0, 62.0, 1.7)
-            puff(mut tr, T0, 900.0, 26.0, 0.20, 0.0)
-            brass_touch(mut tr, T0 + 0.034, pitch("D5"), 0.07, 0.22)
-            .Some(move tr)
+        "tick" => {
+            hit(mut tr, T0, steel(1480.0 * v, 0.016).view_of(), 0.5, 0.1, 0.0)
+            hit(mut tr, T0, wood(660.0 * w, 0.018).view_of(), 0.35, 0.4, 0.0)
         }
-        // The same block lifted: contact first, then a lighter, higher release.
-        "remove" => {
-            let tr = cue_track(0.30)
-            puff(mut tr, T0, 900.0, 45.0, 0.12, 0.0)
-            block(mut tr, T0, pitch("A3"), 0.42, 0.12)
-            knock(mut tr, T0, 340.0, 40.0, 0.60)
-            block(mut tr, T0 + 0.062, pitch("E4"), 0.50, 0.14)
-            knock(mut tr, T0 + 0.062, 520.0, 36.0, 0.62)
-            .Some(move tr)
+        // A drawer runs out on felt and stops against its catch.
+        "open" => {
+            grit(mut tr, T0, Grit { f0: 420.0, f1: 1500.0 * v, q: 0.8, up_ms: 45.0, t60_ms: 80.0, level: 0.13 }, 0.0)
+            hit(mut tr, 0.072, wood(293.67, 0.06).view_of(), 0.42, 1.0, 0.0)
+            hit(mut tr, 0.073, enamel(980.0 * v, 0.05).view_of(), 0.22, 0.4, 0.0)
+            hit(mut tr, 0.075, brass(880.0, 0.12).view_of(), 0.13, 0.4, 0.0)
         }
-        // Two pawl clicks and the stop.
-        "rotate" => {
-            let tr = cue_track(0.22)
+        "close" => {
+            hit(mut tr, T0, steel(1240.0 * v, 0.022).view_of(), 0.22, 0.12, 0.0)
+            grit(mut tr, T0 + 0.004, Grit { f0: 1300.0 * v, f1: 420.0, q: 0.8, up_ms: 20.0, t60_ms: 80.0, level: 0.12 }, 0.0)
+            hit(mut tr, 0.068, wood(220.0, 0.07).view_of(), 0.55, 1.4, 0.0)
+            hit(mut tr, 0.069, enamel(640.0 * w, 0.045).view_of(), 0.16, 0.6, 0.0)
+        }
+        // A card flicked forward in its index.
+        "tab" => {
+            grit(mut tr, T0, Grit { f0: 2300.0 * v, f1: 1100.0, q: 0.8, up_ms: 5.0, t60_ms: 26.0, level: 0.22 }, 0.0)
+            hit(mut tr, T0 + 0.016, enamel(1060.0 * w, 0.030).view_of(), 0.34, 0.3, 0.0)
+            hit(mut tr, T0 + 0.016, wood(587.33, 0.03).view_of(), 0.30, 0.6, 0.0)
+        }
+        // A bat-handled switch goes over centre.
+        "toggle" => {
+            hit(mut tr, T0, steel(1180.0 * v, 0.018).view_of(), 0.30, 0.12, 0.0)
+            hit(mut tr, T0 + 0.017, brass(740.0, 0.055).view_of(), 0.34, 0.4, 0.0)
+            hit(mut tr, T0 + 0.017, enamel(900.0 * w, 0.04).view_of(), 0.26, 0.4, 0.0)
+            hit(mut tr, T0 + 0.018, wood(370.0, 0.045).view_of(), 0.40, 0.8, 0.0)
+        }
+        // A bolted door, tried twice. The bolt rattles.
+        "deny" => {
+            for i in 0..2u64 {
+                let t = T0 + i.to_f64() * 0.115
+                let f = if i == 0 { 220.0 } else { 174.61 }
+                hit(mut tr, t, wood(f, 0.085).view_of(), 0.62, 1.3, 0.0)
+                hit(mut tr, t, iron(f * 2.0, 0.05).view_of(), 0.26, 0.9, 0.0)
+                hit(mut tr, t + 0.010, steel(1050.0 * v, 0.026).view_of(), 0.20, 0.2, 0.0)
+                hit(mut tr, t + 0.027, steel(1170.0 * w, 0.020).view_of(), 0.11, 0.2, 0.0)
+            }
+        }
+        // A part taken off its peg.
+        "hold" => {
+            hit(mut tr, T0, brass(587.33, 0.16).view_of(), 0.24, 0.6, 0.0)
+            hit(mut tr, T0, enamel(1150.0 * v, 0.035).view_of(), 0.24, 0.3, 0.0)
+            hit(mut tr, T0 + 0.036, brass(880.0, 0.13).view_of(), 0.18, 0.5, 0.0)
+            hit(mut tr, T0 + 0.036, wood(440.0 * w, 0.05).view_of(), 0.36, 0.7, 0.0)
+        }
+        "stow" => {
+            grit(mut tr, T0, Grit { f0: 900.0 * v, f1: 480.0, q: 0.7, up_ms: 22.0, t60_ms: 70.0, level: 0.12 }, 0.0)
+            hit(mut tr, T0 + 0.042, wood(330.0, 0.055).view_of(), 0.42, 1.0, 0.0)
+            hit(mut tr, T0 + 0.043, brass(440.0, 0.10).view_of(), 0.14, 0.8, 0.0)
+        }
+        // A quarter turn: three teeth, and the stop.
+        "turn" => {
             pawl(mut tr, T0, pitch("E4"), 0.42)
-            pawl(mut tr, T0 + 0.034, pitch("F#4"), 0.46)
-            pawl(mut tr, T0 + 0.074, pitch("A4"), 0.72)
-            .Some(move tr)
+            pawl(mut tr, T0 + 0.032 * v, pitch("F#4"), 0.48)
+            pawl(mut tr, T0 + 0.070, pitch("A4"), 0.78)
+            hit(mut tr, T0 + 0.071, brass(880.0, 0.09).view_of(), 0.13, 0.3, 0.0)
         }
-        // A short winding, then a finished part dropped in the tray.
-        "craft" => {
-            let tr = cue_track(0.75)
-            for i in 0..4u64 { pawl(mut tr, T0 + i.to_f64() * 0.036, pitch("D4"), 0.42 + 0.06 * i.to_f64()) }
-            block(mut tr, T0 + 0.165, pitch("D4"), 0.62, 0.40)
-            block(mut tr, T0 + 0.235, pitch("A4"), 0.72, 0.50)
-            brass_touch(mut tr, T0 + 0.236, pitch("A5"), 0.06, 0.30)
-            .Some(move tr)
+        // An order punched into a card.
+        "queue" => {
+            hit(mut tr, T0, iron(196.0, 0.07).view_of(), 0.42, 1.2, 0.0)
+            hit(mut tr, T0 + 0.001, enamel(720.0 * v, 0.05).view_of(), 0.22, 0.4, 0.0)
+            grit(mut tr, T0 + 0.002, Grit { f0: 2100.0 * w, f1: 1300.0, q: 0.9, up_ms: 0.5, t60_ms: 24.0, level: 0.26 }, 0.0)
+            hit(mut tr, T0 + 0.090, steel(1320.0, 0.022).view_of(), 0.20, 0.15, 0.0)
+            hit(mut tr, T0 + 0.090, wood(494.0, 0.03).view_of(), 0.22, 0.7, 0.0)
         }
-        "pickup" => {
-            let tr = cue_track(0.26)
-            block(mut tr, T0, pitch("E4"), 0.40, 0.14)
-            knock(mut tr, T0, 520.0, 24.0, 0.26)
-            block(mut tr, T0 + 0.036, pitch("B4"), 0.58, 0.24)
-            knock(mut tr, T0 + 0.036, 760.0, 24.0, 0.26)
-            .Some(move tr)
+        // Tracing paper lifted, and a pencil line.
+        "copy" => {
+            grit(mut tr, T0, Grit { f0: 1500.0, f1: 2600.0, q: 0.7, up_ms: 60.0, t60_ms: 110.0, level: 0.16 }, -0.2)
+            grit(mut tr, T0 + 0.13, Grit { f0: 1900.0, f1: 3100.0, q: 1.4, up_ms: 40.0, t60_ms: 90.0, level: 0.10 }, 0.2)
+            hit(mut tr, T0 + 0.21, wood(587.33, 0.05).view_of(), 0.24, 0.7, 0.0)
         }
-        // Pick on limestone: a dull body and falling grit.
-        "mine_stone" => {
-            let tr = cue_track(0.42)
-            block(mut tr, T0, pitch("B2"), 0.42, 0.10)
-            knock(mut tr, T0, 262.0, 50.0, 1.6)
-            block(mut tr, T0, pitch("F#3"), 0.50, 0.09)
-            puff(mut tr, T0, 1500.0, 70.0, 0.42, 0.0)
+        // Parts poured into a hopper, and parts scooped out of a tray.
+        "fed" => {
             for i in 0..6u64 {
                 let x = i.to_f64()
-                puff(mut tr, 0.050 + 0.026 * x + 0.004 * x * x + 0.012 * wobble(x), 1500.0 + 300.0 * wobble(x + 9.0), 16.0 + 3.0 * x, 0.17 * (1.0 + 0.4 * wobble(x + 5.0)) / (1.0 + 0.5 * x), 0.0)
+                let t = T0 + 0.024 * x + between(mut tr, 0.0, 0.012)
+                let f = between(mut tr, 700.0, 1250.0)
+                hit(mut tr, t, enamel(f, 0.045).view_of(), 0.26 * (1.0 - 0.10 * x), 0.35, between(mut tr, -0.3, 0.3))
+                hit(mut tr, t, brass(f * 0.62, 0.06).view_of(), 0.13, 0.4, 0.0)
             }
-            .Some(move tr)
+            hit(mut tr, T0 + 0.155, wood(196.0, 0.08).view_of(), 0.50, 1.4, 0.0)
+            hit(mut tr, T0 + 0.155, iron(294.0, 0.07).view_of(), 0.20, 0.8, 0.0)
         }
-        // The same blow, but the seam rings.
-        "mine_ore" => {
-            let tr = cue_track(0.48)
-            block(mut tr, T0, pitch("D3"), 0.42, 0.10)
-            knock(mut tr, T0, 300.0, 46.0, 1.5)
-            puff(mut tr, T0, 1600.0, 55.0, 0.34, 0.0)
-            brass_touch(mut tr, T0 + 0.002, pitch("A4"), 0.17, 0.34)
-            brass_touch(mut tr, T0 + 0.002, pitch("D5"), 0.09, 0.26)
-            for i in 0..4u64 {
-                let x = i.to_f64()
-                puff(mut tr, 0.060 + x * 0.040 + 0.010 * wobble(x + 3.0), 1900.0, 18.0, 0.12 / (1.0 + 0.6 * x), 0.0)
-            }
-            .Some(move tr)
-        }
-        // An axe in kelp-wood: hollow log, then a fibre letting go.
-        "chop" => {
-            let tr = cue_track(0.34)
-            block(mut tr, T0, pitch("A3"), 0.60, 0.13)
-            knock(mut tr, T0, 412.0, 60.0, 1.7)
-            puff(mut tr, T0, 2000.0, 26.0, 0.40, 0.0)
-            puff(mut tr, T0 + 0.050, 1500.0, 60.0, 0.15, 0.0)
-            .Some(move tr)
-        }
-        // Two muted knocks, falling a third: "no", said politely.
-        "error" => {
-            let tr = cue_track(0.42)
-            block(mut tr, T0, pitch("A3"), 0.62, 0.13)
-            knock(mut tr, T0, 330.0, 40.0, 0.42)
-            block(mut tr, T0 + 0.125, pitch("F3"), 0.74, 0.16)
-            knock(mut tr, T0 + 0.125, 262.0, 48.0, 0.50)
-            .Some(move tr)
-        }
-        // A latch turns over and the lid opens on a fifth.
-        "unlock" => {
-            let tr = cue_track(1.5)
-            pawl(mut tr, T0, pitch("A3"), 0.55)
-            pawl(mut tr, T0 + 0.075, pitch("D4"), 0.62)
-            strike_bar(mut tr, T0 + 0.16, cel, pitch("D5"), 0.50, 0.0)
-            strike_bar(mut tr, T0 + 0.25, cel, pitch("A5"), 0.44, 0.0)
-            block(mut tr, T0 + 0.16, pitch("D4"), 0.40, 0.7)
-            .Some(move tr)
-        }
-        // The motif, wound up quickly and allowed to ring.
-        "research_done" => {
-            let tr = cue_track(2.6)
-            let tune = ["A4", "D5", "E5", "F#5"]
-            for i in 0..4u64 {
-                let t = T0 + i.to_f64() * 0.115
-                let v = if i == 3 { 0.66 } else { 0.50 }
-                strike_bar(mut tr, t, cel, pitch(tune[i]), v, 0.0)
-                strike_bar(mut tr, t, Bar.marimba(), pitch(tune[i]) - 12.0, v * 0.9, 0.0)
-            }
-            for name in ["D3", "A3", "D4"] { strike_bar(mut tr, T0 + 0.345, Bar.marimba(), pitch(name), 0.40, 0.0) }
-            .Some(move tr)
-        }
-        // The motif on horns over a full chord: one stage of the Ark is standing.
-        "stage_done" => {
-            let e = bloodshot.Ensemble.new(ns(4.4))
-            let tune = ["A3", "D4", "E4", "F#4"]
-            let at: [f64; 4] = [0.0, 0.30, 0.45, 0.60]
-            let len: [f64; 4] = [0.34, 0.22, 0.22, 1.9]
-            for i in 0..4u64 {
-                let m = pitch(tune[i])
-                let t = T0 + at[i]
-                e.brass(held(t, t + std.num.min(0.07 + len[i] * 0.12, 0.2), t + len[i] + 0.25, m, -9.0, -0.15), 0.0, 0.06)
-                strike_bar(mut e.track, t, Bar.marimba(), m + 12.0, 0.30, 0.1)
-                strike_bar(mut e.track, t, cel, m + 12.0, 0.15, 0.2)
-            }
-            for name in ["D3", "A3", "D4", "A4"] { e.bow(held(0.40, 1.0, 3.3, pitch(name), -13.0, 0.15)) }
-            e.drum(T0 + 0.60, 73.42, 0.9, -11.0)
-            .Some(move e.track)
-        }
-        // Ignition, a long lift, and the sea floor falling quiet.
-        "launch" => {
-            let e = bloodshot.Ensemble.new(ns(9.0))
-            pawl(mut e.track, T0, pitch("D4"), 0.30)
-            e.drum(0.18, 55.0, 1.6, -9.0)
-            rumble(mut e.track, 0.10, 8.2, 2.2, 150.0, 420.0, 0.34)
-            rumble(mut e.track, 0.50, 6.6, 2.8, 700.0, 1500.0, 0.07)
-            let rise = ["D3", "A3", "D4", "F#4", "A4"]
+        "taken" => {
+            let up = [440.0f64, 587.33, 659.26, 880.0, 987.77]
+            grit(mut tr, T0, Grit { f0: 700.0, f1: 1700.0, q: 0.7, up_ms: 60.0, t60_ms: 80.0, level: 0.08 }, 0.0)
             for i in 0..5u64 {
-                e.bow(held(0.8 + 0.5 * i.to_f64(), 3.6, 7.6, pitch(rise[i]), -12.0, 0.1))
+                let t = T0 + 0.031 * i.to_f64() + between(mut tr, 0.0, 0.007)
+                hit(mut tr, t, brass(up[i], 0.13).view_of(), 0.20 + 0.03 * i.to_f64(), 0.4, -0.2 + 0.1 * i.to_f64())
+                hit(mut tr, t, enamel(up[i] * 1.9 * v, 0.025).view_of(), 0.15, 0.3, 0.0)
             }
-            for name in ["D3", "A3", "D4"] { e.brass(held(2.0, 3.6, 7.0, pitch(name), -14.0, -0.1), 0.0, 0.06) }
-            e.drum(3.5, 73.42, 1.4, -11.0)
-            .Some(move e.track)
         }
-        // A stone falls out of the sky some way off, then lands in sand.
-        "meteor" => {
-            let e = bloodshot.Ensemble.new(ns(2.8))
-            rumble(mut e.track, 0.0, 1.05, 0.92, 1500.0, 320.0, 0.24)
-            e.drum(0.95, 49.0, 0.9, -6.0)
-            puff(mut e.track, 0.95, 420.0, 420.0, 0.42, 0.0)
-            for i in 0..7u64 {
+        // One tile of machine set down on sand and pinned.
+        "place_s" => {
+            seat(mut tr, T0, 0.05, 0.9)
+            hit(mut tr, T0 + 0.040, steel(1250.0 * v, 0.028).view_of(), 0.24, 0.15, 0.0)
+            hit(mut tr, T0 + 0.040, brass(1174.66, 0.08).view_of(), 0.09, 0.3, 0.0)
+        }
+        // A machine: feet, casing, and the dust it pushed out.
+        "place_m" => {
+            seat(mut tr, T0, 0.42, 1.0)
+            seat(mut tr, T0 + 0.034, 0.30, 0.45)
+            hit(mut tr, T0 + 0.036, brass(587.33, 0.22).view_of(), 0.12, 0.6, 0.0)
+            crumbs(mut tr, T0 + 0.05, 7, 0.24, 500.0, 2200.0, 0.10)
+            hit(mut tr, T0 + 0.150, steel(1120.0 * v, 0.030).view_of(), 0.22, 0.2, 0.0)
+        }
+        // A hall: it comes down one side first, and the ground answers.
+        "place_l" => {
+            seat(mut tr, T0, 0.74, 0.9)
+            seat(mut tr, T0 + 0.062, 0.86, 1.0)
+            hit(mut tr, T0 + 0.064, iron(73.42, 0.70).view_of(), 0.55, 4.0, 0.0)
+            hit(mut tr, T0 + 0.068, brass(293.67, 0.55).view_of(), 0.12, 0.9, 0.0)
+            grit(mut tr, T0 + 0.07, Grit { f0: 900.0, f1: 300.0, q: 0.5, up_ms: 40.0, t60_ms: 620.0, level: 0.16 }, 0.0)
+            crumbs(mut tr, T0 + 0.10, 16, 0.55, 500.0, 2600.0, 0.10)
+            for i in 0..3u64 { hit(mut tr, T0 + 0.36 + 0.105 * i.to_f64(), steel(1050.0 + 60.0 * i.to_f64(), 0.035).view_of(), 0.20 + 0.05 * i.to_f64(), 0.2, -0.3 + 0.3 * i.to_f64()) }
+        }
+        // The Cradle, nine tiles across: four corners, then the whole floor of the sea.
+        "place_xl" => {
+            for i in 0..4u64 {
                 let x = i.to_f64()
-                puff(mut e.track, 1.10 + x * 0.085 + 0.03 * wobble(x + 2.0), 1000.0, 40.0, 0.09 / (1.0 + 0.5 * x), 0.0)
+                seat(mut tr, T0 + 0.085 * x, 0.80 + 0.06 * x, 0.6 + 0.12 * x)
+                hit(mut tr, T0 + 0.085 * x, brass(146.83 + 18.0 * x, 0.8).view_of(), 0.10, 1.2, -0.6 + 0.4 * x)
             }
-            .Some(move e.track)
+            hit(mut tr, T0 + 0.27, iron(41.2, 1.5).view_of(), 0.95, 7.0, 0.0)
+            hit(mut tr, T0 + 0.27, iron(73.42, 1.3).view_of(), 0.60, 4.0, 0.0)
+            hit(mut tr, T0 + 0.28, bell(146.83, 2.2).view_of(), 0.16, 2.0, 0.0)
+            grit(mut tr, T0 + 0.27, Grit { f0: 620.0, f1: 160.0, q: 0.5, up_ms: 60.0, t60_ms: 1600.0, level: 0.34 }, 0.0)
+            crumbs(mut tr, T0 + 0.33, 34, 1.4, 400.0, 2600.0, 0.12)
+            for i in 0..6u64 { hit(mut tr, T0 + 0.95 + 0.13 * i.to_f64(), steel(920.0 + 40.0 * i.to_f64(), 0.05).view_of(), 0.20 + 0.03 * i.to_f64(), 0.25, if i % 2 == 0 { -0.5 } else { 0.5 }) }
         }
-        // Single sustained notes, to check that each player is in tune.
-        "probe_bow" => {
-            let e = bloodshot.Ensemble.new(ns(3.0))
-            e.bow(held(0.1, 0.8, 2.9, pitch("A3"), -12.0, 0.0))
-            .Some(move e.track)
+        // A nut run down and pinched tight.
+        "bolt" => {
+            for i in 0..5u64 { hit(mut tr, T0 + 0.027 * i.to_f64(), steel(1180.0 * v + 55.0 * i.to_f64(), 0.018).view_of(), 0.12 + 0.02 * i.to_f64(), 0.12, 0.0) }
+            hit(mut tr, T0 + 0.150, brass(740.0 * w, 0.10).view_of(), 0.26, 0.4, 0.0)
+            hit(mut tr, T0 + 0.150, wood(294.0, 0.06).view_of(), 0.40, 1.0, 0.0)
         }
-        "probe_horn" => {
-            let e = bloodshot.Ensemble.new(ns(3.0))
-            e.brass(held(0.1, 0.8, 2.9, pitch("A3"), -12.0, 0.0), 0.0, 0.06)
-            .Some(move e.track)
+        // Unlatched, and out of the sand.
+        "lift" => {
+            hit(mut tr, T0, steel(1300.0 * v, 0.024).view_of(), 0.30, 0.12, 0.0)
+            hit(mut tr, T0, wood(220.0, 0.06).view_of(), 0.42, 1.2, 0.0)
+            grit(mut tr, T0 + 0.006, Grit { f0: 420.0, f1: 1250.0 * w, q: 0.7, up_ms: 40.0, t60_ms: 80.0, level: 0.17 }, 0.0)
+            hit(mut tr, T0 + 0.062, wood(330.0, 0.07).view_of(), 0.42, 0.9, 0.0)
+            hit(mut tr, T0 + 0.062, enamel(880.0 * v, 0.05).view_of(), 0.18, 0.5, 0.0)
         }
-        _ => .None
+        "lift_l" => {
+            for i in 0..3u64 { hit(mut tr, T0 + 0.048 * i.to_f64(), steel(1240.0 - 90.0 * i.to_f64(), 0.03).view_of(), 0.26, 0.15, -0.2 + 0.2 * i.to_f64()) }
+            hit(mut tr, T0 + 0.10, iron(98.0 * v, 0.30).view_of(), 0.55, 2.6, 0.0)
+            grit(mut tr, T0 + 0.10, Grit { f0: 300.0, f1: 950.0, q: 0.6, up_ms: 120.0, t60_ms: 240.0, level: 0.24 }, 0.0)
+            hit(mut tr, T0 + 0.255, enamel(420.0 * w, 0.16).view_of(), 0.30, 0.8, 0.0)
+            hit(mut tr, T0 + 0.255, brass(440.0, 0.32).view_of(), 0.12, 0.8, 0.0)
+            crumbs(mut tr, T0 + 0.24, 14, 0.42, 500.0, 2400.0, 0.12)
+        }
+        // One link of a belt. Clearly pitched on D5, so a long drag plays a tune.
+        "link" => {
+            hit(mut tr, T0, tine(587.33, 0.42).view_of(), 0.30, 0.5, 0.0)
+            block(mut tr, T0, pitch("D4"), 0.60, 0.20)
+            hit(mut tr, T0, enamel(1240.0 * v, 0.030).view_of(), 0.22, 0.3, 0.0)
+            grit(mut tr, T0, Grit { f0: 700.0, f1: 420.0, q: 0.7, up_ms: 1.0, t60_ms: 45.0, level: 0.10 }, 0.0)
+        }
+        // Canvas sleeve and a breath.
+        "swing" => {
+            grit(mut tr, T0, Grit { f0: 380.0 * v, f1: 1050.0 * w, q: 0.8, up_ms: 85.0, t60_ms: 100.0, level: 0.24 }, 0.0)
+            grit(mut tr, T0 + 0.02, Grit { f0: 1600.0, f1: 2400.0, q: 0.7, up_ms: 70.0, t60_ms: 70.0, level: 0.05 }, 0.0)
+        }
+        // An axe in kelp-wood: hollow log, wet fibre.
+        "chop" => {
+            hit(mut tr, T0, wood(220.0 * v, 0.13).view_of(), 0.75, 0.9, 0.0)
+            hit(mut tr, T0, wood(151.0 * w, 0.16).view_of(), 0.40, 1.8, 0.0)
+            hit(mut tr, T0, steel(1420.0 * w, 0.020).view_of(), 0.20, 0.12, 0.0)
+            grit(mut tr, T0, Grit { f0: 2300.0 * v, f1: 1100.0, q: 0.7, up_ms: 0.4, t60_ms: 26.0, level: 0.42 }, 0.0)
+            crumbs(mut tr, T0 + 0.035 + 0.01 * k.to_f64(), 4 + k % 3, 0.13, 900.0, 3200.0, 0.17)
+        }
+        // The trunk lets go: fibres one by one, all at once, and a soft fall.
+        "chop_done" => {
+            let t = T0
+            for i in 0..9u64 {
+                let x = i.to_f64()
+                let f = between(mut tr, 1200.0, 3600.0)
+                grit(mut tr, t, Grit { f0: f, f1: f * 0.6, q: 1.0, up_ms: 0.3, t60_ms: 12.0 + 3.0 * x, level: 0.20 + 0.035 * x }, 0.0)
+                hit(mut tr, t, wood(between(mut tr, 300.0, 520.0), 0.05).view_of(), 0.22 + 0.03 * x, 0.5, 0.0)
+                t += 0.040 * std.f64.pow(0.86, x)
+            }
+            hit(mut tr, t, wood(174.61 * v, 0.22).view_of(), 1.0, 1.0, 0.0)
+            grit(mut tr, t, Grit { f0: 1900.0, f1: 700.0, q: 0.6, up_ms: 1.0, t60_ms: 110.0, level: 0.55 }, 0.0)
+            grit(mut tr, t + 0.06, Grit { f0: 420.0, f1: 780.0, q: 0.7, up_ms: 260.0, t60_ms: 120.0, level: 0.13 }, 0.0)
+            hit(mut tr, t + 0.40, wood(98.0 * w, 0.24).view_of(), 0.85, 3.0, 0.0)
+            grit(mut tr, t + 0.40, Grit { f0: 520.0, f1: 240.0, q: 0.5, up_ms: 6.0, t60_ms: 300.0, level: 0.34 }, 0.0)
+            crumbs(mut tr, t + 0.42, 10, 0.32, 500.0, 2000.0, 0.16)
+        }
+        // A pick on limestone.
+        "rock" => {
+            hit(mut tr, T0, stone(600.0 * v, 0.055).view_of(), 0.62, 0.35, 0.0)
+            hit(mut tr, T0, iron(123.47 * w, 0.10).view_of(), 0.52, 1.6, 0.0)
+            hit(mut tr, T0, steel(1700.0 * w, 0.030).view_of(), 0.24, 0.08, 0.0)
+            grit(mut tr, T0, Grit { f0: 1700.0 * v, f1: 900.0, q: 0.6, up_ms: 0.4, t60_ms: 60.0, level: 0.34 }, 0.0)
+            crumbs(mut tr, T0 + 0.045, 6 + k % 3, 0.22, 900.0, 3000.0, 0.20)
+        }
+        "rock_done" => {
+            hit(mut tr, T0, stone(520.0 * v, 0.07).view_of(), 0.7, 0.35, 0.0)
+            grit(mut tr, T0, Grit { f0: 2400.0, f1: 900.0, q: 0.6, up_ms: 0.3, t60_ms: 70.0, level: 0.55 }, 0.0)
+            hit(mut tr, T0 + 0.055, stone(360.0 * w, 0.10).view_of(), 0.8, 0.6, 0.0)
+            hit(mut tr, T0 + 0.058, iron(82.41, 0.26).view_of(), 0.95, 2.8, 0.0)
+            grit(mut tr, T0 + 0.055, Grit { f0: 1100.0, f1: 420.0, q: 0.5, up_ms: 2.0, t60_ms: 260.0, level: 0.44 }, 0.0)
+            for i in 0..6u64 { let t = T0 + 0.13 + 0.085 * i.to_f64() * (1.0 + 0.1 * i.to_f64()); let f = between(mut tr, 420.0, 900.0); hit(mut tr, t, stone(f, 0.045).view_of(), 0.34 - 0.04 * i.to_f64(), 0.5, between(mut tr, -0.4, 0.4)) }
+            crumbs(mut tr, T0 + 0.10, 22, 0.75, 700.0, 3000.0, 0.22)
+        }
+        // The same pick, but the seam rings. The game adds the ore's own note.
+        "ore" => {
+            hit(mut tr, T0, stone(700.0 * v, 0.045).view_of(), 0.46, 0.3, 0.0)
+            hit(mut tr, T0, iron(146.83 * w, 0.11).view_of(), 0.52, 1.5, 0.0)
+            hit(mut tr, T0, steel(1560.0 * w, 0.055).view_of(), 0.36, 0.08, 0.0)
+            hit(mut tr, T0 + 0.001, brass(880.0, 0.20).view_of(), 0.20, 0.3, 0.0)
+            grit(mut tr, T0, Grit { f0: 1900.0 * v, f1: 1000.0, q: 0.6, up_ms: 0.4, t60_ms: 48.0, level: 0.26 }, 0.0)
+            crumbs(mut tr, T0 + 0.05, 5 + k % 3, 0.20, 1100.0, 3600.0, 0.16)
+        }
+        "ore_done" => {
+            hit(mut tr, T0, stone(560.0 * v, 0.06).view_of(), 0.55, 0.3, 0.0)
+            hit(mut tr, T0, iron(110.0, 0.20).view_of(), 0.75, 2.0, 0.0)
+            hit(mut tr, T0, steel(1480.0 * w, 0.08).view_of(), 0.30, 0.08, 0.0)
+            for i in 0..5u64 { hit(mut tr, T0 + 0.05 + 0.045 * i.to_f64(), brass([880.0f64, 740.0, 1174.66, 659.26, 880.0][i], 0.15).view_of(), 0.19 - 0.02 * i.to_f64(), 0.35, between(mut tr, -0.4, 0.4)) }
+            grit(mut tr, T0, Grit { f0: 1800.0, f1: 700.0, q: 0.6, up_ms: 0.4, t60_ms: 130.0, level: 0.36 }, 0.0)
+            crumbs(mut tr, T0 + 0.06, 14, 0.45, 900.0, 3400.0, 0.20)
+        }
+        // Dead coral: thin china, breaking.
+        "coral" => {
+            hit(mut tr, T0, enamel(920.0 * v, 0.045).view_of(), 0.55, 0.25, 0.0)
+            hit(mut tr, T0, stone(410.0 * w, 0.05).view_of(), 0.42, 0.7, 0.0)
+            hit(mut tr, T0 + 0.011, enamel(1340.0 * w, 0.03).view_of(), 0.28, 0.2, 0.0)
+            grit(mut tr, T0, Grit { f0: 2600.0 * v, f1: 1500.0, q: 0.7, up_ms: 0.3, t60_ms: 30.0, level: 0.26 }, 0.0)
+            crumbs(mut tr, T0 + 0.03, 6 + k % 3, 0.17, 1300.0, 4200.0, 0.17)
+        }
+        "coral_done" => {
+            for i in 0..11u64 { let x = i.to_f64(); let t = T0 + 0.020 * x + 0.0026 * x * x + between(mut tr, 0.0, 0.01); let f = between(mut tr, 720.0, 1700.0); hit(mut tr, t, enamel(f, 0.05).view_of(), 0.46 - 0.03 * x, 0.25, between(mut tr, -0.5, 0.5)) }
+            hit(mut tr, T0 + 0.02, stone(260.0 * v, 0.10).view_of(), 0.75, 1.2, 0.0)
+            grit(mut tr, T0, Grit { f0: 2500.0, f1: 1000.0, q: 0.6, up_ms: 0.4, t60_ms: 170.0, level: 0.38 }, 0.0)
+            crumbs(mut tr, T0 + 0.10, 26, 0.62, 1200.0, 4400.0, 0.17)
+        }
+        // A cold chisel in a ship's plate. The whole hull hears it.
+        "hull" => {
+            hit(mut tr, T0, iron(116.5 * v, 0.55).view_of(), 0.62, 1.0, 0.0)
+            hit(mut tr, T0, iron(207.65 * w, 0.40).view_of(), 0.34, 0.6, 0.0)
+            hit(mut tr, T0, steel(1350.0 * w, 0.05).view_of(), 0.34, 0.08, 0.0)
+            grit(mut tr, T0, Grit { f0: 2300.0, f1: 1200.0, q: 0.7, up_ms: 0.3, t60_ms: 40.0, level: 0.24 }, 0.0)
+            slide(mut tr, T0 + 0.10, 0.52, 92.0 * v, 79.0 * w, 0.35, 0.10, [1.0, 0.7, 0.6, 0.45, 0.35, 0.25, 0.18], 0.0)
+        }
+        // It gives: a long groan, the plate goes over, and air that has waited since the sea left.
+        "hull_open" => {
+            slide(mut tr, T0, 1.25, 71.0, 118.0, 0.6, 0.26, [1.0, 0.8, 0.7, 0.55, 0.5, 0.35, 0.28, 0.2], -0.2)
+            slide(mut tr, T0 + 0.25, 0.95, 233.0, 311.0, 0.7, 0.05, [1.0, 0.5, 0.6, 0.3], 0.2)
+            for i in 0..7u64 { hit(mut tr, T0 + 0.20 + 0.15 * i.to_f64() + between(mut tr, 0.0, 0.05), steel(between(mut tr, 800.0, 1400.0), 0.04).view_of(), 0.14 + 0.02 * i.to_f64(), 0.15, between(mut tr, -0.5, 0.5)) }
+            hit(mut tr, 1.22, iron(65.41, 0.9).view_of(), 1.0, 2.6, 0.0)
+            hit(mut tr, 1.22, iron(130.81, 0.8).view_of(), 0.5, 0.9, 0.0)
+            hit(mut tr, 1.34, iron(98.0, 0.7).view_of(), 0.5, 1.6, 0.3)
+            grit(mut tr, 1.22, Grit { f0: 1500.0, f1: 300.0, q: 0.5, up_ms: 30.0, t60_ms: 1200.0, level: 0.30 }, 0.0)
+            crumbs(mut tr, 1.32, 22, 1.1, 600.0, 2600.0, 0.13)
+        }
+        // A wrench on a stiff nut.
+        "unbolt" => {
+            for i in 0..4u64 { hit(mut tr, T0 + 0.022 * i.to_f64() * v, steel(1320.0 * w - 40.0 * i.to_f64(), 0.022).view_of(), 0.26, 0.1, 0.0) }
+            hit(mut tr, T0, wood(277.0 * v, 0.05).view_of(), 0.45, 0.9, 0.0)
+            hit(mut tr, T0 + 0.066, brass(659.26, 0.06).view_of(), 0.16, 0.4, 0.0)
+        }
+        // It drops into the pack: canvas, and one small ring.
+        "pop" => {
+            let f = [1174.66f64, 987.77, 1318.51, 880.0][k % 4]
+            hit(mut tr, T0, wood(370.0 * v, 0.045).view_of(), 0.48, 1.0, 0.0)
+            grit(mut tr, T0, Grit { f0: 800.0, f1: 500.0, q: 0.7, up_ms: 3.0, t60_ms: 34.0, level: 0.12 }, 0.0)
+            hit(mut tr, T0 + 0.022, brass(f, 0.11).view_of(), 0.18, 0.35, 0.0)
+        }
+        // Wound, filed, and dropped in the tray.
+        "craft" => {
+            for i in 0..5u64 { let x = i.to_f64(); hit(mut tr, T0 + x * 0.037, steel(1240.0 * v + 70.0 * x, 0.018).view_of(), 0.20 + 0.03 * x, 0.12, 0.0); hit(mut tr, T0 + x * 0.037, wood(294.0 * w, 0.03).view_of(), 0.26, 0.7, 0.0) }
+            block(mut tr, T0 + 0.205, pitch("D4"), 0.62, 0.32)
+            hit(mut tr, T0 + 0.205, enamel(840.0 * v, 0.07).view_of(), 0.26, 0.4, 0.0)
+            block(mut tr, T0 + 0.275, pitch("A4"), 0.72, 0.42)
+            hit(mut tr, T0 + 0.275, brass(880.0, 0.34).view_of(), 0.20, 0.4, 0.0)
+            hit(mut tr, T0 + 0.277, brass(1174.66, 0.30).view_of(), 0.10, 0.4, 0.0)
+        }
+        _ => return false
     }
+    true
 }
 
-/// Synthesises one cue as a mono pair, toned, faded out and peaking at -4 dBFS.
+/// Boots. Every ground is two contacts, heel and toe, 40 to 60 ms apart.
+fn step(name: str, mut tr: audio.sfx.Track) -> bool {
+    let toe = between(mut tr, 0.040, 0.060)
+    let a = between(mut tr, 0.92, 1.08)
+    match name {
+        // A dry crust that breaks.
+        "step_salt" => {
+            hit(mut tr, T0, wood(118.0 * a, 0.05).view_of(), 0.32, 3.0, 0.0)
+            crumbs(mut tr, T0, 9, 0.050, 1100.0, 3400.0, 0.30)
+            crumbs(mut tr, T0 + toe, 8, 0.055, 1300.0, 4000.0, 0.22)
+        }
+        // Loose sand: no edge at all.
+        "step_sand" => {
+            grit(mut tr, T0, Grit { f0: 620.0 * a, f1: 380.0, q: 0.5, up_ms: 12.0, t60_ms: 70.0, level: 0.30 }, 0.0)
+            grit(mut tr, T0 + toe, Grit { f0: 900.0 * a, f1: 560.0, q: 0.5, up_ms: 14.0, t60_ms: 60.0, level: 0.20 }, 0.0)
+        }
+        // Damp silt: a pat, and a small suck as the boot leaves.
+        "step_silt" => {
+            hit(mut tr, T0, wood(98.0 * a, 0.06).view_of(), 0.45, 4.0, 0.0)
+            grit(mut tr, T0, Grit { f0: 480.0 * a, f1: 260.0, q: 0.7, up_ms: 5.0, t60_ms: 55.0, level: 0.26 }, 0.0)
+            slide(mut tr, T0 + toe + 0.02, 0.055, 260.0 * a, 470.0 * a, 0.4, 0.10, [1.0, 0.3], 0.0)
+        }
+        // Dead reef: a brittle tick or two under the sole.
+        "step_reef" => {
+            hit(mut tr, T0, stone(560.0 * a, 0.028).view_of(), 0.34, 0.5, 0.0)
+            hit(mut tr, T0 + toe, enamel(1080.0 * a, 0.024).view_of(), 0.24, 0.3, 0.0)
+            crumbs(mut tr, T0 + 0.01, 4, 0.09, 1400.0, 3800.0, 0.14)
+        }
+        // Slats and plate: a small hollow tap.
+        "step_metal" => {
+            hit(mut tr, T0, iron(233.0 * a, 0.09).view_of(), 0.42, 1.2, 0.0)
+            hit(mut tr, T0, wood(150.0 * a, 0.06).view_of(), 0.38, 2.0, 0.0)
+            hit(mut tr, T0 + toe, brass(620.0 * a, 0.07).view_of(), 0.22, 0.6, 0.0)
+        }
+        // The suit itself.
+        "buckle" => {
+            hit(mut tr, T0, brass(1480.0 * a, 0.06).view_of(), 0.30, 0.2, 0.0)
+            hit(mut tr, T0 + toe * 0.6, steel(1720.0 * a, 0.02).view_of(), 0.24, 0.1, 0.0)
+        }
+        _ => return false
+    }
+    true
+}
+
+/// Synthesises every take of a cue into one file, each in its own slot, toned, faded out and peaking at -4 dBFS.
 pub fn cue(name: str) -> Option<audio.Buffer> {
     let spec = cue_spec(name)
-    let .Some(tr) = draw(name) else { return .None }
-    if spec.room_s > 0.0 {
-        let wet = bloodshot.run_fdn_interleaved(tr.samples.view_of(), audio.SR, bloodshot.AuxReverbConfig {
-            decay_s: spec.room_s, predelay_ms: 14.0, damp: 0.66, size: 0.8, input_hpf_hz: 150.0
-        }, false)
-        tr.mix_buffer(wet, 0, spec.room_db)
+    let slot = audio.ns_to_frame(ns(spec.dur_s), audio.SR)
+    let out = audio.Buffer.silent(audio.SR, slot * spec.takes)
+    for k in 0..spec.takes {
+        let .Some(tr) = draw(name, k, spec.dur_s) else { return .None }
+        if spec.room_s > 0.0 {
+            let wet = bloodshot.run_fdn_interleaved(tr.samples.view_of(), audio.SR, bloodshot.AuxReverbConfig {
+                decay_s: spec.room_s, predelay_ms: 14.0, damp: 0.6, size: 0.8, input_hpf_hz: 150.0
+            }, false)
+            tr.mix_buffer(wet, 0, spec.room_db)
+        }
+        let buf = tr.to_buffer()
+        soften(mut buf, spec.tone_hz, false)
+        trim_dc(mut buf)
+        let n = std.num.min(buf.frames(), slot)
+        let fade = std.num.min(n / 4, 28800)
+        let peak: f32 = 0.0
+        for i in 0..n {
+            let left = n - 1 - i
+            let u = if left < fade { left.to_f32() / fade.to_f32() } else { 1.0 }
+            let g = u * u * (3.0 - 2.0 * u)
+            let l = buf.samples[i * 2] * g
+            let r = buf.samples[i * 2 + 1] * g
+            let mid = 0.5 * (l + r)
+            let j = (k * slot + i) * 2
+            out.samples[j] = if spec.stereo { l } else { mid }
+            out.samples[j + 1] = if spec.stereo { r } else { mid }
+            peak = std.num.max(peak, std.num.max(out.samples[j].abs(), out.samples[j + 1].abs()))
+        }
+        // Takes are matched by peak, within a breath, so none of them jumps out.
+        let gain = audio.db_to_lin(-4.0) / std.num.max(peak, 0.000001)
+        for i in 0..(n * 2) { let j = k * slot * 2 + i; out.samples[j] = out.samples[j] * gain }
     }
-    let buf = tr.to_buffer()
-    soften(mut buf, spec.tone_hz, false)
-    let n = buf.frames()
-    let fade = std.num.min(n / 4, 14400)
-    let peak: f32 = 0.0
-    for i in 0..n {
-        let left = n - 1 - i
-        let u = if left < fade { left.to_f32() / fade.to_f32() } else { 1.0 }
-        let y = 0.5 * (buf.samples[i * 2] + buf.samples[i * 2 + 1]) * u * u * (3.0 - 2.0 * u)
-        buf.samples[i * 2] = y
-        buf.samples[i * 2 + 1] = y
-        if y.abs() > peak { peak = y.abs() }
+    .Some(out)
+}
+
+/// A one-pole high-pass at 24 Hz: struck bodies leave a little offset behind.
+fn trim_dc(mut buf: audio.Buffer) {
+    let k = 1.0 - std.f64.exp(-std.f64.TAU * 24.0 / 48000.0)
+    for ch in 0..2u64 {
+        let a: f64 = 0.0
+        for i in 0..buf.frames() { let x = buf.samples[i * 2 + ch].to_f64(); a += k * (x - a); buf.samples[i * 2 + ch] = (x - a).to_f32() }
     }
-    let gain = audio.db_to_lin(-4.0) / std.num.max(peak, 0.000001)
-    for i in 0..buf.samples.len() { buf.samples[i] = buf.samples[i] * gain }
-    .Some(buf)
 }

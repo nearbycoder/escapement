@@ -5,6 +5,8 @@ import { Panels } from './panels.js';
 import { Ledger } from './ledger.js';
 import { Chart } from './chart.js';
 import { Menus } from './menus.js';
+import { Figures } from './figure.js';
+import { Dials } from './dial.js';
 const TOOLS = [['pack', 'Pack', 'E'], ['tree', 'Research', 'T'], ['ledger', 'Ledger', 'P'], ['chart', 'Chart', 'M'], ['prints', 'Blueprints', 'B'], ['help', 'Help', 'H'], ['menu', 'Menu', 'Esc']];
 // The method that draws each window; the rest are called what they are named.
 const ROOM = { saves: 'saveList' }, PAUSE = ['menu', 'saves', 'alts'];
@@ -15,13 +17,14 @@ const seat = 'cubic-bezier(.3,1.6,.5,1)', MOVES = {
   ring: [[{ boxShadow: '0 0 0 3px #e3c581' }, { boxShadow: '0 0 0 7px #e3c58100' }], { duration: 260, easing: 'ease-out' }],
   shake: [[0, -4, 4, -4, 4, 0].map(x => ({ transform: `translateX(${x}px)` })), { duration: 170 }],
   stamp: [[{ transform: 'scale(1.5) rotate(-9deg)', opacity: 0 }, { transform: 'scale(.94)', opacity: 1, offset: .7 }, { transform: 'none' }], { duration: 210, easing: 'ease-in' }],
+  press: [[{ transform: 'none' }, { transform: 'scale(.96)', offset: .3 }, { transform: 'scale(1.02)', offset: .7 }, { transform: 'none' }], { duration: 260, easing: 'ease-out' }],
   seat: [[{ transform: 'translateY(-7px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 170, easing: seat }],
 };
 
 // What every panel is made from. The rest of the interface is layered on below, one file a subject.
 class Base {
   constructor(G) {
-    this.G = G; this.open = null; this.tab = 0; this.over = 0; this.feed = new Map(); this.sayT = 0; this.tree = new Tree(G, this); const t = $('tools');
+    this.G = G; this.open = null; this.tab = 0; this.over = 0; this.feed = new Map(); this.sayT = 0; this.figs = new Figures(G); this.dials = new Dials(); this.tree = new Tree(G, this); const t = $('tools');
     for (const [k, n, key] of TOOLS) { const b = el('button', '', n); b.type = 'button'; b.append(el('kbd', '', key)); b.onclick = () => this.toggle(k); b.dataset.tool = k; t.append(b); }
     $('panels').after(this.gone = Object.assign(el('div'), { id: 'leaving', inert: true })); $('panels').addEventListener('pointerdown', e => { if (e.target === $('panels')) this.closeAll(); });
     const size = () => { const v = this.size = +G.opt('size', 1) || 1; document.documentElement.style.setProperty('--size', v); }; size(); G.on('setting', e => { if (e.key === 'size') size(); });
@@ -81,4 +84,7 @@ class Base {
     const q = [...g.querySelectorAll('.slot')], r = a.getBoundingClientRect(), dx = { ArrowLeft: -1, ArrowRight: 1 }[e.code] || 0, dy = { ArrowUp: -1, ArrowDown: 1 }[e.code] || 0; let best = null, m = 1e9; for (const s of q) { if (s === a) continue; const b = s.getBoundingClientRect(), x = b.left - r.left, y = b.top - r.top, f = x * dx + y * dy, o = Math.abs(x * dy) + Math.abs(y * dx); if (f > 4 && f + o * 3 < m) { m = f + o * 3; best = s; } } if (best) { best.focus(); best.scrollIntoView({ block: 'nearest' }); } stop();
   }
 }
-export class UI extends Menus(Chart(Ledger(Panels(Hud(Base))))) { }
+export class UI extends Menus(Chart(Ledger(Panels(Hud(Base))))) {
+  // Dials and figures move every frame, not ten times a second. The figures' own drawing is warmed up while nobody is looking.
+  frame(t, box) { super.frame(t, box); const dt = Math.min(.1, (t - (this.ft || t)) / 1000); this.ft = t; this.dials.frame(dt); this.figs.frame(t); if (!this.warm && t > (this.warmAt ??= t + 1500) && !this.open) { this.warm = true; (window.requestIdleCallback || setTimeout)(() => this.figs.start()); } }
+}

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Escapement, a clockwork factory game</title>
+<meta name="description" content="The Moon is falling and it took the sea first. Build a clockwork factory on the drained seabed, by hand and then by belt, and leave Earth. Free in your browser.">
+<meta property="og:title" content="Escapement">
+<meta property="og:description" content="The Moon is falling. It took the sea first. A free clockwork factory game in your browser.">
+<meta property="og:image" content="https://nearbycoder.github.io/escapement/assets/og.jpg">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/federo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="hero">
+  <picture><source media="(max-width:760px)" srcset="assets/keyart-mobile.webp"><img src="assets/keyart.webp" alt="Rows of enamel and brass machines on a dry seabed. A half-built rocket stands at the end of the belts, under an enormous cracked Moon." width="2560" height="1440" fetchpriority="high"></picture>
+  <div class="say">
+    <h1>Escapement</h1>
+    <p>The Moon is falling. It took the sea first. Build a clockwork factory on the empty seabed, and leave. Free, no account, needs a keyboard and mouse.</p>
+    <a class="play" href="play/">Play in your browser</a>
+  </div>
+</header>
+
+<main>
+<!-- film -->
+
+<section class="hands">
+  <div class="words">
+    <h2>It begins with your hands</h2>
+    <p>You land with an empty pack. Break driftwood off dead kelp. Prise iron out of the salt. Stack stones until they hold a fire.</p>
+    <p>Then a drill feeds a furnace and you notice you are not needed there any more. That feeling is the game.</p>
+  </div>
+  <img src="assets/cap-hands.webp" alt="In the game: a diver in a brass helmet stands on an iron patch. Four coal drills feed a belt that bends round to three stone furnaces." width="1600" height="1000" loading="lazy">
+</section>
+
+<figure class="wide">
+  <img src="assets/cap-lines.webp" alt="In the game: furnaces drop iron plates on a belt, assemblers turn them into gears, and a second row turns gears and copper into red dials." width="1600" height="1000" loading="lazy">
+  <figcaption>Ore in at the top, research out at the bottom. One belt, two lanes, no hands. <a href="play/?works">Walk around these works</a></figcaption>
+</figure>
+
+<section class="hours">
+  <div class="face"><svg id="clock" viewBox="-250 -250 500 500" role="img" aria-label="An eight hour clock face, divided into seven eras"></svg></div>
+  <div>
+    <h2>Eight hours on the clock</h2>
+    <p>That is our estimate for a steady first run. Each era runs on a new colour of dial, and from the third on, the Ark has to grow before the next one opens.</p>
+    <ol id="eras"></ol>
+  </div>
+</section>
+
+<section class="tree">
+  <div class="head"><h2>191 things to learn</h2><p>This is the real research dial from the game. Fifty-eight of them get you off the planet. The rest are how you do it well. Point at any of them.</p></div>
+  <div class="dial"><canvas id="orrery" aria-label="The research dial"></canvas><div id="about" aria-live="polite"></div></div>
+</section>
+
+<section class="craft">
+  <img src="assets/render-belt.webp" alt="Close view of a belt carrying dials and frames past mechanical arms." width="1600" height="1000" loading="lazy">
+  <div class="list">
+    <h2>Every line can be better</h2>
+    <dl>
+      <dt>Belts have two lanes</dt><dd>Feed gears down one side and copper down the other, and one belt does the work of two.</dd>
+      <dt>Wrecks remember other ways</dt><dd>Cut one open and its memory core offers three alternate recipes. You keep one. Your factory bends around it.</dd>
+      <dt>Regulators</dt><dd>Run any machine up to two and a half times its speed. Power climbs faster than speed does, so choose where.</dd>
+      <dt>Jewels and metronomes</dt><dd>Rubies for pace, sapphires for thrift, emeralds for parts from nothing. A metronome lends its jewels to every machine in earshot.</dd>
+      <dt>Couriers</dt><dd>When belts would tangle, drones carry from supply chest to demand chest.</dd>
+      <dt>Blueprints</dt><dd>Copy a line that works, paste it, or send it to a friend as a line of text.</dd>
+    </dl>
+  </div>
+</section>
+
+<figure class="wide night">
+  <img src="assets/cap-night.webp" alt="In the game at night: observatories glow in warm lamplight under rows of assemblers." width="1600" height="1000" loading="lazy">
+  <figcaption>There are no enemies and nothing decays. Leave the tab in the background and it keeps turning.</figcaption>
+</figure>
+
+<section class="ark">
+  <img src="assets/render-ark.webp" alt="The finished Ark beside its red gantry, with the cracked Moon behind it." width="1600" height="1000" loading="lazy">
+  <div><h2>Then you let go</h2><p>Six stages, from a keel of engines to a hold full of seeds. When all of it is loaded, there is one button.</p><a class="play" href="play/">Start winding</a></div>
+</section>
+</main>
+
+<footer>
+  <p>Escapement is open source under the MIT licence. <a href="https://github.com/nearbycoder/escapement">Read the source on GitHub</a></p>
+  <p>The whole simulation is written in <a href="https://github.com/anomalyco/blood">Blood</a>. Models, icons, music and film were made with <a href="https://github.com/anomalyco/bloodshot">Bloodshot</a>.</p>
+</footer>
+<script type="module" src="site.js"></script>
+</body>
+</html>

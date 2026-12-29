@@ -263,6 +263,11 @@ pub fn Model.drum_at(mut m: Model, xf: bloodshot.Transform3D, r: f32, h: f32, se
 pub fn Model.puck(mut m: Model, xf: bloodshot.Transform3D, r: f32, h: f32, segs: u64) {
     let c = minf(0.03, minf(r * 0.22, h * 0.3))
     let e = h * 0.5
+    // Small caps skip the lower chamfer in the game mesh.
+    if m.detail <= 1 && r < 0.17 {
+        m.lathe(xf, [pt(0.0, -e), pt(r, -e), pt(r, e - c), pt(r - c, e), pt(0.0, e)], if segs > 8 { 8 } else { segs })
+        return
+    }
     m.lathe(xf, [pt(0.0, -e), pt(r - c, -e), pt(r, c - e), pt(r, e - c), pt(r - c, e), pt(0.0, e)], segs)
 }
 /// Open cone or cylinder between two points.

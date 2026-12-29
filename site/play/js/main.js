@@ -5,6 +5,7 @@ import { UI, el, fmt, clock } from './ui.js';
 import { saves, pref, pack, unpack } from './store.js';
 
 const $ = id => document.getElementById(id);
+const LISTS = { wire: 260, glow: 261, mark: 262, bar: 263 }; // must match render.blood
 const TPS = 60, ASSETS = '../assets/';
 // Shared state. The interface and the input code both read and write this one object.
 export const G = {
@@ -33,9 +34,9 @@ async function boot() {
   say.textContent = 'Setting the hands';
   G.e = await Engine.load(wasm); G.e.start(1); G.d = G.e.json(0);
   G.r = new Renderer($('view')); G.r.scale = pref.get('scale', 1); G.r.shadows = pref.get('shadows', true);
-  const miss = G.r.loadModels(mj, mb, G.d.models, G.d.itemModel, G.d.items.map(i => i.id < 100 || i.key === 'drone' ? i.key : '')); if (miss.length) console.warn('models missing', miss);
+  const miss = G.r.loadModels(mj, mb, G.d.models, G.d.itemModel, G.d.items.map(i => !i.key ? '' : i.id < 100 ? 'item_' + i.key : /^belt/.test(i.key) ? 'belt_straight' : /^tunnel/.test(i.key) ? 'tunnel_in' : i.key === 'pipe' ? 'pipe_x' : i.key === 'inserter_fast' ? 'inserter' : i.key), G.d.items.map(i => [i.w, i.h])); if (miss.length) console.warn('models missing', miss);
   G.r.setGround(gr, det); atlas(ij, ii);
-  G.ui = new UI(G); await menu(); requestAnimationFrame(loop);
+  G.ui = new UI(G); await menu(); if (new URLSearchParams(location.search).has('works')) await demo(); requestAnimationFrame(loop);
 }
 // Repack icons so the cell index is the item id, fluids start at 200 and warnings sit at the end.
 function atlas(ij, im) {
@@ -57,21 +58,25 @@ async function menu() {
   if (list.length) btn('Continue', about(list[0]), () => open(list[0].key), 'go');
   btn('New game', '', () => begin((Math.random() * 1e9) | 0), list.length ? '' : 'go');
   if (list.length) btn('Load', `${list.length} saved`, () => G.ui.show('saves'));
-  btn('Import a save', '', importSave); btn('How to play', '', () => G.ui.show('help'));
+  btn('Walk around a finished works', '', demo); btn('Import a save', '', importSave); btn('How to play', '', () => G.ui.show('help'));
+  const tc = el('p', '', 'Escapement needs a keyboard and a mouse.'); tc.id = 'touch'; m.append(tc);
   G.r.cam.x = 160.5; G.r.cam.y = 158; if (list.length) { const s = await saves.get(list[0].key); if (s) { G.e.load(await unpack(s.bytes)); G.refresh(); } } else { G.e.start(7); G.refresh(); }
   G.r.cam.x = G.hud.px; G.r.cam.y = G.hud.py; tiles(true);
   try { await image(ASSETS + 'keyart.webp'); } catch { $('art').style.background = 'linear-gradient(90deg,#efe6d2f2,#efe6d2b0 38%,transparent 70%)'; $('title').style.background = 'none'; }
 }
 const about = s => s.meta ? `${clock(s.meta.tick / 60)}, ${s.meta.techs} studied` : '';
+async function demo() { try { G.demo(await unpack(new Uint8Array(await get('works.esc', 'bin')))); G.ui.toast('A finished works', 'Walk around and open anything. It is only kept if you save it.', 199); } catch { G.ui.toast('The works could not be loaded', '', 0, 1); } }
 async function open(key) { const s = await saves.get(key); if (!s) return G.ui.toast('That save is gone', '', 0, 1); start(await unpack(s.bytes), key, s.meta); }
 function begin(seed) { G.e.start(seed); start(null, 'game-' + Date.now().toString(36), null); G.seedless = seed; }
 function start(bytes, slot, meta) {
   if (bytes && !G.e.load(bytes)) { G.ui.toast('That save could not be read', 'Your other saves are fine.', 0, 1); return false; }
-  G.slot = slot; G.bar = meta?.bar?.slice() || Array(10).fill(0); G.playing = true; G.sel = 0; G.tool = ''; G.acc = 0; G.over = false; G.last = null; G.e.events(); G.refresh(); G.cine = 0; G.ended = !!G.hud.escaped;
+  G.slot = slot; G.bar = meta?.bar?.slice() || Array(10).fill(0); G.playing = true; G.sel = 0; G.tool = ''; G.acc = 0; G.over = false; G.last = null; G.e.events(); G.refresh(); G.cine = 0; G.ended = !!G.hud.escaped; G.visit = false; G.cradleAt = null; G.boomed = false;
   G.r.cam.x = G.hud.px; G.r.cam.y = G.hud.py; tiles(true); G.ui.reset(); $('title').classList.add('gone'); $('hud').hidden = false; G.ui.closeAll(); $('view').focus(); G.savedAt = performance.now(); return true;
 }
+// A finished works anyone can walk around. It is not saved until the visitor saves it.
+G.demo = bytes => { start(bytes, 'works', null); G.visit = true; };
 G.save = async (slot = G.slot, quiet) => {
-  if (!G.playing) return false; const raw = G.e.bytes(8); const h = G.hud; const ok = await saves.put(slot, await pack(raw), { tick: h.tick, techs: h.ndone, stage: h.stage, bar: G.bar });
+  if (!G.playing || (G.visit && quiet)) return false; const raw = G.e.bytes(8); const h = G.hud; const ok = await saves.put(slot, await pack(raw), { tick: h.tick, techs: h.ndone, stage: h.stage, bar: G.bar });
   G.savedAt = performance.now(); if (!quiet) G.ui.toast(ok ? 'Saved' : 'This browser will not keep saves', ok ? '' : 'Export the save to a file instead.', 0, !ok); return ok;
 };
 G.exportSave = async () => { const b = new Blob([await pack(G.e.bytes(8))]); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `escapement-${clock(G.hud.tick / 60).replace(/ /g, '')}.esc`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
@@ -163,15 +168,22 @@ function away() { const t = performance.now(), n = Math.min(36000, Math.floor((t
 
 // ---- Frame
 const smooth = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
-function loop(t) {
-  requestAnimationFrame(loop); if (document.hidden) return; const dt = Math.min(.1, (t - (G.last ?? t)) / 1000); G.last = t; const r = G.r, cam = r.cam;
+// If the simulation ever stops itself, go back to the last good moment instead of losing the factory.
+let bad = 0;
+async function rescue(e) {
+  console.error('The simulation stopped', e); if (bad++ > 3 || !G.good) { G.playing = false; $('hud').hidden = true; G.ui.toast('The factory jammed', 'Reload the page and continue from your last save.', 0, 1); return; }
+  const wasm = await get('escapement.wasm', 'bin'); G.e = await Engine.load(wasm); G.e.start(1); G.e.load(G.good); G.refresh(); tiles(true); G.clear(); G.ui.toast('The factory jammed', 'It was wound back a few seconds.', 0, 1); requestAnimationFrame(loop);
+}
+function loop(t) { try { step(t); } catch (e) { if (e instanceof WebAssembly.RuntimeError) { rescue(e); return; } console.error(e); } requestAnimationFrame(loop); }
+function step(t) {
+  if (document.hidden) return; const dt = Math.min(.1, (t - (G.last ?? t)) / 1000); G.last = t; const r = G.r, cam = r.cam;
   const K = c => G.keys.has(c); let keys = 0, still = !G.playing || G.cine;
   if (!still && !G.ui.typing()) { if (K('KeyW') || K('ArrowUp')) keys |= 1; if (K('KeyS') || K('ArrowDown')) keys |= 2; if (K('KeyA') || K('ArrowLeft')) keys |= 4; if (K('KeyD') || K('ArrowRight')) keys |= 8; if (G.mine && !G.muteMine && G.inView !== false) keys |= 16; if (keys & 15) G.offx = G.offy = 0; }
   if (G.playing) {
     const paused = G.ui.paused(); if (!paused) { G.acc += dt * TPS * G.speed; let n = Math.floor(G.acc); G.acc -= n; const cap = 6 * G.speed; if (n > cap) n = cap; const a = performance.now(); if (n) G.e.tick(n, keys, G.tx, G.ty); G.tms = smooth(G.tms || 0, performance.now() - a, 4, dt); }
     if (K('KeyF') && t - (G.sweep || 0) > 120) { G.sweep = t; if (G.do(40)) { G.snd.play('pickup', .7, 90); G.refreshSoon = true; } }
     if (G.refreshSoon || t - (G.hudAt || 0) > 100) { G.hudAt = t; G.refreshSoon = false; G.refresh(); tiles(); events(); G.ui.tick(t); }
-    if (t - G.savedAt > 60000 && !G.cine) G.save(undefined, true);
+    if (t - G.savedAt > 60000 && !G.cine) G.save(undefined, true); if (t - (G.goodAt || 0) > 15000) { G.goodAt = t; G.good = G.e.bytes(8); }
   }
   const h = G.hud; if (G.playing && !G.cine) { const pp = h; G.px = smooth(G.px ?? pp.px, pp.px, 14, dt); G.py = smooth(G.py ?? pp.py, pp.py, 14, dt); if (Math.hypot(G.px - pp.px, G.py - pp.py) > 12) { G.px = pp.px; G.py = pp.py; } cam.x = smooth(cam.x, G.px + (G.offx || 0), 9, dt); cam.y = smooth(cam.y, G.py + (G.offy || 0), 9, dt); cam.dist = smooth(cam.dist, G.zoom, 10, dt); cam.tilt = .94 + Math.min(.22, (G.zoom - 15) / 420); cam.lift = 0; } else if (!G.playing) { const a = t / 40000; cam.x = h.px + Math.sin(a) * 9; cam.y = h.py + Math.cos(a * .7) * 5; cam.dist = 30; cam.tilt = .8; }
   if (G.cine) cinema(dt, t);
@@ -181,7 +193,7 @@ function loop(t) {
   if (show && G.sel) { mode = 1; kind = G.sel;[x, y] = origin(kind, G.dir); } else if (show && G.tool === 'paste') { mode = 2;[x, y] = pasteAt(); } else if (show && G.tool === 'cut') { mode = 3; const b = G.drag?.box || [x, y]; x1 = Math.max(b[0], x); y1 = Math.max(b[1], y); x = Math.min(b[0], G.tx); y = Math.min(b[1], G.ty); } else if (show && G.tool === 'copy') mode = 4;
   const a = performance.now(); const f = G.e.frame([(q[0] + q[2]) / 2, (q[1] + q[3]) / 2, (q[2] - q[0]) / 2 + 1, (q[3] - q[1]) / 2 + 1.5, G.acc % 1, mode, kind, G.dir, x, y, x1, y1, G.playing && G.info && !G.cine ? 1 : 0, cam.dist < 92 ? 1 : 0, 0, 0]);
   const time = ((h.tick + (t - (G.hudAt || t)) * .06) % 3840) / 60; if (G.playing || !G.simTime) G.simTime = (G.simTime ?? 0) + (G.ui.paused?.() ? 0 : dt * G.speed);
-  G.simTime %= 64; dust(dt, f); r.frame(f.data, f.n, f.table, { wire: 168, glow: 169, mark: 170, bar: 171 }, { time: G.simTime, dt, sun: h.sun, day: h.tick / 25200, cx: mode === 1 || mode > 1 ? G.tx : -99, cy: G.ty, grid: mode > 0 }); G.rms = smooth(G.rms || 0, performance.now() - a, 4, dt); G.fps = smooth(G.fps || 60, 1 / Math.max(.001, dt), 2, dt);
+  G.simTime %= 64; dust(dt, f); r.frame(f.data, f.n, f.table, LISTS, { time: G.simTime, dt, sun: h.sun, day: h.tick / 25200, cx: mode === 1 || mode > 1 ? G.tx : -99, cy: G.ty, grid: mode > 0 }); G.rms = smooth(G.rms || 0, performance.now() - a, 4, dt); G.fps = smooth(G.fps || 60, 1 / Math.max(.001, dt), 2, dt);
   if (G.playing) G.ui.frame(t, G.drag?.box);
 }
 

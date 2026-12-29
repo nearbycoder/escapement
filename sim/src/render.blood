@@ -17,12 +17,12 @@ pub const MODELS: [str; 98] = [
     "", "", "", "", "", "", "", ""
 ]
 pub const ITEM_MODEL: u64 = 100     // model id of item n is 100 + n
-pub const NMODEL: u64 = 168
-pub const L_WIRE: u64 = 168         // x y z x y z
-pub const L_GLOW: u64 = 169         // x y z radius r g b strength
-pub const L_MARK: u64 = 170         // x y z size kind arg alpha 0: kind 0 item icon, 1 warning
-pub const L_BAR: u64 = 171          // x y z width value kind 0 0
-pub const NLIST: u64 = 172
+pub const NMODEL: u64 = 260          // items run to NITEM: buildings ride belts too
+pub const L_WIRE: u64 = 260         // x y z x y z
+pub const L_GLOW: u64 = 261         // x y z radius r g b strength
+pub const L_MARK: u64 = 262         // x y z size kind arg alpha 0: kind 0 item icon, 1 warning
+pub const L_BAR: u64 = 263          // x y z width value kind 0 0
+pub const NLIST: u64 = 264
 
 pub struct View {
     lists: Vec<Vec<f32>>

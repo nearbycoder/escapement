@@ -4,3 +4,4 @@ node_modules/
 .blood/
 .DS_Store
 *.log
+site/assets/MODELS_READY

@@ -115,7 +115,7 @@ pub fn draw_film(r: Reel, mut s: bloodshot.Scene3D, panel: bloodshot.MeshId, t: 
     let wide = t >= 10.0
     draw_town(r.town, r.land, mut s, panel, Shot {
         open: t + 3.0, close: t + dt + 3.0, mid: if wide { v(0.0, 0.0, 0.0) } else { q.eye.lerp(q.to, 0.6) }, range: if wide { 400.0 } else { 26.0 }
-        moving: dt > 0.0, beat: 2.0 * TICK, stages: 6, lift: climb(burn), lift_close: climb(burn + dt), burn
+        moving: dt > 0.0, beat: 2.0 * TICK, stages: 6, lift: climb(burn), lift_close: climb(burn + dt), burn, blur: if wide { 0.0 } else { 7.0 }
     })
     if wide {
         if t < 16.0 { draw_moon(r.land, mut s, v(-7.0, 12.5, 29.0).add(v(236.0, 56.0, -246.0)), 74.0, 0.25, r.shard) }

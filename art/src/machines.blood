@@ -446,9 +446,9 @@ priv fn Model.movement(mut m: Model, tier: u64) {
             let sx: f32 = if i < 2 { -1.0 } else { 1.0 }
             let sz: f32 = if i % 2 == 0 { -1.0 } else { 1.0 }
             m.ink(BLUED)
-            m.tube(v(1.02 * sx, top - 0.02, 1.02 * sz), v(1.02 * sx, top + 0.34, 1.02 * sz), 0.10, 0.08, 10, false)
+            m.tube(v(1.02 * sx, top - 0.02, 1.02 * sz), v(1.02 * sx, top + 0.34, 1.02 * sz), 0.10, 0.08, 8, false)
             m.ink(TEAL)
-            m.ball(at(1.02 * sx, top + 0.42, 1.02 * sz), 0.12, 10)
+            m.ball(at(1.02 * sx, top + 0.42, 1.02 * sz), 0.12, 8)
             m.ink(GOLD)
             m.puck(at(1.02 * sx, top + 0.32, 1.02 * sz), 0.13, 0.06, 10)
         }
@@ -716,9 +716,9 @@ pub fn autoclave(mut m: Model) {
 pub fn lab(mut m: Model) {
     m.plinth(2.86, 2.86, 0.14, CONCRETE)
     m.ink(ENAMEL)
-    m.prism(at(0.0, 0.12, 0.0).yaw(PI / 12.0), [pt(1.24, 0.0), pt(1.24, 0.14), pt(1.16, 0.18), pt(1.16, 0.74), pt(1.26, 0.82), pt(1.26, 0.90), pt(1.14, 0.94)], 12)
+    m.prism(at(0.0, 0.12, 0.0).yaw(PI / 12.0), [pt(1.24, 0.0), pt(1.24, 0.14), pt(1.16, 0.18), pt(1.16, 0.74), pt(1.26, 0.82), pt(1.26, 0.90), pt(1.14, 0.94), pt(1.02, 0.94)], 12)
     m.ink(BLUED)
-    m.lathe(at(0.0, 0.12, 0.0), [pt(1.16, 0.93), pt(0.86, 1.04), pt(0.0, 1.06)], 24)
+    m.lathe(at(0.0, 0.12, 0.0), [pt(1.09, 0.945), pt(0.86, 1.04), pt(0.0, 1.06)], 24)
     m.ink(GOLD)
     m.band(at(0.0, 1.06, 0.0), 0.96, 1.04, 0.05, 24)
     for i in 0..12 {

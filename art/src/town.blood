@@ -308,6 +308,8 @@ pub struct Shot {
     /// Seconds since ignition; negative while the Ark waits.
     pub burn: f32 = -1.0
     pub wires: bool = true
+    /// Parts farther than this from `mid` move too few pixels to need blur.
+    pub blur: f32 = 0.0
 }
 
 pub fn draw_town(t: Town, land: Land, mut s: bloodshot.Scene3D, panel: bloodshot.MeshId, q: Shot) {
@@ -315,7 +317,7 @@ pub fn draw_town(t: Town, land: Land, mut s: bloodshot.Scene3D, panel: bloodshot
         if k.at.origin.sub(q.mid).length() > q.range { continue }
         let open = Pose { at: k.at, phase: q.open * k.rate + k.shift, tint: k.tint }
         let close = Pose { at: k.at, phase: q.close * k.rate + k.shift, tint: k.tint }
-        put(mut s, t.props[k.prop], open, close, q.moving && k.rate > 0.0)
+        put(mut s, t.props[k.prop], open, close, q.moving && k.rate > 0.0 && k.at.origin.distance(q.mid) < q.blur)
     }
     let slat = 0u64
     for i in 0..t.names.len() { if t.names[i] == "slat" { slat = i } }
@@ -330,7 +332,7 @@ pub fn draw_town(t: Town, land: Land, mut s: bloodshot.Scene3D, panel: bloodshot
             let x = (i.to_f32() + off) * 0.25
             let p = run.at(x, 0.0)
             if p.origin.sub(q.mid).length() > minf(q.range, 60.0) { continue }
-            put(mut s, t.props[slat], Pose { at: p }, Pose { at: run.at(x + b - a, 0.0) }, q.moving)
+            put(mut s, t.props[slat], Pose { at: p }, Pose { at: run.at(x + b - a, 0.0) }, q.moving && p.origin.distance(q.mid) < q.blur)
         }
         if run.goods.is_empty() { continue }
         for lane in 0..2 {
@@ -351,7 +353,7 @@ pub fn draw_town(t: Town, land: Land, mut s: bloodshot.Scene3D, panel: bloodshot
                 let up = v(0.0, 0.212, 0.0)
                 let o = bloodshot.Transform3D { origin: p.origin.add(up), ..p.yaw(turn) }
                 let e = run.at(x + b - a, side)
-                put(mut s, t.props[pick], Pose { at: o }, Pose { at: bloodshot.Transform3D { origin: e.origin.add(up), ..e.yaw(turn) } }, q.moving)
+                put(mut s, t.props[pick], Pose { at: o }, Pose { at: bloodshot.Transform3D { origin: e.origin.add(up), ..e.yaw(turn) } }, q.moving && p.origin.distance(q.mid) < q.blur)
             }
         }
     }
@@ -361,12 +363,12 @@ pub fn draw_town(t: Town, land: Land, mut s: bloodshot.Scene3D, panel: bloodshot
         let u1 = q.close / q.beat + k.shift
         let a0 = sweep(u0)
         let a1 = sweep(u1)
-        put(mut s, t.props[k.prop], Pose { at: k.at, aux: a0, tint: k.tint }, Pose { at: k.at, aux: a1, tint: k.tint }, q.moving)
+        put(mut s, t.props[k.prop], Pose { at: k.at, aux: a0, tint: k.tint }, Pose { at: k.at, aux: a1, tint: k.tint }, q.moving && k.at.origin.distance(q.mid) < q.blur)
         let x = u0 - std.f32.floor(u0)
         if x > 0.06 && x < 0.50 {
             let o = k.at.compose(at(0.0, 0.0, 0.0).yaw(-a0).compose(at(0.0, 0.31, k.reach)))
             let e = k.at.compose(at(0.0, 0.0, 0.0).yaw(-a1).compose(at(0.0, 0.31, k.reach)))
-            put(mut s, t.props[k.good], Pose { at: o }, Pose { at: e }, q.moving)
+            put(mut s, t.props[k.good], Pose { at: o }, Pose { at: e }, q.moving && k.at.origin.distance(q.mid) < q.blur)
         }
     }
     match t.wires { .Some(w) => if q.wires { s.instance(w, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: v(0.03, 0.03, 0.035), roughness: 0.6 }) }, .None => {} }

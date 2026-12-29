@@ -491,6 +491,7 @@ fn act(mut g: Game, op: u64, a: i64, b: i64, c: i64, d: i64, e: i64) -> u64 {
         g.ents[i].prog = 0.0
         g.ents[i].recipe = r
         g.ents[i].lock = r != 0
+        if r != 0 { free_arms(mut g, i) }
         return 1
     }
     if op == 21 { g.ents[i].filter = uu(b) % NITEM; if class == C_CHEST { g.ents[i].seek = 0 }; return 1 }

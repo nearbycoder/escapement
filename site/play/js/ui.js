@@ -20,7 +20,7 @@ export class UI {
     document.addEventListener('pointerover', e => this.hover(e.target.closest?.('[data-i],[data-r],[data-tip]'))); document.addEventListener('pointermove', e => { this.cx = e.clientX; this.cy = e.clientY; if (!$('tip').hidden) this.place(); });
     document.addEventListener('pointerdown', () => { this.G.snd.wake(); }, true);
   }
-  reset() { this.sig = {}; $('toasts').textContent = ''; $('feed').textContent = ''; this.feed.clear(); this.pend = null; this.bar(); this.tree.reset(); }
+  reset() { this.sig = {}; this.mapRev = -1; $('toasts').textContent = ''; $('feed').textContent = ''; this.feed.clear(); this.pend = null; this.bar(); this.tree.reset(); }
   typing() { const a = document.activeElement; return a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.type !== 'range' && a.type !== 'checkbox' ? a : null; }
   paused() { return this.open === 'menu' || this.open === 'saves' || this.open === 'alts'; }
   ic(i, c = '') { const s = el('span', 'ic ' + c); s.style.setProperty('--c', i % 16); s.style.setProperty('--r', i / 16 | 0); return s; }

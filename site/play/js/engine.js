@@ -8,7 +8,7 @@ export class Engine {
   alloc(n) { return this.x.blood_alloc(n, 16) >>> 0; }
   with(bytes, f) { const n = Math.max(1, bytes.length), p = this.alloc(n); new Uint8Array(this.mem, p, bytes.length).set(bytes); try { return f(p, bytes.length); } finally { this.x.blood_free(p, n); } }
   start(seed) { if (this.h) this.x.es_drop(this.h); this.h = this.x.es_new(seed >>> 0); this.setup(); }
-  setup() { if (this.fp) return; this.nlist = 172; this.fp = this.alloc(this.fcap * 4); this.ap = this.alloc(64); this.tp = this.alloc(this.nlist * 8); this.ep = this.alloc(4096 * 4); }
+  setup() { if (this.fp) return; this.nlist = 264; this.fp = this.alloc(this.fcap * 4); this.ap = this.alloc(64); this.tp = this.alloc(this.nlist * 8); this.ep = this.alloc(4096 * 4); }
   tick(n, keys, mx, my) { this.x.es_tick(this.h, n, keys, mx, my); }
   frame(ask) { new Float32Array(this.mem, this.ap, 16).set(ask); const n = Number(this.x.es_frame(this.h, this.ap, 16, this.fp, this.fcap, this.tp, this.nlist * 2)); return { data: new Float32Array(this.mem, this.fp, n), n, table: new Uint32Array(this.mem, this.tp, this.nlist * 2) }; }
   bytes(what, a = 0, c = 0) { const n = Number(this.x.es_ask(this.h, what, a, c)); if (!n) return new Uint8Array(0); const p = this.alloc(n); const w = Number(this.x.es_take(this.h, p, n)); const o = new Uint8Array(this.mem, p, Math.min(n, w || n)).slice(); this.x.blood_free(p, n); return o; }

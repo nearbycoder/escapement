@@ -291,3 +291,49 @@ test "drawing a full world is bounded and every list is well formed" {
     assert v.lists[59].len() == 12
     assert v.lists[69].len() + v.lists[70].len() + v.lists[71].len() > 1200
 }
+
+test "a greedy arm on a two-lane belt never starves a machine of its other part" {
+    let g = lab_world(true)
+    g.bonus[S_STACK] = 9.0
+    for x in 0i64..12i64 { let _ = add(mut g, b(BELT3, 40 + x, 40, 1)) }
+    let a = add(mut g, b(ASM3, 44, 42, 2))
+    let red: u64 = 0
+    for r in g.db.recipes { if !r.alt && r.nout > 0 && r.out_id[0] == DIAL0 { red = r.id } }
+    assert act(mut g, 20, a.to_i64(), red.to_i64(), 0, 0, 0) == 1
+    let _ = add(mut g, b(INS_STACK, 44, 41, 2))
+    let _ = add(mut g, b(INS_FAST, 45, 45, 2))
+    let c = add(mut g, b(CHEST_WOOD + 2, 45, 46, 0))
+    let _ = add(mut g, b(SUBSTATION, 48, 43, 0))
+    for y in 0i64..6i64 { for x in 0i64..5i64 { let _ = add(mut g, b(SOLAR, 51 + x * 3, 42 + y * 3, 0)) } }
+    let _ = add(mut g, b(SUBSTATION, 48, 52, 0))
+    settle(mut g)
+    let start = g.ents[who(g, 40, 40) - 1].sub
+    for _t in 0..3600 { let _ = belt_put(mut g.belts[start], 0, 12, 0); let _ = belt_put(mut g.belts[start], 1, 20, 0); run(mut g, 1) }
+    let n = chest_count(g.chests[g.ents[c].sub], DIAL0)
+    let _ = dbg(n)
+    assert n >= 12
+    // Changing the recipe strands nothing in an arm.
+    let wire: u64 = 0
+    for r in g.db.recipes { if !r.alt && r.nout > 0 && r.out_id[0] == 23 { wire = r.id } }
+    assert act(mut g, 20, a.to_i64(), wire.to_i64(), 0, 0, 0) == 1
+    for e in g.ents { if e.kind == INS_STACK { assert e.held_n == 0 } }
+}
+
+test "every item can ride a belt and hang from an arm on screen" {
+    let g = lab_world(true)
+    let _ = add(mut g, b(BELT1, 60, 60, 1))
+    let a = add(mut g, b(INS_BURNER, 62, 60, 1))
+    let s = g.ents[who(g, 60, 60) - 1].sub
+    let v = new_view()
+    let ask = Ask { cx: 60.0, cy: 60.0, hw: 10.0, hh: 10.0, alpha: 0.5, mode: 0, kind: 0, d: 0, x: 0, y: 0, x1: 0, y1: 0, info: true, items: true }
+    for it in 1u64..NITEM {
+        g.belts[s].n[0] = 1
+        g.belts[s].it[0] = it
+        g.belts[s].pos[0] = 128
+        g.ents[a].held = it
+        g.ents[a].held_n = 1
+        paint(mut v, mut g, ask)
+        assert v.lists[ITEM_MODEL + it].len() == 24
+        assert v.lists.len() == NLIST
+    }
+}

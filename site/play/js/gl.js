@@ -3,7 +3,7 @@ const VS_COMMON = `#version 300 es
 precision highp float;
 layout(location=0) in vec3 aPos; layout(location=1) in vec4 aN; layout(location=2) in vec4 aCol; layout(location=3) in vec4 aMat; layout(location=4) in vec2 aUV;
 layout(location=5) in vec4 iA; layout(location=6) in vec4 iB; layout(location=7) in vec4 iC;
-uniform mat4 uVP; uniform int uAnim; uniform vec3 uPivot, uAxis; uniform float uRate, uAmp, uSway;
+uniform mat4 uVP; uniform int uAnim; uniform vec3 uPivot, uAxis; uniform float uRate, uAmp, uSway, uMini;
 mat3 rot(vec3 k, float a){ float c=cos(a), s=sin(a), t=1.-c;
   return mat3(c+k.x*k.x*t, k.y*k.x*t+k.z*s, k.z*k.x*t-k.y*s, k.x*k.y*t-k.z*s, c+k.y*k.y*t, k.z*k.y*t+k.x*s, k.x*k.z*t+k.y*s, k.y*k.z*t-k.x*s, c+k.z*k.z*t); }
 void place(out vec3 p, out vec3 n){
@@ -12,7 +12,7 @@ void place(out vec3 p, out vec3 n){
   else if(uAnim==2){ p+=uAxis*sin(ph)*uAmp; }
   else if(uAnim==3){ mat3 m=rot(uAxis,iC.y*uRate); p=m*(p-uPivot)+uPivot; n=m*n; }
   else if(uAnim==4){ mat3 m=rot(uAxis,sin(ph)*uAmp); p=m*(p-uPivot)+uPivot; n=m*n; }
-  p*=iC.z;
+  p*=iC.z*uMini;
   float c=cos(iA.w), s=sin(iA.w);
   p=vec3(p.x*c-p.z*s,p.y,p.x*s+p.z*c); n=vec3(n.x*c-n.z*s,n.y,n.x*s+n.z*c);
   if(uSway>0.) p.x+=sin(iC.x+iA.x)*.035*uSway*p.y;
@@ -156,11 +156,11 @@ export class Renderer {
     this.sfb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, this.sfb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.smap, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.tiles = gl.createTexture(); this.tex = gl.createTexture(); this.detail = gl.createTexture(); this.icons = gl.createTexture(); this.atlas = [1, 1];
   }
-  loadModels(json, bin, names, itemBase, items) {
+  loadModels(json, bin, names, itemBase, items, sizes) {
     const gl = this.gl; const vb = gl.createBuffer(), ib = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(bin, 0, json.vertexBytes), gl.STATIC_DRAW);
     gl.bindVertexArray(null); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array(bin, json.vertexBytes, json.indexBytes), gl.STATIC_DRAW);
-    this.models = []; const all = names.map((n, i) => [i, n]).concat(items.map((k, i) => [itemBase + i, k ? 'item_' + k : '']));
+    this.models = []; const all = names.map((n, i) => [i, n]).concat(items.map((k, i) => [itemBase + i, k]));
     const kinds = { static: 0, spin: 1, bob: 2, aux: 3, swing: 4 }; const missing = [];
     for (const [id, name] of all) {
       if (!name) continue; const m = json.models[name] || (id >= itemBase && json.models.item_iron_plate); if (!json.models[name]) missing.push(name); if (!m) continue;
@@ -168,7 +168,7 @@ export class Renderer {
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, o); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.BYTE, true, 32, o + 12);
       gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 32, o + 16); gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.UNSIGNED_BYTE, true, 32, o + 20); gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 2, gl.FLOAT, false, 32, o + 24);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); for (const l of [5, 6, 7]) { gl.enableVertexAttribArray(l); gl.vertexAttribDivisor(l, 1); }
-      this.models[id] = { vao, name, height: m.height, sway: /^tree/.test(name) ? 1 : 0, reveal: /^ark/.test(name) ? m.height : 0, item: id >= itemBase, noShadow: /^(belt_|ore_|seep|ghost_arrow|pipe_)/.test(name), parts: m.parts.map(p => ({ off: p.ioff * 4, n: p.icount, anim: kinds[p.anim] ?? 0, pivot: p.pivot || [0, 0, 0], axis: p.axis || [0, 1, 0], rate: p.rate ?? 1, amp: p.amp ?? 0 })) };
+      this.models[id] = { vao, name, height: m.height, sway: /^tree/.test(name) ? 1 : 0, reveal: /^ark/.test(name) ? m.height : 0, item: id >= itemBase, mini: id >= itemBase && !name.startsWith('item_') ? .3 / Math.max(...sizes[id - itemBase]) : 1, noShadow: /^(belt_|ore_|seep|ghost_arrow|pipe_)/.test(name), parts: m.parts.map(p => ({ off: p.ioff * 4, n: p.icount, anim: kinds[p.anim] ?? 0, pivot: p.pivot || [0, 0, 0], axis: p.axis || [0, 1, 0], rate: p.rate ?? 1, amp: p.amp ?? 0 })) };
     }
     gl.bindVertexArray(null); return missing;
   }
@@ -203,7 +203,7 @@ export class Renderer {
     for (let id = 0; id < this.models.length; id++) {
       const m = this.models[id]; if (!m) continue; const n = table[id * 2 + 1] / 12; if (!n) continue; if (shadow && (m.noShadow || (m.item && this.cam.dist > 45))) continue;
       gl.bindVertexArray(m.vao); const o = table[id * 2] * 4; gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 48, o); gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 48, o + 16); gl.vertexAttribPointer(7, 4, gl.FLOAT, false, 48, o + 32);
-      gl.uniform1f(u.uSway, m.sway); if (!shadow) gl.uniform1f(u.uReveal, m.reveal);
+      gl.uniform1f(u.uSway, m.sway); gl.uniform1f(u.uMini, m.mini); if (!shadow) gl.uniform1f(u.uReveal, m.reveal);
       for (const q of m.parts) { gl.uniform1i(u.uAnim, q.anim); if (q.anim) { gl.uniform3fv(u.uPivot, q.pivot); gl.uniform3fv(u.uAxis, q.axis); gl.uniform1f(u.uRate, q.rate); gl.uniform1f(u.uAmp, q.amp); } gl.drawElementsInstanced(gl.TRIANGLES, q.n, gl.UNSIGNED_INT, q.off, n); this.tris += q.n / 3 * n; }
     }
   }

@@ -68,6 +68,22 @@ pub fn trim(mut m: Model) {
 
 /// Bake a trimmed model part by part, in the order the file stores them.
 pub fn bake(m: Model) -> Vec<Baked> {
+    let budget: u64 = if m.name.starts_with("ark") || m.name == "cradle" { 1000000 } else { 7500 }
+    let out: Vec<Baked> = []
+    // Shading cuts are the first thing to go when a machine is over 2,500 triangles.
+    for less in 0..3 {
+        out = bake_with(m, 2 - less)
+        let used = 0u64
+        for k in out { used += k.mesh.indices.len() }
+        if used <= budget { break }
+    }
+    // Lacy growth shades itself nearly black; keep it bleached.
+    if m.name.starts_with("coral") || m.name.starts_with("tree") {
+        for i in 0..out.len() { for j in 0..out[i].ao.len() { out[i].ao[j] = 0.42 + 0.58 * out[i].ao[j] } }
+    }
+    out
+}
+priv fn bake_with(m: Model, rounds: u64) -> Vec<Baked> {
     let (far, shortest) = reach_of(m.name)
     let still = Occluder {}
     for p in m.parts { if p.anim is .Static | .Spin { .. } | .Bob { .. } { still.take(p.mesh, bloodshot.Transform3D {}) } }
@@ -80,7 +96,7 @@ pub fn bake(m: Model) -> Vec<Baked> {
         let arm = Occluder { ground: false }
         if own { arm.take(p.mesh, bloodshot.Transform3D {}); arm.seal() }
         let tile = m.name.starts_with("belt")
-        out.push(if own { bake_part(p, arm, far * 0.6, 1, shortest) } else { bake_part(p, still, far, if tile { 0 } else { 2 }, shortest) })
+        out.push(if own { bake_part(p, arm, far * 0.6, if rounds > 0 { 1 } else { 0 }, shortest) } else { bake_part(p, still, far, if tile { 0 } else { rounds }, shortest) })
     }
     out
 }

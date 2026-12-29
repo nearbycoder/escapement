@@ -484,6 +484,37 @@ fn takes(g: Game, i: u64, item: u64) -> bool {
     if c == C_BELT || c == C_TUNNEL || c == C_SPLIT { true } else { wants(g, i, item) > 0 }
 }
 
+/// Is there room for one more after the `held` already in hand?
+fn room_for(g: Game, i: u64, item: u64, held: u64) -> bool {
+    let c = g.db.kinds[g.ents[i].kind].class
+    if c == C_BELT || c == C_TUNNEL || c == C_SPLIT { true } else { wants(g, i, item) > held }
+}
+/// An arm already on its way always gets to put its ingredients down. Two arms racing with the same
+/// part would otherwise both hang over a full slot and starve the machine of everything else.
+fn give_hand(mut g: Game, i: u64, item: u64, n: u64) -> u64 {
+    let e = g.ents[i]
+    let k = g.db.kinds[e.kind]
+    if k.class == C_CRAFT && e.recipe != 0 && !(k.burner && g.db.items[item].fuel > 0.0) {
+        let r = g.db.recipes[e.recipe]
+        for q in 0u64..r.nin { if r.in_id[q] == item { g.ents[i].inp[q] = e.inp[q] + n; return n } }
+    }
+    if k.class == C_LAB && item >= DIAL0 && item < DIAL0 + 7 { g.ents[i].inp[item - DIAL0] = e.inp[item - DIAL0] + n; return n }
+    give(mut g, i, item, n)
+}
+/// After a recipe changes, arms holding something the machine no longer uses hand it back.
+pub fn free_arms(mut g: Game, i: u64) {
+    for a in 0u64..g.ents.len() {
+        let e = g.ents[a]
+        if e.kind == 0 || e.held_n == 0 || g.db.kinds[e.kind].class != C_INS { continue }
+        let reach = g.db.kinds[e.kind].size.to_i64()
+        if who(g, e.x + dx(e.d) * reach, e.y + dy(e.d) * reach) != i + 1 || takes(g, i, e.held) { continue }
+        inv_force(mut g, e.held, e.held_n)
+        g.ents[a].held_n = 0
+        g.ents[a].held = 0
+        g.ents[a].mode = 2
+    }
+}
+
 fn hand_size(g: Game, kind: u64) -> u64 {
     if kind == INS_STACK { 3 + g.bonus[S_STACK].to_u64() } else if kind == INS_BURNER { 1 } else { 1 + g.bonus[S_INS].to_u64() }
 }
@@ -502,7 +533,7 @@ fn step_inserter(mut g: Game, i: u64) {
         if e.held_n < hand {
             let tgt = who(g, tx, ty)
             if tgt > 0 {
-                if e.held_n > 0 && !takes(g, tgt - 1, e.held) { g.ents[i].mode = 1; return }
+                if e.held_n > 0 && !room_for(g, tgt - 1, e.held, e.held_n) { g.ents[i].mode = 1; g.ents[i].prog = 0.0; return }
                 let item = grab(mut g, sx, sy, tgt, if e.held_n > 0 { e.held } else { e.filter }, e.d)
                 if item > 0 {
                     g.ents[i].held = item
@@ -527,7 +558,7 @@ fn step_inserter(mut g: Game, i: u64) {
             let lane: u64 = if t.d == e.d || (t.d + 2) % 4 == e.d || c == C_SPLIT { 1 } else if e.d == (t.d + 3) % 4 { 0 } else { 1 }
             if belt_put(mut g.belts[t.sub], lane, e.held, 128) || belt_put(mut g.belts[t.sub], lane, e.held, 40) { g.ents[i].held_n = g.ents[i].held_n - 1 }
         } else {
-            let n = give(mut g, tgt - 1, e.held, g.ents[i].held_n)
+            let n = give_hand(mut g, tgt - 1, e.held, g.ents[i].held_n)
             g.ents[i].held_n = g.ents[i].held_n - n
         }
         if g.ents[i].held_n > 0 { g.ents[i].status = ST_FULL; return }

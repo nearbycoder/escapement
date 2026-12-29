@@ -79,7 +79,7 @@ export class Music {
   begin(e) { this.mode = 'play'; if (!this.S.ctx) return; const t = this.S.ctx.currentTime; this.stopScore(1); this.end(e.fresh ? 5 : 3); this.rest = t + (e.fresh ? 9.5 : 3); this.alone = false; this.q.length = 0; }
   stage(a) { const S = this.S; this.onBeat(at => { S.duck(15, 5.2); S.play('stage', 1, 500, { at, take: a > 3 ? 1 : 0 }); this.q.length = 0; this.rest = Math.max(this.rest, at + 7); }); }
   film(e) { if (e.on || !/launch|ending/.test(e.name) || this.S.G.cine) return; this.landed = true; if (this.mode === 'after') this.mode = 'play'; }
-  cue(e) { const S = this.S; if (e.film === 'sister' && e.name === 'fire') { const o = { ...this.pad, delay: 1.2 }; S.duck(9, 9); S.play('release', .8, 500, o); S.play('launch', .8, 0, { ...o, offset: 1 }); this.away = S.ctx?.currentTime - 5; } if (e.name === 'lamp') { S.play('toggle', 1.2, 100, { semi: -5 }); this.lamp(); } }
+  cue(e) { const S = this.S; if (e.film === 'sister' && e.name === 'fire') { const o = { ...this.pad, delay: 1.2 }; S.duck(9, 9); S.play('release', .8, 500, o); S.play('engines', .8, 0, { ...o, offset: 1 }); this.away = S.ctx?.currentTime - 5; } if (e.name === 'lamp') { S.play('toggle', 1.2, 100, { semi: -5 }); this.lamp(); } }
   lamp() { const t = this.S.ctx?.currentTime; if (!t) return; this.note('n_glass', 74, t + .12, .5); this.note('n_bow', 50, t + .1, .5, -.2); this.note('n_bow', 57, t + .9, .4, .2); this.note('n_bow', 66, t + 2.2, .35); for (const [d, m] of [[3.2, 69], [3.6, 74], [4.4, 78], [5.6, 81], [6.4, 78], [7.2, 86]]) this.note('n_celesta', m, t + d, .3, .2); }
 
   // ---- The launch. The score was written to the launch clock, so it starts where the clock is and is put right if the clock jumps.
@@ -91,7 +91,7 @@ export class Music {
     if (seen !== this.seen) { this.seen = seen; this.seenAt = now; } const T = h.escaped ? (o ? now - o.t0 : 60) : seen + Math.min(.2, now - (this.seenAt ?? now)); this.T = T;
     if (b && T < m.duration - 1 && (!o || Math.abs(now - o.t0 - T) > .25) && !(this.did.home && !o)) { if (o) this.stopScore(.25); const s = c.createBufferSource(), g = c.createGain(); s.buffer = b; g.gain.setValueAtTime(0, now); g.gain.setTargetAtTime(m.gain, now + .01, o || T > .5 ? .08 : .01); s.connect(g).connect(S.n.songs); s.start(now + .01, Math.max(0, T)); o = this.score = { s, g, t0: now + .01 - T }; this.clk = { k: 'bed_day', bpm: 120, t0: o.t0 }; this.did.fire = this.did.fire && T > this.did.fire ? this.did.fire : 0; }
     // 6.0 silence, 6.2 the escapement lets go, then the engines until the seabed is gone.
-    if (T >= 6.12 && T < 15 && !this.did.fire) { this.did.fire = T; const d = Math.max(0, 6.2 - T); if (T < 7) S.play('release', 1, 500, { delay: d }); this.fire?.g.gain.setTargetAtTime(0, now, .1); this.fire = S.play('launch', 1, 0, { delay: d, offset: Math.max(1, T - 5.2) }); }
+    if (T >= 6.12 && T < 15 && !this.did.fire) { this.did.fire = T; const d = Math.max(0, 6.2 - T); if (T < 7) S.play('release', 1, 500, { delay: d }); this.fire?.g.gain.setTargetAtTime(0, now, .1); this.fire = S.play('engines', 1, 0, { delay: d, offset: Math.max(1, T - 5.2) }); }
     if (T > 50 || (h.escaped && !o)) this.did.home = 1; if (this.did.home) { this.stopScore(3); this.mode = this.landed ? 'play' : 'after'; this.rest = now + 4; this.wanted = 'bed_tide'; }
   }
 

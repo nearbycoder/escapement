@@ -15,7 +15,7 @@ const LEVEL = .8, LEAD = 2.6, REACH = 7, BUDGET = 1.5; // the whole layer; strok
 const hash = (x, z) => { let h = floor(x * 2) * 73856093 ^ floor(z * 2) * 19349663; h = Math.imul(h ^ h >>> 13, 1274126177); return (h ^ h >>> 16) >>> 0; };
 
 export class Works {
-  constructor(S) { this.S = S; this.arms = new Map(); this.turns = new Map(); this.near = []; this.run = 0; this.power = 1; this.slot = { t: 0, n: 0 }; this.fell = new Map(); this.gone = 1; this.far = { t: 0, last: '' }; this.L = {}; }
+  constructor(S) { this.S = S; this.arms = new Map(); this.turns = new Map(); this.near = []; this.run = 0; this.power = 1; this.slot = { t: 0, n: 0 }; this.fell = new Map(); this.hurry = 0; this.far = { t: 0, last: '' }; this.L = {}; }
   wake() {
     const S = this.S, c = S.ctx, n = this.n = {}, gain = (v, to) => { const g = c.createGain(); g.gain.value = v; g.connect(to); return g; }, pan = (p, to) => { if (!c.createStereoPanner) return to; const q = c.createStereoPanner(); q.pan.value = p; q.connect(to); return q; };
     n.tone = c.createBiquadFilter(); n.tone.type = 'lowpass'; n.tone.Q.value = .3; n.tone.frequency.value = 9000; n.tone.connect(S.n.works); n.all = gain(0, n.tone); n.hits = gain(0, n.tone); n.left = pan(-.72, n.all); n.right = pan(.72, n.all); n.out = gain(1, S.n.works);
@@ -47,16 +47,16 @@ export class Works {
   // One texture, two readings of it half a loop apart, so a hall of machines is wide and never a chorus of one.
   sound(q, now) {
     const S = this.S, m = S.meta[q.k], b = S.buf[q.k]; if (!m || !b) return; const loud = q.l + q.r > .003; if (!q.v) { if (!loud) return; const t = S.songs.line(1, .03); q.v = [this.n.left, this.n.right].map((to, i) => { const s = S.ctx.createBufferSource(), g = S.ctx.createGain(); s.buffer = b; s.loop = true; s.loopStart = m.loopStart; s.loopEnd = m.loopEnd; g.gain.value = 0; s.connect(g).connect(to); s.start(t, m.loopStart + i * (m.loopEnd - m.loopStart) / 2); return { s, g: g.gain, r: s.playbackRate }; }); q.idle = 0; }
-    if (loud) q.idle = 0; else if (++q.idle > 40) { for (const v of q.v) v.s.stop(); q.v = null; return; } q.v[0].g.setTargetAtTime(q.l * m.gain * 1.3, now, .14); q.v[1].g.setTargetAtTime(q.r * m.gain * 1.3, now, .14); const r = q.rate * (q.free ? 1 : .5 + .5 * this.power) * (.35 + .65 * this.run); if (Math.abs(r - (q.was ?? 1)) > .004) { q.was = r; for (const v of q.v) v.r.setTargetAtTime(r, now, .1); }
+    if (loud) q.idle = 0; else if (++q.idle > 40) { for (const v of q.v) v.s.stop(); q.v = null; return; } q.v[0].g.setTargetAtTime(q.l * m.gain * 1.3, now, .14); q.v[1].g.setTargetAtTime(q.r * m.gain * 1.3, now, .14); const r = q.rate * (q.free ? 1 : .5 + .5 * this.power) * (.35 + .65 * this.run) * (1 + this.hurry * .38); if (Math.abs(r - (q.was ?? 1)) > .004) { q.was = r; for (const v of q.v) v.r.setTargetAtTime(r, now, .1); }
   }
 
   // ---- Strokes on the beat. When the power sags the machines fall behind the music, and catch it again when it returns.
   strokes(now) {
-    const S = this.S, M = S.songs; if (now - (this.next ?? 0) > .3) { this.next = M.line(4, .01); this.step = Math.round(M.beat(this.next) * 4); }
+    const S = this.S, M = S.songs, P = this.hurry > .9 ? 8 : 4; if (now - (this.next ?? 0) > .3 || P !== this.per) { this.per = P; this.next = M.line(P, .01); this.step = Math.round(M.beat(this.next) * P); }
     while (this.next < now + .11) {
       const t = this.next, k = ((this.step % 16) + 16) % 16, bar = floor(this.step / 16), used = {}; let all = 0; const sag = this.power > .97 ? 0 : 1 - this.power;
       for (const q of this.near) { if (all > 3) break; const [name, n, tuned, v, semi = 0] = q.s, st = STEPS[n]; let on = false; for (const s of st) if ((s + q.h) % 16 === k) { on = true; break; } if (!on || (used[name] || 0) > 1 || ((q.h >>> 5 ^ Math.imul(bar, 0x9E37)) >>> 0) % 5 === 0 || !S.buf[name]) continue; used[name] = (used[name] || 0) + 1; all++; let s = semi; if (tuned) { const c = M.chord(t), m = c[(q.h >>> 8) % c.length], base = name === 't_dial' ? 86 : 74; s = ((m - base) % 12 + 18) % 12 - 6; } S.fire(name, t, v * pow(q.w, .7) * (k % 4 ? .8 : 1) * (.85 + random() * .3), s - sag * 5, q.pan, this.n.hits); }
-      this.step++; this.next = sag ? t + 15 / M.clk.bpm * (1 + sag * 1.2) : M.at((this.step) / 4); if (this.next < t + .02) { this.step = Math.ceil(M.beat(t + .03) * 4); this.next = M.at(this.step / 4); }
+      this.step++; this.next = sag ? t + 60 / P / M.clk.bpm * (1 + sag * 1.2) : M.at(this.step / P); if (this.next < t + .02) { this.step = Math.ceil(M.beat(t + .03) * P); this.next = M.at(this.step / P); }
     }
   }
   // A place on the fine grid for something the eye has just seen; no more than two share one.
@@ -89,7 +89,7 @@ export class Works {
   // Every frame.
   frame(G, dt, f) {
     if (!this.n) return; const S = this.S, now = S.ctx.currentTime, h = G.hud; if (!this.of) this.ids(G); this.seen = f; const still = G.playing && G.ui.paused?.() ? 0 : 1, M = S.songs, launch = M.mode === 'launch' || M.mode === 'after', T = M.T ?? 0;
-    this.run += (still - this.run) * (1 - Math.exp(-dt / (still ? .25 : .4))); const quiet = launch && !M.landed ? clamp(1 - T / 5.6, 0, 1) : !G.playing || M.fade ? .35 : 1; const a = LEVEL * this.run * quiet * (G.look ? .6 : 1), n = this.n; if (Math.abs(a - (this.was ?? -1)) > .003) { this.was = a; n.all.gain.setTargetAtTime(a, now, .06); n.hits.gain.setTargetAtTime(a * LEAD * (quiet < .6 ? quiet : 1), now, .06); }
+    this.hurry = Math.log2(clamp(G.speed || 1, 1, 4)); this.run += (still - this.run) * (1 - Math.exp(-dt / (still ? .25 : .4))); const quiet = launch && !M.landed ? clamp(1 - T / 5.6, 0, 1) : !G.playing || M.fade ? .35 : 1; const a = LEVEL * this.run * quiet * (G.look ? .6 : 1), n = this.n; if (Math.abs(a - (this.was ?? -1)) > .003) { this.was = a; n.all.gain.setTargetAtTime(a, now, .06); n.hits.gain.setTargetAtTime(a * LEAD * (quiet < .6 ? quiet : 1), now, .06); }
     n.tone.frequency.setTargetAtTime(clamp(14000 - S.ear.dist * 115, 1800, 14000), now, .2);
     if (h && G.playing) { const p = h.want > 1 ? clamp(h.made / h.want, 0, 1) : 1; this.power += (p - this.power) * (1 - Math.exp(-dt / .5)); if (!launch && now - (this.told ?? -99) > 9) { if (this.power < .6 && !this.dark) { this.dark = true; this.told = now; S.play('power_down', 1, 500, { bus: 'works' }); } else if (this.power > .96 && this.dark) { this.dark = false; this.told = now; S.play('power_up', 1, 500, { bus: 'works' }); } } }
     if (now - (this.at ?? 0) > .1) { this.at = now; this.survey(G, f); this.air(G, now, dt); } if (this.run > .5 && quiet > .2) { this.strokes(now); if ((this.odd = !this.odd)) this.watch(G, f, now); } this.stones(f, now);

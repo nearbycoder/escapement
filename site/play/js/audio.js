@@ -8,7 +8,7 @@ const START = { sfx: .8, music: .5, ambience: .7 };
 // A limiter for the whole mix. Browsers add make-up gain to a compressor by the rule in the standard; TRIM takes it out again.
 const LIMIT = { threshold: -10, knee: 4, ratio: 16, attack: .002, release: .16 }, TRIM = .57;
 // Names the rest of the game has used, and what they mean now. The launch is played by the launch clock, never by a call.
-const ALSO = { place: 'place_m', remove: 'lift', rotate: 'turn', pickup: 'taken', mine_stone: 'rock', mine_ore: 'ore', error: 'deny', unlock: 'wind', research_done: 'wind', stage_done: 'stage', meteor: 'moon_warn', launch: '' };
+const ALSO = { place: 'place_m', remove: 'lift', rotate: 'turn', pickup: 'taken', mine_stone: 'rock', mine_ore: 'ore', error: 'deny', unlock: 'wind', research_done: 'wind', stage_done: 'stage', meteor: 'moon_warn', launch: '', engines: 'launch' };
 
 // The mixing desk. No context exists until the first click, when browsers allow sound.
 //   ui ─────────────────────────────┐
@@ -18,7 +18,7 @@ const ALSO = { place: 'place_m', remove: 'lift', rotate: 'turn', pickup: 'taken'
 export class Sound {
   constructor() {
     this.buf = {}; this.wait = {}; this.meta = null; this.last = {}; this.take = {}; this.live = []; this.slow = 0; this.vol = {}; for (const k in START) this.vol[k] = pref.get(k, START[k]);
-    this.ear = { x: 0, z: 0, half: 14, dist: 27 }; this.songs = new Music(this); this.works = new Works(this); this.room = '';
+    this.ear = { x: 0, z: 0, half: 14, dist: 27 }; this.songs = new Music(this); this.works = new Works(this); this.room = ''; this.lean = 1; // the band stands back while the works is overwound
   }
   get sfx() { return this.vol.sfx; } get mus() { return this.vol.music; }
   // Fetched while the title is up, so the first click already has a sound.
@@ -33,7 +33,7 @@ export class Sound {
     const l = Object.keys(this.meta).filter(k => this.meta[k].pack); l.sort((a, b) => (this.meta[a].kind === 'cue' ? 0 : 1) - (this.meta[b].kind === 'cue' ? 0 : 1)); for (const k of l) await this.get(k);
   }
   glide(p, v, s = .08, t = this.ctx.currentTime) { p.cancelScheduledValues(t); p.setTargetAtTime(v, t, Math.max(.001, s)); }
-  levels(s = .03) { if (!this.n) return; const v = k => (this.vol[k] / START[k]) ** 2; this.glide(this.n.ui.gain, v('sfx'), s); this.glide(this.n.world.gain, v('sfx'), s); this.glide(this.n.works.gain, v('ambience'), s); this.glide(this.n.songs.gain, v('music'), s); }
+  levels(s = .03) { if (!this.n) return; const v = k => (this.vol[k] / START[k]) ** 2; this.glide(this.n.ui.gain, v('sfx'), s); this.glide(this.n.world.gain, v('sfx'), s); this.glide(this.n.works.gain, v('ambience'), s); this.glide(this.n.songs.gain, v('music') * this.lean, s); }
   set(k, v) { if (k === 'mus') k = 'music'; if (!(k in START)) return; this.vol[k] = v; pref.set(k, v); this.levels(); }
   // Songs are resampled to 32 kHz as they are unpacked: nothing in them is higher, and it saves a third of their memory.
   get(k) { return this.wait[k] ??= (async () => { try { const m = this.meta[k], b = m.pack ? (await this.packs[m.pack]).slice(m.at, m.at + m.size) : await (await fetch(DIR + m.file)).arrayBuffer(); let c = this.ctx; if (m.kind === 'song') try { c = new OfflineAudioContext(2, 1, 32000); } catch { } this.buf[k] = await c.decodeAudioData(b); } catch { /* play on without it */ } return this.buf[k]; })(); }
@@ -66,12 +66,14 @@ const RUN = [0, 2, 7, 9, 12, 9, 7, 2], FALL = [12, 9, 7, 2, 0, -3, -5, -12], CLI
 const BRANCH = [['n_marimba', 0], ['n_anvil', 12], ['n_box', 12], ['n_harp', 7], ['n_vibes', 0], ['n_glass', 12], ['n_celesta', 12], ['n_horn', 0], ['n_marimba', 12], ['n_bell', 12]];
 const BLOW = [, 'chop', 'rock', 'ore', 'hull', 'coral'], ALARM = [, 0, 0, .7, .7, .5, .6];
 export function wireSound(G) {
-  const S = G.snd, M = S.songs, p = (...a) => S.play(...a), here = (e, o) => ({ x: e.x, z: e.y, ...o }), film = () => !!G.cine; S.G = G; S.put = []; S.cut = []; S.run = { n: 0, t: -9 }; let blows = false, hits = 0, eras = -1, told = -99, busy = -99;
+  const S = G.snd, M = S.songs, p = (...a) => S.play(...a), here = (e, o) => ({ x: e.x, z: e.y, ...o }), film = () => !!G.cine; S.G = G; S.put = []; S.cut = []; S.run = { n: 0, t: -9 }; let blows = false, hits = 0, told = -99;
   const now = () => S.ctx?.currentTime ?? 0; if (typeof requestIdleCallback === 'function') requestIdleCallback(() => S.fetch().catch(() => { S.table = null; }), { timeout: 4000 }); else setTimeout(() => S.fetch().catch(() => { S.table = null; }), 2500);
   // Building
   G.on('placed', e => S.put.push(e)); G.on('removed', e => S.cut.push(e));
   G.on('hold', e => p(e.kind || e.tool ? 'hold' : 'stow', 1, 60)); G.on('turned', e => p('turn', 1, 40, { semi: e.back ? -2 : 0, ...(e.x === undefined ? {} : { x: e.x, z: e.y }) })); G.on('copied', () => p('copy')); G.on('pasted', () => p('copy', 1, 45, { semi: 5 })); G.on('dressed', () => p('link', .8));
   G.on('undone', () => p('turn', 1, 60, { semi: -5 })); G.on('redone', () => p('turn', 1, 60, { semi: 5 })); G.on('dived', e => p('unbolt', .8, 60, here(e, { semi: -5 }))); G.on('denied', e => e.soft ? p('tick', 1.6, 300, { semi: -7 }) : p('deny', .9, 260, here(e)));
+  G.on('lifted', e => { const it = G.item(e.kind); p(it && it.w * it.h > 8 ? 'lift_l' : 'lift', 1, 20, here(e)); }); G.on('moved', e => { const it = G.item(e.kind), [n, v] = weigh(it ? it.w * it.h : 1); p(n, v, 20, here(e)); });
+  G.on('overwind', e => { S.lean = e.on ? .7 : 1; S.levels(.4); if (e.on) p('wind', 1.2, 300, { semi: -5 }); else p('t_tock', 1.2, 100, { take: 1, semi: e.spent ? -7 : 0 }); });
   // Hands. A sweep over many machines climbs.
   const climb = e => CLIMB[Math.min(9, Math.max(0, (e.i ?? 1) - 1))]; G.on('fed', e => p('fed', 1, 30, here(e, { semi: climb(e) }))); G.on('taken', e => p('taken', 1, 30, here(e, { semi: climb(e) })));
   G.on('blow', e => { blows = true; const n = BLOW[e.a] || 'rock', left = e.b; hits = S.blowAt === e.x + ':' + e.y ? hits + 1 : 0; S.blowAt = e.x + ':' + e.y; if (e.a === 5) { p(left ? 'unbolt' : 'lift', 1, 40, here(e, { semi: Math.min(7, hits) })); return; } if (left > 0) p(n, 1, 40, here(e, { semi: Math.min(5, hits * .7) + rnd(.4) })); else p(n === 'hull' ? 'hull_open' : n + '_done', 1, 40, here(e)); });
@@ -84,18 +86,18 @@ export function wireSound(G) {
     if (/_dial$/.test(t.key)) { S.duck(9, 3.2); M.onBeat(at => p('era', 1, 200, { at })); return; }
     if (!quick) S.duck(5, 1.7); p('wind', quick ? .3 : .7, 300); M.flourish(voice, up + (t.era > 3 ? 3 : 0), quick ? 2 : 4 + (t.era >> 1), quick ? .5 : 1);
   });
-  G.on('staged', e => { M.stage(e.a); }); G.on('goal', () => { }); G.on('payday', e => { if (film()) return; S.duck(5, 1.1); p('stamp', 1, 100, { delay: .13 }); M.flourish('n_bell', CLIMB[(e.goal || 0) % 5] - 12, 1, .7, .16); });
+  G.on('staged', e => { M.stage(e.a); }); G.on('payday', e => { if (film()) return; S.duck(5, 1.1); p('stamp', 1, 100, { delay: .13 }); M.flourish('n_bell', CLIMB[(e.goal || 0) % 5] - 12, 1, .7, .16); });
   G.on('feat', () => { if (film()) return; S.duck(6, 1.8); p('wind', 1, 300); p('feat', 1, 700, { delay: .5 }); }); G.on('core', () => { if (film()) return; S.duck(7, 2.8); p('core', 1, 500); }); G.on('alternate', () => { S.duck(4, 1.2); p('link', 1); M.flourish('n_glass', 12, 3, .8); });
-  G.on('full', () => p('stow', 1.3, 3000, { semi: -7 })); G.on('stalled', () => p('tick', 2, 900, { semi: -5 }));
+  G.on('lit', e => p('t_spark', 1.2, 90, here(e, { semi: -4 }))); G.on('full', () => p('stow', 1.3, 3000, { semi: -7 })); G.on('stalled', () => p('tick', 2, 900, { semi: -5 }));
   // The Moon throws. The whistle belongs to the stone that is falling, and starts when it is drawn (voices.js).
   G.on('moonfall', () => { S.duck(6, 3); p('moon_warn', 1, 2000); }); G.on('impact', e => { S.duck(4, .8); p('moon_land', 1, 60, here(e)); }); G.on('shard', () => p('shard', 1, 60));
   G.on('alarm', e => { if (e.on && !film() && ALARM[e.kind]) p('alarm', ALARM[e.kind], 4000, { semi: e.kind > 4 ? 5 : 0 }); });
   // Doors, keys and levers of brass and enamel. Opening pulls the world away; closing gives it back.
   const UI = { open: 'open', close: 'close', tab: 'tab', click: 'click', tick: 'tick', deny: 'deny', toggle: 'toggle', queue: 'queue', drop: 'taken' }; G.on('ui', e => p(UI[e.what], e.what === 'drop' ? .7 : 1, e.what === 'tick' ? 24 : 40, e.what === 'tick' && e.value !== undefined ? { semi: clamp(e.value, 0, 1) * 7 - 3 } : e.what === 'toggle' && e.on !== undefined ? { semi: e.on ? 2 : -3 } : undefined)); G.on('kept', e => { if (!e.quiet) p('stamp', .5); }); G.on('returned', () => p('best', .6));
-  G.on('hidden', e => S.hide(e.on, G.opt('bgSound', false))); G.on('setting', e => S.set(e.key, e.value)); G.on('begin', e => { eras = -1; S.put.length = S.cut.length = 0; M.begin(e); }); G.on('quit', () => M.title());
+  G.on('hidden', e => S.hide(e.on, G.opt('bgSound', false))); G.on('setting', e => S.set(e.key, e.value)); G.on('begin', e => { S.put.length = S.cut.length = 0; M.begin(e); }); G.on('quit', () => M.title());
   // The Ark leaves in a film with a score. Every ship after it leaves while the works runs on, and is only a very large sound to one side.
   G.on('launch', e => { if (!G.hud?.ships) return M.launch(); S.duck(6, 2.5); p('wind', 1); M.flourish('n_horn', 0, 4, .8); M.pad = here(e); }); G.on('built_ship', () => { if (G.hud?.ships > 1) { S.duck(6, 2); p('feat', .8, 500, { delay: .1 }); M.flourish('n_horn', 12, 3, .7); } });
-  G.on('cine', e => { if (e.on) busy = now(); M.film(e); }); G.on('beat', e => M.cue(e));
+  G.on('cine', e => M.film(e)); G.on('beat', e => M.cue(e));
 }
 const weigh = (a, line) => line ? ['place_s', 1] : a < 2 ? ['place_s', 1] : a < 7 ? ['place_m', .9] : a < 16 ? ['place_m', 1.1] : a < 40 ? ['place_l', 1] : ['place_xl', 1];
 function batches(G) {

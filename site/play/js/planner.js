@@ -1,7 +1,7 @@
 // The arithmetic of flows. Pure functions over the recipe data `d` the simulation hands out: no page, no game state.
 // Things are numbers here: 1 to 159 an item, 200 + f a fluid. Rates are per minute, power is kW.
 export const FLUID = 200;
-export const nameOf = (d, id) => id >= FLUID ? d.fluids[id - FLUID][1] : d.items[id]?.name || '';
+export const titleOf = (d, id) => id >= FLUID ? d.fluids[id - FLUID][1] : d.items[id]?.name || '';
 const outs = r => r.fout.length ? [...r.out, ...r.fout.map(([f, n]) => [FLUID + f, n])] : r.out, ins = r => r.fin.length ? [...r.in, ...r.fin.map(([f, n]) => [FLUID + f, n])] : r.in;
 export { outs as outputs, ins as inputs };
 
@@ -27,7 +27,7 @@ const digs = (d, kind, bon) => { const k = d.items[kind]; return k.class === 10 
 
 // Every recipe that gives `id`, the sensible first choice first: known before unknown, ordinary before alternate,
 // from raw stuff before from by-products (so naphtha comes from a refinery, not from cracking), and a better refinery run before a basic one.
-export function makers(d, id, known) {
+export function makersOf(d, id, known) {
   const score = (r, i) => (known && !known.has(i) ? 1e4 : 0) + (r.alt ? 1e3 : 0) + (r.fin.some(([f]) => !isRaw(FLUID + f)) && id >= FLUID ? 100 : 0) + (id >= FLUID ? 20 * Math.max(0, r.fout.findIndex(([f]) => FLUID + f === id)) - r.fout.length : 0);
   return d.recipes.map((r, i) => [r, i]).filter(([r]) => outs(r).some(([o]) => o === id)).map(([r, i]) => [score(r, i), i]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[1]);
 }
@@ -44,12 +44,12 @@ const crackers = d => d.recipes.map((r, i) => i).filter(i => { const r = d.recip
       crack  false to leave spare residue alone, drill the building that digs
    Gives rows [{ r, id, rate, kind, n, per, kw, depth, locked, uses, gives }], raw [{ id, rate, kind, n, kw }], spare [[id, rate]],
    links [[from row or -id, to row, id, rate]], kw of electricity, burn in MJ a minute, and `endless` when a loop eats all it makes. */
-export function plan(d, want, o = {}) {
+export function makePlan(d, want, o = {}) {
   const { known, bon, can, alt = {}, kind = {} } = o, asked = new Map(); for (const [id, n] of want) if (id && Number.isFinite(n) && n > 0) asked.set(id, (asked.get(id) || 0) + n);
   const pick = new Map(), order = [], crack = o.crack === false ? [] : crackers(d).filter(i => !known || known.has(i));
   const choose = id => {
     if (pick.has(id)) return; if (isRaw(id)) { pick.set(id, 0); return; }
-    const list = makers(d, id, known), own = alt[id]; let r = own && list.includes(own) ? own : list[0] || 0;
+    const list = makersOf(d, id, known), own = alt[id]; let r = own && list.includes(own) ? own : list[0] || 0;
     pick.set(id, r); if (r) { order.push(id); for (const [i] of ins(d.recipes[r])) choose(i); }
   };
   for (const id of asked.keys()) choose(id);
@@ -85,11 +85,11 @@ export function plan(d, want, o = {}) {
 
 // ---- Building it
 // What is still missing once the player's machines are counted. `have(row)` gives { n, rate }: how many are set to this and what they can make.
-export const missing = (w, h) => { const left = w.rate - (h?.rate || 0); return left <= w.rate * 1e-6 ? 0 : Math.max(1, Math.ceil(left / w.per - 1e-6)); };
+export const stillShort = (w, h) => { const left = w.rate - (h?.rate || 0); return left <= w.rate * 1e-6 ? 0 : Math.max(1, Math.ceil(left / w.per - 1e-6)); };
 // Everything a list of [item, n] takes to craft beyond what is carried: machines first, then the parts for the ones that are short.
 export function shopping(d, list, inv = {}, known) {
   const left = { ...inv }, out = []; for (const [id, n] of list) { const have = Math.min(n, left[id] || 0); left[id] = (left[id] || 0) - have; out.push({ id, n, have, parts: [] }); }
-  const need = new Map(); for (const w of out) { const short = w.n - w.have; if (short <= 0) continue; const r = makers(d, w.id, known)[0]; if (!r) continue; const q = d.recipes[r], y = yieldOf(q, w.id); for (const [i, k] of q.in) { const c = Math.ceil(short / y) * k; w.parts.push([i, c]); need.set(i, (need.get(i) || 0) + c); } }
+  const need = new Map(); for (const w of out) { const short = w.n - w.have; if (short <= 0) continue; const r = makersOf(d, w.id, known)[0]; if (!r) continue; const q = d.recipes[r], y = yieldOf(q, w.id); for (const [i, k] of q.in) { const c = Math.ceil(short / y) * k; w.parts.push([i, c]); need.set(i, (need.get(i) || 0) + c); } }
   return { items: out, parts: [...need].map(([id, n]) => ({ id, n, have: Math.min(n, left[id] || 0) })).sort((a, b) => a.id - b.id) };
 }
 // Belts for a flow: lanes of this belt, two to a belt.
@@ -102,7 +102,7 @@ export function shares(m) { const o = { work: Math.min(1, m.use), wait: 0, full:
 /* Walks from a slow thing to what holds it up. ask(id) gives { makers, users }, each [{ i, kind, status, x, y, use, miss, full, made, seen, need: [[id, rate at full speed]…] }].
    Gives a chain of { id, want, cap, made, n, busy, share, say, miss, also, more, at }. `say` is one word:
    none nothing makes it, flat all of them are busy, waits for `miss`, stuck made but not arriving, power, fuel, setup no recipe, ore bare ground, wrong the wrong fluid, enough nothing is short of it. */
-export function trace(d, ask, id, want = 0, deep = 12) {
+export function traceCause(d, ask, id, want = 0, deep = 12) {
   const chain = [], seen = new Set();
   while (id && !seen.has(id) && chain.length < deep) {
     seen.add(id); const { makers: M, users: U } = ask(id), cap = M.reduce((s, m) => s + (m.full || 0), 0), made = M.reduce((s, m) => s + (m.made || 0), 0);
@@ -123,6 +123,6 @@ export function trace(d, ask, id, want = 0, deep = 12) {
 }
 
 // ---- Reading a list of complications: [{ i, v, n, f }] nearest first, unearned only.
-export const nearest = (feats, live) => live.map(([on, v], i) => ({ i, on, v: Math.min(v, feats[i].n), n: feats[i].n, f: Math.min(1, v / feats[i].n) })).filter(q => !q.on).sort((a, b) => b.f - a.f || a.n - b.n || a.i - b.i);
+export const nearestFeats = (feats, live) => live.map(([on, v], i) => ({ i, on, v: Math.min(v, feats[i].n), n: feats[i].n, f: Math.min(1, v / feats[i].n) })).filter(q => !q.on).sort((a, b) => b.f - a.f || a.n - b.n || a.i - b.i);
 // Round axis steps: 1, 2 or 5 times a power of ten, `n` or fewer of them to reach past `max`.
-export function ticks(max, n = 4, whole = true) { if (!(max > 0)) max = 1; let p = Math.pow(10, Math.floor(Math.log10(max / n))); let s = p; for (const k of [1, 2, 5, 10]) { s = p * k; if (s * n >= max * .999) break; } if (whole && s < 1) s = 1; const o = []; for (let v = 0; ; v += s) { o.push(+v.toPrecision(12)); if (v >= max * .999) break; } return o; }
+export function roundSteps(max, n = 4, whole = true) { if (!(max > 0)) max = 1; let p = Math.pow(10, Math.floor(Math.log10(max / n))); let s = p; for (const k of [1, 2, 5, 10]) { s = p * k; if (s * n >= max * .999) break; } if (whole && s < 1) s = 1; const o = []; for (let v = 0; ; v += s) { o.push(+v.toPrecision(12)); if (v >= max * .999) break; } return o; }

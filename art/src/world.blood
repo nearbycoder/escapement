@@ -1,7 +1,6 @@
 /// The drained sea: player, kelp trees, coral, rocks, ore, wrecks and meteors.
+/// Living and weathered shapes are grown as distance fields, then thinned to budget.
 namespace bloodshot.escapement
-
-priv const BLEACHED: Ink = Ink { rgb: 0x9C8361, rough: 190u8 }
 
 pub fn player(mut m: Model) {
     // Faces -Z. Backpack to the south so the camera reads the direction.
@@ -50,259 +49,638 @@ pub fn player(mut m: Model) {
     m.fixed()
 }
 
-/// Bleached trunk with a few boughs, each ending in a coral fan.
-priv fn Model.fan(mut m: Model, root: bloodshot.V3, size: f32, yaw: f32, c: Ink, seed: u64) {
-    // A lobed sheet made of tapering fingers in one plane.
-    let ax = v(cosf(yaw), 0.0, sinf(yaw))
-    m.ink(c)
-    for i in 0..5 {
-        let a = (i.to_f32() - 2.0) * 0.46 + spread(seed, i, -0.08, 0.08)
-        let l = size * (1.0 - 0.10 * std.f32.abs(i.to_f32() - 2.0)) * spread(seed + 3, i, 0.85, 1.1)
-        let d = ax.mul(sinf(a)).add(v(0.0, cosf(a), 0.0))
-        let e = root.add(d.mul(l))
-        let mid = root.add(d.mul(l * 0.55)).add(v(0.0, 0.02, 0.0))
-        m.limb([root, mid, e], [0.035 * size + 0.01, 0.055 * size + 0.01, 0.03 * size + 0.012], 5)
-        let s = mid.add(ax.mul(0.22 * size * (if i % 2 == 0 { 1.0 } else { -1.0 }))).add(v(0.0, 0.26 * size, 0.0))
-        m.limb([mid, s], [0.04 * size, 0.022 * size + 0.006], 4)
+// ---------------------------------------------------------------- growing things
+
+@derive(Copy)
+priv struct WdLimb { a: bloodshot.V3, b: bloodshot.V3, ra: f32, rb: f32 }
+
+/// Sampled field over a box, meshed, thinned to `tris` and creased.
+@derive(Copy)
+priv struct WdGrid { lo: bloodshot.V3, nx: u64, ny: u64, nz: u64, cell: f32 }
+priv fn WdGrid.around(lo: bloodshot.V3, hi: bloodshot.V3, cell: f32) -> WdGrid {
+    WdGrid { lo, cell, nx: ((hi.x - lo.x) / cell).to_u64() + 1, ny: ((hi.y - lo.y) / cell).to_u64() + 1, nz: ((hi.z - lo.z) / cell).to_u64() + 1 }
+}
+priv fn WdGrid.count(g: WdGrid) -> u64 { (g.nx + 1) * (g.ny + 1) * (g.nz + 1) }
+priv fn WdGrid.mesh(g: WdGrid, field: [f32], tris: u64, crease: f32) -> bloodshot.Mesh3D {
+    let hi = g.lo.add(v(g.nx.to_f32() * g.cell, g.ny.to_f32() * g.cell, g.nz.to_f32() * g.cell))
+    let raw = try {
+        bloodshot.sdf_mesh_samples(field, bloodshot.SdfGrid3D { min: g.lo, max: hi, nx: g.nx.to_u32(), ny: g.ny.to_u32(), nz: g.nz.to_u32() })?
+    } catch { _e => bloodshot.Mesh3D {} }
+    // Dropping the box projection seams lets the thinning run freely.
+    for i in 0..raw.uvs.len() { raw.uvs[i] = bloodshot.UV3D { u: 0.0, v: 0.0 } }
+    let thin = raw.welded(g.cell * 0.02).decimated(bloodshot.DecimateSpec { target_tris: tris.to_u32(), crease_deg: 180.0 })
+    thin.creased_normals(crease)
+}
+
+/// Tapered limbs melted together, with `bump` of lumpy noise.
+priv fn wd_melt(limbs: [WdLimb], cell: f32, blend: f32, bump: f32, freq: f32, tris: u64, crease: f32) -> bloodshot.Mesh3D {
+    let lo = v(1.0e9, 1.0e9, 1.0e9)
+    let hi = v(-1.0e9, -1.0e9, -1.0e9)
+    for l in limbs {
+        let r = maxf(l.ra, l.rb) + blend + bump + 2.5 * cell
+        let pad = v(r, r, r)
+        lo = lo.min(l.a.sub(pad)).min(l.b.sub(pad))
+        hi = hi.max(l.a.add(pad)).max(l.b.add(pad))
+    }
+    let g = WdGrid.around(lo, hi, cell)
+    let f: Vec<f32> = Vec.filled(g.count(), 9.0f32)
+    let sx = g.nx + 1
+    let sy = g.ny + 1
+    for l in limbs {
+        let r = maxf(l.ra, l.rb) + blend + bump + 2.0 * cell
+        let p0 = l.a.min(l.b).sub(v(r, r, r)).sub(lo).mul(1.0 / cell)
+        let p1 = l.a.max(l.b).add(v(r, r, r)).sub(lo).mul(1.0 / cell)
+        let ab = l.b.sub(l.a)
+        let inv = 1.0 / maxf(1.0e-9, ab.dot(ab))
+        for k in maxf(0.0, p0.z).to_u64()..minf(p1.z + 1.0, g.nz.to_f32()).to_u64() {
+            for j in maxf(0.0, p0.y).to_u64()..minf(p1.y + 1.0, g.ny.to_f32()).to_u64() {
+                for i in maxf(0.0, p0.x).to_u64()..minf(p1.x + 1.0, g.nx.to_f32()).to_u64() {
+                    let p = lo.add(v(i.to_f32() * cell, j.to_f32() * cell, k.to_f32() * cell))
+                    let t = std.f32.clamp(p.sub(l.a).dot(ab) * inv, 0.0, 1.0)
+                    let d = p.distance(l.a.add(ab.mul(t))) - (l.ra + (l.rb - l.ra) * t)
+                    let at = (k * sy + j) * sx + i
+                    let w = f[at]
+                    let h = maxf(blend - std.f32.abs(w - d), 0.0) / blend
+                    f[at] = minf(w, d) - h * h * blend * 0.25
+                }
+            }
+        }
+    }
+    // Nothing below the seabed is worth a triangle.
+    for k in 0..(g.nz + 1) { for j in 0..sy { let under = -0.03 - (lo.y + j.to_f32() * cell); if under > -3.0 * cell { for i in 0..sx { let at = (k * sy + j) * sx + i; f[at] = maxf(f[at], under) } } } }
+    let nz = bloodshot.Noise { seed: 17u32 }
+    if bump > 0.0 {
+        for k in 0..(g.nz + 1) { for j in 0..sy { for i in 0..sx {
+            let at = (k * sy + j) * sx + i
+            if std.f32.abs(f[at]) > bump + 2.0 * cell { continue }
+            let p = lo.add(v(i.to_f32() * cell, j.to_f32() * cell, k.to_f32() * cell)).mul(freq)
+            f[at] += bump * (nz.perlin3(p.x, p.y * 0.45, p.z).value * 1.3 + nz.perlin3(p.x * 2.3, p.y, p.z * 2.3).value * 0.6)
+        } } }
+    }
+    g.mesh(f.view_of(), tris, crease)
+}
+priv fn wd_string(mut out: Vec<WdLimb>, knots: [SkKnot], per: u64) {
+    let p = sk_flow(knots, per)
+    for i in 1..p.len() { out.push(WdLimb { a: p[i - 1].p, b: p[i].p, ra: p[i - 1].r, rb: p[i].r }) }
+}
+
+/// Weathered stone: split planes, ledges every `layer`, softened by noise. Centred, cut off where it is `sunk` in the bed.
+priv fn wd_crag(r: bloodshot.V3, seed: u64, faces: u64, layer: f32, ledge: f32, tris: u64, sunk: f32) -> bloodshot.Mesh3D {
+    let cuts = sk_shatter(r, seed, faces)
+    let big = maxf(r.x, maxf(r.y, r.z))
+    let cell = big / (if tris > 200 { 17.0 } else { 9.0 })
+    let pad = v(cell * 3.0, cell * 3.0, cell * 3.0)
+    let lo = r.mul(-1.22).sub(pad)
+    let g = WdGrid.around(lo, r.mul(1.22).add(pad), cell)
+    let nz = bloodshot.Noise { seed: seed.to_u32() }
+    let f: Vec<f32> = Vec.filled(g.count(), 9.0f32)
+    let at: u64 = 0
+    for k in 0..(g.nz + 1) { for j in 0..(g.ny + 1) { for i in 0..(g.nx + 1) {
+        let p = lo.add(v(i.to_f32() * cell, j.to_f32() * cell, k.to_f32() * cell))
+        let q = p.mul(1.0 / big)
+        let warp = nz.perlin3(q.x * 1.6, q.y * 1.6, q.z * 1.6).value
+        // Soft beds wear back, hard ones stand proud.
+        let s = (p.y + 0.10 * big * warp + 0.08 * p.x) / layer
+        let e = s - std.f32.floor(s)
+        let bed = if e < 0.62 { 1.0 - 0.35 * e } else { 0.25 + 0.6 * (e - 0.62) }
+        let w = 1.0 + ledge * (0.62 - bed)
+        let c = v(p.x * w, p.y, p.z * w)
+        let d = -9.0f32
+        for u in cuts { d = maxf(d, u.n.dot(c) - u.d) }
+        f[at] = d + big * (0.075 * nz.perlin3(q.x * 3.1, q.y * 3.1, q.z * 3.1).value + 0.03 * nz.perlin3(q.x * 7.0, q.y * 7.0, q.z * 7.0).value)
+        f[at] = maxf(f[at], -(p.y + sunk + 0.02))
+        at += 1
+    } } }
+    g.mesh(f.view_of(), tris, 34.0)
+}
+/// Paint for a crag: beds of colour, dark undersides, salt where water stood.
+priv fn wd_stone(a: Ink, b: Ink, p: bloodshot.V3, n: bloodshot.V3, layer: f32, salt: f32) -> Ink {
+    let nz = bloodshot.Noise { seed: 3u32 }
+    let g = nz.perlin3(p.x * 5.0, p.y * 5.0, p.z * 5.0).value
+    let s = p.y / layer + 0.8 * g
+    let e = s - std.f32.floor(s)
+    let c = sk_mix(a, b, if e > 0.55 { 0.9 } else { 0.15 + 0.5 * g })
+    c = sk_mix(c, BLACK, 0.30 * maxf(0.0, -n.y) + 0.12 * maxf(0.0, 0.10 - p.y) * 10.0)
+    let crust = std.f32.clamp((n.y - 0.55) * 2.6 + 1.6 * nz.perlin3(p.x * 9.0, p.y * 9.0, p.z * 9.0).value, 0.0, 1.0)
+    sk_mix(c, SALT, crust * salt)
+}
+
+/// Acorn barnacles in a patch round `p`, facing `n`.
+priv fn Model.wd_barnacles(mut m: Model, p: bloodshot.V3, n: bloodshot.V3, count: u64, wide: f32, size: f32, seed: u64) {
+    if m.detail <= 1 { return }
+    let f = sk_on(p, n)
+    for i in 0..count {
+        let a = 2.39996 * i.to_f32() + seed.to_f32()
+        let d = wide * std.f32.sqrt(i.to_f32() / count.to_f32())
+        let s = size * spread(seed, i, 0.55, 1.15)
+        let q = f.compose(at(d * cosf(a), -0.15 * s, d * sinf(a))).pitch(spread(seed + 1, i, -0.3, 0.3))
+        m.ink(sk_mix(SALT, CORAL_HI, chance(seed + 2, i) * 0.6))
+        m.sk_turn(q, [pt(s, 0.0), pt(s * 0.52, s * 0.95), pt(s * 0.34, s * 0.62)], 6, 0)
+        m.ink(ink(0x6A5F58, 0u8, 205u8))
+        m.sk_turn(q, [pt(s * 0.36, s * 0.62), pt(0.0, s * 0.62)], 6, 0)
     }
 }
+/// Little coral cups on stalks.
+priv fn Model.wd_polyps(mut m: Model, p: bloodshot.V3, n: bloodshot.V3, count: u64, wide: f32, size: f32, c: Ink, seed: u64) {
+    if m.detail <= 1 { return }
+    let f = sk_on(p, n)
+    for i in 0..count {
+        let a = 2.39996 * i.to_f32() + seed.to_f32()
+        let d = wide * std.f32.sqrt((i.to_f32() + 0.2) / count.to_f32())
+        let s = 0.80 * size * spread(seed, i, 0.6, 1.2)
+        let foot = f.point(v(d * cosf(a), -0.3 * s, d * sinf(a)))
+        let q = sk_on(foot, n.add(foot.sub(p).mul(5.0)).unit())
+        m.ink(c)
+        m.sk_turn(q, [pt(s * 0.34, 0.0), pt(s * 0.40, s * 1.1), pt(s * 0.66, s * 1.6), pt(s * 0.42, s * 1.42)], 7, 0)
+        m.ink(sk_mix(c, WD_WINE, 0.45))
+        m.sk_turn(q, [pt(s * 0.44, s * 1.42), pt(0.0, s * 1.3)], 6, 0)
+    }
+}
+/// Flattened frond through `path`, blunt at the tip. `out` is the way it faces.
+priv fn Model.wd_frond(mut m: Model, path: [SkKnot], out: bloodshot.V3, flat: f32) {
+    let q = bloodshot.Mesh3D {}
+    let n = path.len
+    for i in 0..n {
+        let d = path[if i + 1 < n { i + 1 } else { i }].p.sub(path[if i > 0 { i - 1 } else { 0 }].p).unit()
+        let s = d.cross(out).unit()
+        let f = s.cross(d).unit()
+        let r = path[i].r
+        for c in [s.sub(f.mul(0.35 * flat)), f.mul(flat * 1.3), s.mul(-1.0).sub(f.mul(0.35 * flat))] { q.vertex(path[i].p.add(c.mul(r)), c.unit(), 0.0, 0.0) }
+        if i > 0 { for e in 0..3 {
+            let a = i * 3 + e
+            let b = i * 3 + (e + 1) % 3
+            oriented(mut q, a - 3, b - 3, a)
+            oriented(mut q, b - 3, b, a)
+        } }
+    }
+    let d = path[n - 1].p.sub(path[n - 2].p).unit()
+    q.vertex(path[n - 1].p.add(d.mul(path[n - 1].r * 0.9)), d, 0.0, 0.0)
+    for e in 0..3 { oriented(mut q, n * 3 - 3 + e, n * 3 - 3 + (e + 1) % 3, n * 3) }
+    m.add(q, at(0.0, 0.0, 0.0))
+}
+@derive(Copy)
+priv struct WdRay { root: bloodshot.V3, ax: bloodshot.V3, up: bloodshot.V3, out: bloodshot.V3, a: f32, bow: f32, l: f32, cup: f32, wave: f32 }
+/// Point `t` of the way along a frond, `side` off its line.
+priv fn WdRay.on(r: WdRay, t: f32, side: f32) -> bloodshot.V3 {
+    let a = r.a + r.bow * t
+    r.root.add(r.ax.mul(r.l * t * sinf(a) + side * cosf(a))).add(r.up.mul(r.l * t * cosf(a) - side * sinf(a))).add(r.out.mul(r.cup * t * t + r.wave * t))
+}
+/// Sea fan: flattened fronds forking in one cupped plane, a thin web near the holdfast, pale living tips.
+priv fn Model.wd_fan(mut m: Model, root: bloodshot.V3, size: f32, yaw: f32, lean: f32, c: Ink, seed: u64) {
+    let near = m.detail > 1
+    let ax = v(cosf(yaw), 0.0, -sinf(yaw))
+    let face = v(sinf(yaw), 0.0, cosf(yaw))
+    let up = v(0.0, cosf(lean), 0.0).sub(face.mul(sinf(lean)))
+    let out = ax.cross(up).unit()
+    let ribs: u64 = if !near { 4 } else if size < 0.3 { 5 } else { 6 }
+    let mark = m.sk_mark()
+    m.ink(c)
+    let lo: Vec<bloodshot.V3> = []
+    let hi: Vec<bloodshot.V3> = []
+    let w = size * (if near { 0.050 } else { 0.088 })
+    for i in 0..ribs {
+        let u = 2.0 * i.to_f32() / (ribs - 1).to_f32() - 1.0
+        let a = u * 1.10 + spread(seed, i, -0.07, 0.07)
+        let ray = WdRay { root, ax, up, out, a, bow: 0.22 * u, l: size * (1.0 - 0.18 * u * u) * spread(seed + 3, i, 0.88, 1.06), cup: size * 0.17, wave: size * 0.07 * sinf(4.0 * u + seed.to_f32()) }
+        lo.push(ray.on(0.10, 0.0))
+        hi.push(ray.on(0.66, 0.0))
+        if i + 1 < ribs { hi.push(ray.on(if near { 0.44 } else { 0.60 }, size * (if near { 0.10 } else { 0.17 }))) ; lo.push(ray.on(0.10, 0.01)) }
+        if !near {
+            m.wd_frond([SkKnot { p: root, r: w * 0.7 }, SkKnot { p: ray.on(0.62, 0.0), r: w * 1.25 }, SkKnot { p: ray.on(0.93, 0.0), r: w * 0.7 }], out, 0.4)
+            continue
+        }
+        m.wd_frond([SkKnot { p: root, r: w * 0.62 }, SkKnot { p: ray.on(0.38, 0.0), r: w * 0.82 }, SkKnot { p: ray.on(0.70, 0.012 * size), r: w * 0.86 }, SkKnot { p: ray.on(0.95, 0.0), r: w * 0.62 }], out, 0.42)
+        for j in (if size < 0.3 { 1u64 } else { 0u64 })..3 {
+            let t = [0.40f32, 0.56f32, 0.74f32][j]
+            let s = (if (i + j) % 2 == 0 { 1.0f32 } else { -1.0f32 }) * size
+            let k = spread(seed + 11, i * 5 + j, 0.85, 1.15)
+            m.wd_frond([SkKnot { p: ray.on(t, 0.0), r: w * 0.6 }, SkKnot { p: ray.on(t + 0.13, 0.085 * s * k), r: w * 0.66 }, SkKnot { p: ray.on(t + 0.27 * k, 0.115 * s * k), r: w * 0.50 }], out, 0.42)
+        }
+    }
+    // The web sags between the ribs.
+    let web: Vec<bloodshot.V3> = []
+    for p in lo { web.push(p) }
+    for p in hi { web.push(p) }
+    m.sk_sheet(web, lo.len(), 0.004)
+    let nz = bloodshot.Noise { seed: seed.to_u32() }
+    m.sk_paint(mark) { p, _n =>
+        let t = p.distance(root) / size + 0.22 * nz.perlin3(p.x * 9.0, p.y * 9.0, p.z * 9.0).value
+        if t < 0.42 { sk_mix(sk_mix(c, WD_WINE, 0.24), sk_mix(c, WHITE, 0.16), t / 0.42) } else { sk_mix(c, WHITE, 0.16 + (t - 0.42) * 1.2) }
+    }
+    // Thin growth is lit from the sky as much as from the side it faces.
+    let part = m.cur
+    for i in mark..m.parts[part].mesh.normals.len() { m.parts[part].mesh.normals[i] = m.parts[part].mesh.normals[i].add(v(0.0, 0.75, 0.0)).unit() }
+}
+/// Shade of coral out of the light.
+priv const WD_WINE: Ink = Ink { rgb: 0xC0604E, rough: 175u8, kind: REEF }
+/// A strap of dried kelp from `a`, hanging and curling towards `d`.
+priv fn Model.wd_blade(mut m: Model, a: bloodshot.V3, d: bloodshot.V3, long: f32, wide: f32, c: Ink, seed: u64) {
+    let rows = m.sk_n(8, 3)
+    let side = d.cross(v(0.0, 1.0, 0.0)).unit()
+    let pts: Vec<bloodshot.V3> = []
+    let near = m.detail > 1
+    for i in 0..rows {
+        let t = i.to_f32() / (rows - 1).to_f32()
+        let w = wide * (0.25 + 0.95 * sinf(PI * minf(0.92, 0.10 + 0.82 * t)))
+        let curl = 0.10 * long * sinf(t * 6.0 + seed.to_f32()) * t
+        let p = a.add(d.mul(long * 0.42 * sinf(1.7 * t) + curl)).add(v(0.0, long * (0.10 * sinf(3.0 * t) - t * t * 0.80), 0.0))
+        let twist = side.add(d.mul(0.6 * sinf(t * 3.0 + seed.to_f32()))).unit()
+        pts.push(p.sub(twist.mul(w)).add(v(0.0, 0.012, 0.0)))
+        if near { pts.push(p) }
+        pts.push(p.add(twist.mul(w)).add(v(0.0, 0.012, 0.0)))
+    }
+    let k = m.sk_mark()
+    m.ink(c)
+    m.sk_sheet(pts, if near { 3 } else { 2 }, 0.008)
+    m.sk_paint(k) { p, n =>
+        let g = bloodshot.Noise { seed: 5u32 }.perlin3(p.x * 11.0, p.y * 7.0, p.z * 11.0).value
+        sk_mix(sk_mix(c, KELP_LO, 0.30 + 0.9 * g), ink(0xD8B87C, 0u8, 180u8), 0.55 * maxf(0.0, n.y) * (0.6 + g))
+    }
+}
+
 pub fn tree(mut m: Model, k: u64) {
-    let h = [1.55f32, 2.2f32, 1.15f32]
-    let lean = [0.18f32, -0.12f32, 0.30f32]
-    let t = h[k]
-    let s = lean[k]
-    m.ink(BLEACHED)
-    m.limb([v(0.0, -0.02, 0.0), v(0.03 * s, 0.10, 0.0), v(s * 0.25, t * 0.38, 0.05), v(s * 0.9, t * 0.70, -0.03), v(s * 1.15, t * 0.92, 0.0)], [0.20, 0.13, 0.10, 0.075, 0.045], 8)
-    m.ink(ink(0x7D674B, 0u8, 195u8))
-    for i in 0..4 {
-        let a = TAU * i.to_f32() / 4.0 + 0.4 + k.to_f32()
-        m.limb([v(0.05 * cosf(a), 0.10, 0.05 * sinf(a)), v(0.20 * cosf(a), 0.035, 0.20 * sinf(a)), v(0.34 * cosf(a), -0.02, 0.34 * sinf(a))], [0.06, 0.045, 0.015], 5)
+    let near = m.detail > 1
+    let limbs: Vec<WdLimb> = []
+    let per = m.sk_n(3, 2)
+    // Trunks: a gnarled fan tree, a tall kelp mast, a wind-bent table tree.
+    let tips: Vec<SkKnot> = []
+    match k {
+        0 => {
+            wd_string(mut limbs, [sk_k(0.0, -0.06, 0.0, 0.15), sk_k(0.03, 0.16, 0.01, 0.112), sk_k(-0.05, 0.46, 0.04, 0.090), sk_k(0.05, 0.80, -0.01, 0.075), sk_k(0.12, 1.10, 0.02, 0.055), sk_k(0.10, 1.34, 0.0, 0.034)], per)
+            wd_string(mut limbs, [sk_k(-0.04, 0.50, 0.04, 0.070), sk_k(-0.17, 0.68, 0.07, 0.052), sk_k(-0.24, 0.90, 0.06, 0.038), sk_k(-0.22, 1.06, 0.10, 0.026)], per)
+            wd_string(mut limbs, [sk_k(0.04, 0.72, 0.0, 0.062), sk_k(0.22, 0.86, 0.09, 0.046), sk_k(0.38, 0.92, 0.12, 0.034), sk_k(0.46, 1.02, 0.10, 0.024)], per)
+            wd_string(mut limbs, [sk_k(0.10, 0.98, 0.0, 0.050), sk_k(0.17, 1.10, -0.14, 0.036), sk_k(0.27, 1.20, -0.19, 0.024)], per)
+            tips.push(sk_k(0.10, 1.32, 0.0, 0.50)); tips.push(sk_k(-0.22, 1.04, 0.10, 0.42)); tips.push(sk_k(0.46, 1.00, 0.10, 0.40)); tips.push(sk_k(0.27, 1.18, -0.19, 0.36)); tips.push(sk_k(-0.17, 0.70, 0.12, 0.26))
+        }
+        1 => {
+            wd_string(mut limbs, [sk_k(0.0, -0.06, 0.0, 0.16), sk_k(-0.02, 0.20, 0.0, 0.118), sk_k(0.06, 0.62, 0.03, 0.094), sk_k(-0.05, 1.10, -0.02, 0.080), sk_k(-0.12, 1.55, 0.02, 0.062), sk_k(-0.08, 1.96, 0.0, 0.040), sk_k(-0.13, 2.18, 0.02, 0.024)], per)
+            wd_string(mut limbs, [sk_k(-0.04, 1.12, 0.0, 0.066), sk_k(0.13, 1.32, 0.08, 0.046), sk_k(0.24, 1.58, 0.10, 0.030)], per)
+            wd_string(mut limbs, [sk_k(-0.11, 1.48, 0.0, 0.056), sk_k(-0.30, 1.62, 0.06, 0.040), sk_k(-0.42, 1.82, 0.08, 0.026)], per)
+            wd_string(mut limbs, [sk_k(0.04, 0.72, 0.02, 0.064), sk_k(-0.12, 0.90, 0.14, 0.046), sk_k(-0.24, 1.04, 0.22, 0.030)], per)
+            tips.push(sk_k(-0.12, 2.14, 0.02, 0.36)); tips.push(sk_k(0.24, 1.56, 0.10, 0.34)); tips.push(sk_k(-0.42, 1.80, 0.08, 0.32))
+        }
+        _ => {
+            wd_string(mut limbs, [sk_k(0.0, -0.06, 0.0, 0.17), sk_k(0.03, 0.14, 0.0, 0.125), sk_k(0.15, 0.40, 0.03, 0.100), sk_k(0.30, 0.66, 0.0, 0.078), sk_k(0.34, 0.92, -0.03, 0.054), sk_k(0.44, 1.10, 0.0, 0.034)], per)
+            wd_string(mut limbs, [sk_k(0.20, 0.50, 0.02, 0.074), sk_k(0.06, 0.70, 0.08, 0.052), sk_k(-0.06, 0.80, 0.16, 0.036), sk_k(-0.12, 0.94, 0.17, 0.024)], per)
+            wd_string(mut limbs, [sk_k(0.30, 0.68, 0.0, 0.066), sk_k(0.48, 0.76, 0.14, 0.046), sk_k(0.58, 0.88, 0.22, 0.028)], per)
+            wd_string(mut limbs, [sk_k(0.32, 0.80, -0.02, 0.056), sk_k(0.24, 0.94, -0.18, 0.038), sk_k(0.26, 1.04, -0.30, 0.024)], per)
+            tips.push(sk_k(0.44, 1.08, 0.0, 0.46)); tips.push(sk_k(-0.12, 0.92, 0.17, 0.42)); tips.push(sk_k(0.58, 0.86, 0.22, 0.40)); tips.push(sk_k(0.26, 1.02, -0.30, 0.44)); tips.push(sk_k(0.14, 0.62, 0.12, 0.24))
+        }
     }
-    let tops = [3u64, 4u64, 3u64]
-    for i in 0..tops[k] {
-        let f = 0.52 + 0.40 * i.to_f32() / tops[k].to_f32()
-        let y = t * f
-        let x = s * (0.25 + (f - 0.38) * 1.6)
-        let a = 2.4 * i.to_f32() + 0.7 * k.to_f32()
-        let e = v(x + 0.34 * cosf(a), y + 0.18, 0.34 * sinf(a))
-        m.ink(BLEACHED)
-        m.limb([v(x, y - 0.03, 0.0), v(x + 0.18 * cosf(a), y + 0.05, 0.18 * sinf(a)), e], [0.05, 0.04, 0.028], 5)
-        m.fan(e, 0.42 + 0.05 * k.to_f32(), a * 1.3, if (i + k) % 3 == 0 { CORAL_HI } else if (i + k) % 3 == 1 { CORAL } else { CORAL_LO }, 10 * k + i)
+    // Roots grip the salt: they arch, dive and fork.
+    let roots = 5 + k % 2
+    for i in 0..roots {
+        let a = TAU * i.to_f32() / roots.to_f32() + 0.5 + 1.1 * k.to_f32() + spread(k, i, -0.2, 0.2)
+        let b = a + spread(k + 9, i, -0.5, 0.5)
+        let l = spread(k + 4, i, 0.27, 0.48)
+        wd_string(mut limbs, [sk_k(0.03 * cosf(a), 0.15, 0.03 * sinf(a), 0.075), sk_k(0.13 * cosf(a), 0.066, 0.13 * sinf(a), 0.046), sk_k(0.6 * l * cosf(a), 0.024, 0.6 * l * sinf(a), 0.033), sk_k(l * cosf(b), -0.028, l * sinf(b), 0.016)], per)
+        if near && i % 2 == 0 { limbs.push(WdLimb { a: v(0.15 * cosf(a), 0.045, 0.15 * sinf(a)), b: v(0.27 * cosf(a - 0.55), -0.018, 0.27 * sinf(a - 0.55)), ra: 0.034, rb: 0.014 }) }
     }
-    m.fan(v(s * 1.15, t * 0.90, 0.0), 0.46, 0.5 + k.to_f32(), CORAL, 77 + k)
+    let bark = m.sk_mark()
+    let bone = ink(0xBCA27A, 0u8, 187u8)
+    m.ink(bone)
+    m.add(wd_melt(limbs, if near { 0.024 } else { 0.042 }, if near { 0.055 } else { 0.05 }, if near { 0.013 } else { 0.0 }, 11.0, if near { 1080 } else { [118u64, 88u64, 114u64][k] }, if near { 62.0 } else { 70.0 }), at(0.0, 0.0, 0.0))
+    m.sk_paint(bark) { p, n =>
+        let nz = bloodshot.Noise { seed: 8u32 }
+        // Long grain, soaked at the foot, bleached above.
+        let g = nz.perlin3(p.x * 26.0, p.y * 4.0, p.z * 26.0).value + 0.5 * nz.perlin3(p.x * 7.0, p.y * 7.0, p.z * 7.0).value
+        let c = sk_mix(ink(0xA88C64, 0u8, 187u8).of(WOOD), ink(0xF0E0C0, 0u8, 187u8), 0.5 + 1.5 * g)
+        c = sk_mix(c, KELP_LO, 0.7 * maxf(0.0, 0.40 - 3.0 * p.y) + 0.2 * maxf(0.0, -n.y))
+        sk_mix(c, SALT, 0.55 * maxf(0.0, n.y - 0.25) * (if p.y > 0.3 { 1.0 } else { 0.3 }))
+    }
+    let tones = [CORAL, CORAL_HI, ink(0xEB9580, 0u8, 175u8).of(REEF), ink(0xF2C6A2, 0u8, 175u8).of(REEF)]
+    let turn = [0.10f32, -0.75f32, 0.70f32, 1.25f32, -0.35f32, 0.45f32]
+    for i in 0..tips.len() {
+        if !near && i > 2 { continue }
+        let t = tips[i]
+        m.wd_fan(t.p, t.r * 1.16, turn[(i + k) % 6], 0.34 + 0.10 * (i % 3).to_f32(), tones[(i + k) % 4], 10 * k + i)
+        if near && i < 1 { m.wd_fan(t.p.add(v(0.0, -0.03, 0.02)), t.r * 0.60, turn[(i + k) % 6] + 1.45, 0.15, tones[(i + k + 1) % 4], 40 + 10 * k + i) }
+    }
+    if k == 1 {
+        // Kelp still hangs from the mast.
+        let green = ink(0x86783C, 0u8, 180u8)
+        for i in 0..(if near { 13u64 } else { 3u64 }) {
+            let f = i.to_f32() / (if near { 12.0 } else { 2.0 })
+            let a = 2.39996 * i.to_f32() + 0.6
+            let y = 0.86 + 1.20 * f
+            let hub = if i % 4 == 1 { v(0.18, 1.44, 0.09) } else if i % 4 == 3 { v(-0.34, 1.70, 0.07) } else { v(-0.05 - 0.05 * f, y, 0.01) }
+            m.wd_blade(hub, v(cosf(a), 0.0, sinf(a)), spread(5, i, 0.62, 0.88), spread(6, i, 0.050, 0.074), if i % 3 == 0 { ink(0xA06B38, 0u8, 180u8) } else { green }, i)
+        }
+        if near {
+            // Air bladders.
+            m.ink(ink(0xB49A52, 0u8, 180u8))
+            for i in 0..8 { let a = 2.39996 * i.to_f32(); m.sk_ball(at(-0.05 - 0.010 * i.to_f32() + 0.082 * cosf(a), 1.0 + 0.11 * i.to_f32(), 0.082 * sinf(a)), 0.034, 0.042, -1.58, 7, 0) }
+        }
+    }
+    m.wd_polyps(v([0.02f32, 0.05f32, 0.12f32][k], 0.36, 0.085), v(0.1, 0.25, 1.0).unit(), 6, 0.075, 0.034, CORAL_HI, 3 + k)
+    m.wd_polyps(v([-0.10f32, 0.04f32, -0.02f32][k], [0.62f32, 1.02f32, 0.78f32][k], 0.10), v(-0.2, 0.6, 1.0).unit(), 5, 0.055, 0.030, CORAL, 7 + k)
+    m.wd_barnacles(v(0.11, 0.06, 0.12), v(0.45, 0.7, 0.6).unit(), 7, 0.08, 0.026, 11 + k)
+    m.wd_barnacles(v(-0.12, 0.05, 0.10), v(-0.5, 0.75, 0.5).unit(), 5, 0.06, 0.022, 21 + k)
 }
 
 pub fn coral(mut m: Model, k: u64) {
+    let near = m.detail > 1
+    let k0 = m.sk_mark()
     match k {
         0 => {
+            // Staghorn thicket and sea fans on a crusted stone.
             m.ink(SALT)
-            m.rock(at(0.0, 0.04, 0.0), v(0.30, 0.12, 0.26), 3, 0.3, 1u32)
-            m.fan(v(-0.05, 0.10, 0.0), 0.50, 0.35, CORAL, 5)
-            m.fan(v(0.14, 0.08, 0.10), 0.32, 1.7, CORAL_HI, 6)
-            m.fan(v(-0.16, 0.08, 0.10), 0.26, -0.8, CORAL_LO, 7)
+            m.add(wd_crag(v(0.30, 0.12, 0.25), 3, 9, 0.05, 0.12, if near { 420 } else { 60 }, 0.04), at(0.0, 0.04, 0.0))
+            m.sk_paint(k0) { p, n => wd_stone(ink(0xC9BFB0, 0u8, 205u8), STONE, p, n, 0.05, 0.9) }
+            m.wd_fan(v(-0.03, 0.10, -0.05), 0.50, 0.15, 0.22, CORAL, 5)
+            m.wd_fan(v(-0.17, 0.09, 0.05), 0.30, -0.85, 0.30, CORAL_HI, 7)
+            let limbs: Vec<WdLimb> = []
+            let foot = v(0.13, 0.08, 0.09)
+            for i in 0..(if near { 9u64 } else { 5u64 }) {
+                let a = 2.39996 * i.to_f32() + 0.4
+                let out = 0.05 + 0.13 * std.f32.sqrt(i.to_f32() / 9.0)
+                let h = spread(31, i, 0.18, 0.32)
+                let e = foot.add(v(out * cosf(a), h, out * sinf(a) * 0.9))
+                let mid = foot.add(v(out * 0.65 * cosf(a), h * 0.45, out * 0.6 * sinf(a)))
+                limbs.push(WdLimb { a: foot, b: mid, ra: 0.034, rb: 0.027 })
+                limbs.push(WdLimb { a: mid, b: e, ra: 0.027, rb: 0.017 })
+                if near {
+                    let b = a + 1.3
+                    limbs.push(WdLimb { a: mid, b: mid.add(v(0.055 * cosf(b), 0.085, 0.055 * sinf(b))), ra: 0.023, rb: 0.015 })
+                    limbs.push(WdLimb { a: mid.lerp(e, 0.55), b: mid.lerp(e, 0.55).add(v(0.040 * cosf(b + 2.0), 0.060, 0.040 * sinf(b + 2.0))), ra: 0.020, rb: 0.013 })
+                }
+            }
+            let s = m.sk_mark()
+            let horn = ink(0xE7937C, 0u8, 175u8)
+            m.ink(horn)
+            m.add(wd_melt(limbs, if near { 0.0125 } else { 0.022 }, 0.02, 0.0, 1.0, if near { 1300 } else { 150 }, 65.0), at(0.0, 0.0, 0.0))
+            m.sk_paint(s) { p, n => sk_mix(sk_mix(CORAL_LO, horn, (p.y - 0.08) * 7.0), WHITE, (p.y - 0.22) * 4.5 + 0.2 * n.y) }
+            m.wd_barnacles(v(-0.06, 0.125, 0.16), v(0.0, 0.8, 0.6).unit(), 7, 0.07, 0.024, 4)
+            m.wd_polyps(v(0.02, 0.13, 0.17), v(0.1, 1.0, 0.4).unit(), 5, 0.05, 0.030, ink(0x7FB8A8, 0u8, 175u8), 9)
         }
         1 => {
-            // Brain coral mounds.
-            m.ink(CORAL)
+            // Brain corals: folded domes, ridges pale and valleys deep.
+            let x = [-0.09f32, 0.225f32, 0.11f32]
+            let z = [0.0f32, 0.115f32, -0.225f32]
+            let r = [0.305f32, 0.180f32, 0.155f32]
+            let tone = [CORAL, ink(0xEDC79A, 0u8, 175u8), ink(0x74AF9F, 0u8, 175u8)]
             for i in 0..3 {
-                let x = [-0.10f32, 0.22f32, 0.10f32]
-                let z = [0.0f32, 0.10f32, -0.22f32]
-                let r = [0.30f32, 0.18f32, 0.15f32]
-                m.ink(if i == 0 { CORAL } else if i == 1 { CORAL_HI } else { SEAGLASS })
-                let q = bloodshot.Mesh3D.lathe_scalloped([pt(r[i], 0.0), pt(r[i] * 1.02, r[i] * 0.3), pt(r[i] * 0.8, r[i] * 0.72), pt(r[i] * 0.4, r[i] * 0.95), pt(0.0, r[i])], [0.05, 0.10, 0.12, 0.10, 0.0], bloodshot.ScallopOptions { segments: 28, flutes: 9, shape_power: 0.8, crease_deg: 60.0, arclen_uv: true, arclen_skip_caps: false })
-                m.add(q, at(x[i], -0.01, z[i]))
+                let n = if near { [44u64, 26u64, 22u64][i] } else { [11u64, 7u64, 6u64][i] }
+                let rows = if near { n / 2 - 2 } else { 3 }
+                let q = bloodshot.Mesh3D {}
+                let nz = bloodshot.Noise { seed: 40u32 + i.to_u32() }
+                let deep: Vec<f32> = []
+                for a in 0..(rows + 1) { for b in 0..(n + 1) {
+                    let e = -0.16 + (0.5 * PI + 0.16) * a.to_f32() / rows.to_f32()
+                    let t = TAU * (b % n).to_f32() / n.to_f32()
+                    let d = v(cosf(e) * cosf(t), sinf(e), cosf(e) * sinf(t))
+                    // Meanders: level lines of a slow noise.
+                    let f = nz.perlin3(d.x * 2.1 + 3.0, d.y * 2.1, d.z * 2.1).value + 0.35 * nz.perlin3(d.x * 4.3, d.y * 4.3 + 7.0, d.z * 4.3).value
+                    let w = 0.5 + 0.5 * sinf(f * (if i == 0 { 26.0 } else { 19.0 }))
+                    let g = if near { 0.94 + 0.085 * w } else { 0.99 }
+                    deep.push(w)
+                    q.vertex(v(d.x * r[i] * g, d.y * r[i] * 0.94 * g, d.z * r[i] * g), d, 0.0, 0.0)
+                    if a > 0 && b > 0 {
+                        let o = q.positions.len() - 1
+                        oriented(mut q, o, o - 1, o - n - 1)
+                        oriented(mut q, o - 1, o - n - 2, o - n - 1)
+                    }
+                } }
+                bloodshot.mesh_recompute_normals(mut q)
+                let s = m.sk_mark()
+                m.ink(tone[i])
+                m.add(q, at(x[i], -0.005, z[i]))
+                for j in 0..deep.len() { m.parts[m.cur].inks[s + j] = if near { sk_mix(sk_mix(tone[i], WD_WINE, 0.50), sk_lit(tone[i], 0.30), deep[j] * 1.1) } else { tone[i] } }
             }
+            m.wd_polyps(v(0.10, 0.06, 0.26), v(0.0, 1.0, 0.5).unit(), 8, 0.09, 0.036, CORAL_HI, 5)
+            m.wd_barnacles(v(-0.30, 0.03, 0.20), v(-0.2, 1.0, 0.4).unit(), 7, 0.08, 0.026, 8)
         }
         _ => {
-            // Tube sponges.
-            for i in 0..6 {
-                let a = TAU * i.to_f32() / 6.0
-                let d = if i == 0 { 0.0f32 } else { 0.17f32 }
-                let h = spread(4, i, 0.25, 0.55)
-                let x = d * cosf(a)
-                let z = d * sinf(a)
-                m.ink(if i % 3 == 0 { CORAL_HI } else if i % 3 == 1 { CORAL } else { CORAL_LO })
-                let q = bloodshot.Transform3D.align_y(v(x, -0.01, z), v(x * 0.8, 1.0, z * 0.8))
-                m.lathe(q, [pt(0.055, 0.0), pt(0.065, h * 0.5), pt(0.085, h), pt(0.055, h), pt(0.045, h * 0.8)], 8)
-                m.ink(RUST_LO)
-                m.lathe(q, [pt(0.052, h * 0.86), pt(0.0, h * 0.86)], 8)
+            // Tube sponges: ribbed chimneys, every lip rolled, dark inside.
+            let tones = [CORAL_HI, ink(0xDD8A74, 0u8, 175u8), ink(0xB56B78, 0u8, 175u8), ink(0xEBBE86, 0u8, 175u8)]
+            for i in 0..(if near { 9u64 } else { 6u64 }) {
+                let a = 2.39996 * i.to_f32()
+                let d = 0.205 * std.f32.sqrt(i.to_f32() / 9.0)
+                let h = if i > 5 { spread(4, i, 0.14, 0.24) } else { spread(4, i, 0.28, 0.52) }
+                let r = spread(8, i, 0.048, 0.068)
+                let foot = v(d * cosf(a), -0.02, d * sinf(a))
+                let lean = v(foot.x * 0.9, 1.0, foot.z * 0.7 + 0.05).unit()
+                let c = tones[i % 4]
+                let s = m.sk_mark()
+                m.ink(c)
+                let p: Vec<SkKnot> = []
+                let rows = m.sk_n(7, 2)
+                for j in 0..(rows + 1) {
+                    let t = j.to_f32() / rows.to_f32()
+                    let bend = v(0.03 * sinf(3.0 * t + i.to_f32()), 0.0, 0.02 * sinf(2.2 * t))
+                    p.push(SkKnot { p: foot.add(lean.mul(h * t)).add(bend.mul(t)), r: r * (0.78 + 0.34 * t + (if near { 0.05 * sinf(j.to_f32() * 2.4) } else { 0.0 })) })
+                }
+                let top = p[p.len() - 1]
+                m.sk_bark(p, m.sk_n(12, 6), if near { 0.09 } else { 0.0 }, 6.0, 0.03, c)
+                let end = sk_on(top.p, top.p.sub(p[p.len() - 2].p).unit())
+                m.sk_paint(s) { q, _n => sk_mix(sk_mix(c, WD_WINE, 0.45), sk_lit(c, 0.22), q.sub(foot).length() / h) }
+                m.ink(sk_lit(c, 0.42))
+                if near { m.sk_turn(end, [pt(top.r * 0.96, -0.022), pt(top.r * 1.20, 0.002), pt(top.r * 1.20, 0.028), pt(top.r * 1.0, 0.044), pt(top.r * 0.80, 0.028)], 12, 0) }
+                m.ink(ink(0x3E1A1C, 0u8, 176u8).of(REEF))
+                m.sk_turn(end, [pt(top.r * 0.86, if near { 0.034 } else { 0.010 }), pt(top.r * 0.55, 0.008), pt(0.0, 0.004)], 10, 6)
             }
+            m.ink(SALT)
+            let s = m.sk_mark()
+            m.add(wd_crag(v(0.27, 0.06, 0.24), 7, 8, 0.04, 0.10, if near { 260 } else { 40 }, 0.0), at(0.0, 0.0, 0.0))
+            m.sk_paint(s) { p, n => wd_stone(ink(0xC9BFB0, 0u8, 205u8), STONE, p, n, 0.04, 0.8) }
+            if near {
+                // Anemone at the foot.
+                let c = ink(0x7FC4B4, 0u8, 175u8)
+                m.ink(c)
+                for i in 0..11 {
+                    let a = 2.39996 * i.to_f32()
+                    let d = 0.045 * std.f32.sqrt(i.to_f32() / 11.0)
+                    m.sk_tube(sk_flow([sk_k(0.13 + d * cosf(a), 0.05, 0.19 + d * sinf(a), 0.012), sk_k(0.13 + 1.7 * d * cosf(a), 0.10, 0.19 + 1.7 * d * sinf(a), 0.010), sk_k(0.13 + 2.6 * d * cosf(a) + 0.01, 0.125, 0.19 + 2.6 * d * sinf(a), 0.009)], 2), 5)
+                }
+            }
+            m.wd_barnacles(v(-0.17, 0.045, 0.14), v(-0.1, 1.0, 0.3).unit(), 7, 0.07, 0.024, 18)
         }
     }
 }
 
 pub fn boulder(mut m: Model, k: u64) {
+    let near = m.detail > 1
+    let s = m.sk_mark()
+    let a = ink(0xACA294, 0u8, 205u8)
+    let b = ink(0x7E766B, 0u8, 205u8)
     match k {
         0 => {
-            m.ink(STONE)
-            m.rock(at(-0.06, 0.16, 0.0), v(0.36, 0.28, 0.32), 21, 0.32, 2u32)
-            m.ink(SALT)
-            m.rock(at(0.26, 0.07, 0.18), v(0.17, 0.13, 0.15), 22, 0.32, 1u32)
+            m.ink(a)
+            m.add(wd_crag(v(0.37, 0.30, 0.33), 21, 13, 0.105, 0.20, if near { 760 } else { 76 }, 0.15), at(-0.05, 0.15, 0.0))
+            m.add(wd_crag(v(0.18, 0.14, 0.16), 24, 10, 0.07, 0.16, if near { 240 } else { 36 }, 0.06), at(0.27, 0.06, 0.17))
+            m.sk_paint(s) { p, n => wd_stone(a, b, p, n, 0.105, 0.85) }
+            m.wd_barnacles(v(0.02, 0.27, 0.26), v(0.1, 0.55, 0.85).unit(), 9, 0.09, 0.028, 2)
+            m.wd_barnacles(v(-0.28, 0.12, 0.26), v(-0.5, 0.4, 0.8).unit(), 6, 0.06, 0.024, 5)
         }
         1 => {
-            m.ink(STONE_LO)
-            m.rock(at(0.0, 0.24, 0.0), v(0.50, 0.42, 0.44), 31, 0.35, 2u32)
-            m.ink(STONE)
-            m.rock(at(-0.36, 0.10, 0.30), v(0.22, 0.17, 0.2), 32, 0.32, 1u32)
-            m.ink(CORAL)
-            m.rock(at(0.20, 0.62, 0.06), v(0.12, 0.05, 0.10), 33, 0.4, 1u32)
+            m.ink(a)
+            m.add(wd_crag(v(0.51, 0.46, 0.44), 32, 14, 0.135, 0.22, if near { 820 } else { 84 }, 0.24), at(0.02, 0.24, -0.02))
+            m.add(wd_crag(v(0.23, 0.18, 0.20), 35, 10, 0.08, 0.16, if near { 240 } else { 32 }, 0.09), at(-0.36, 0.09, 0.30))
+            m.sk_paint(s) { p, n => wd_stone(ink(0x968E85, 0u8, 205u8), ink(0x6B645D, 0u8, 205u8), p, n, 0.135, 0.8) }
+            m.wd_barnacles(v(0.26, 0.30, 0.34), v(0.4, 0.4, 0.8).unit(), 9, 0.10, 0.030, 3)
+            // A fan has taken hold on the summit.
+            if near { m.wd_fan(v(0.10, 0.58, 0.02), 0.20, 0.2, 0.35, CORAL, 6) }
+            m.wd_polyps(v(-0.16, 0.50, 0.18), v(-0.2, 0.9, 0.5).unit(), 7, 0.09, 0.034, CORAL_HI, 4)
         }
         _ => {
-            m.ink(SALT)
-            m.rock(at(0.0, 0.09, 0.0), v(0.26, 0.15, 0.22), 41, 0.34, 1u32)
+            // Salt that dried into cubes over a sill of stone.
             m.ink(STONE)
-            m.rock(at(0.20, 0.05, -0.12), v(0.13, 0.09, 0.12), 42, 0.34, 1u32)
-            m.rock(at(-0.19, 0.04, 0.15), v(0.10, 0.07, 0.10), 43, 0.34, 1u32)
+            m.add(wd_crag(v(0.29, 0.075, 0.24), 43, 10, 0.06, 0.18, if near { 360 } else { 40 }, 0.03), at(0.0, 0.03, 0.0))
+            m.sk_paint(s) { p, n => wd_stone(STONE_LO, ink(0x66605A, 0u8, 205u8), p, n, 0.06, 0.25) }
+            let c = [v(-0.02, 0.105, -0.01), v(0.15, 0.080, 0.07), v(-0.17, 0.070, 0.06), v(0.03, 0.075, 0.16), v(0.13, 0.070, -0.12), v(-0.11, 0.080, -0.12), v(0.05, 0.165, 0.03), v(-0.09, 0.055, 0.17), v(0.24, 0.045, -0.02), v(-0.24, 0.045, -0.05), v(0.20, 0.030, 0.17)]
+            let e = [0.175f32, 0.125f32, 0.135f32, 0.105f32, 0.100f32, 0.110f32, 0.092f32, 0.072f32, 0.070f32, 0.075f32, 0.055f32]
+            for i in 0..(if near { 11u64 } else { 5u64 }) {
+                m.ink(if i % 3 == 1 { ink(0xF2D8CC, 0u8, 44u8).of(GLASS) } else { ink(0xF7F2EA, 0u8, 44u8).of(GLASS) })
+                let q = at(c[i].x, c[i].y, c[i].z).yaw(1.7 * i.to_f32()).pitch(spread(3, i, -0.35, 0.35))
+                let h = 0.5 * e[i]
+                m.sk_solid(q, [sk_cut(1.0, 0.0, 0.0, h), sk_cut(-1.0, 0.0, 0.0, h), sk_cut(0.0, 1.0, 0.0, h * 0.9), sk_cut(0.0, -1.0, 0.0, h), sk_cut(0.0, 0.0, 1.0, h), sk_cut(0.0, 0.0, -1.0, h)], SkLook { bevel: if near && i < 7 { 0.006 } else { 0.0 }, alt: .Some(ink(0xE6DCD2, 0u8, 44u8).of(GLASS)), mix: 0.35, edge: .Some(ink(0xFFFFFF, 0u8, 44u8).of(GLASS)), seed: i })
+                if near && i < 7 { m.ink(ink(0xDCCFC6, 0u8, 44u8).of(GLASS)); m.sk_frame(q.compose(at(0.0, h * 0.9 - 0.001, 0.0)), e[i] * 0.62, e[i] * 0.62, e[i] * 0.09, 0.005) }
+            }
         }
     }
 }
 
 pub fn ore(mut m: Model, k: u64) {
-    let n = 9 + k * 2
+    let near = m.detail > 1
+    // Bright metal faces take the colour of the seam; the host rock keeps its own.
+    let pale = Ink { rgb: 0xFFFFFF, metal: 10u8, rough: 185u8, tint: 255u8, kind: ROCK }
+    let mid = Ink { rgb: 0xDDDDDD, ..pale }
+    let low = Ink { rgb: 0xB4B4B4, ..pale }
+    let bright = Ink { rgb: 0xF4F4F4, metal: 150u8, rough: 84u8, tint: 255u8, kind: METAL }
+    let n = if near { 13 + 2 * k } else { 5 }
     for i in 0..n {
         let a = 2.39996 * i.to_f32() + 1.3 * k.to_f32()
-        let r = 0.36 * std.f32.sqrt((i.to_f32() + 0.3) / n.to_f32())
-        let s = spread(k + 60, i, 0.075, 0.135) * (1.15 - r)
-        let shade = [0xF2F2F2u32, 0xD8D8D8u32, 0xFFFFFFu32]
-        m.ink(Ink { rgb: shade[(i + k) % 3], metal: 70u8, rough: 110u8, tint: 255u8 })
-        m.rock(at(r * cosf(a), s * 0.45, r * sinf(a)), v(s, s * 0.85, s * 0.92), 100 * k + i, 0.42, if i % 3 == 0 { 1u32 } else { 0u32 })
+        let r = (if near { 0.355 } else { 0.27 }) * std.f32.sqrt((i.to_f32() + 0.25) / n.to_f32())
+        let big = i < 4 + k
+        let s = (if big { spread(k + 60, i, 0.125, 0.160) } else { spread(k + 60, i, 0.055, 0.095) }) * (if near { 1.0 } else { 1.12 })
+        m.ink(if i % 3 == 1 { mid } else if i % 3 == 2 { low } else { pale })
+        let q = at(r * cosf(a), s * 0.28, r * sinf(a)).yaw(a).pitch(spread(k, i, -0.34, 0.34))
+        m.sk_solid(q, sk_shatter(v(s, s * 0.70, s * 0.92), 100 * k + i, if near { if big { 12 } else { 7 } } else { 3 }), SkLook { bevel: if near && big { 0.006 } else { 0.0 }, alt: .Some(bright), mix: if i % 2 == 0 { 0.42 } else { 0.22 }, edge: .Some(pale), seed: i })
+    }
+    for i in 0..(if near { 7u64 } else { 0u64 }) {
+        let a = 2.39996 * i.to_f32() + 0.9 + k.to_f32()
+        let r = if near { 0.17 + 0.030 * i.to_f32() } else { 0.0 }
+        let s = if near { spread(k + 80, i, 0.055, 0.100) } else { 0.16 }
+        m.ink(if i % 2 == 0 { ink(0x8D857A, 0u8, 205u8) } else { ink(0xA9A093, 0u8, 205u8) })
+        m.sk_solid(at(r * cosf(a), 0.012, r * sinf(a)).yaw(a), sk_shatter(v(s, s * 0.6, s * 0.85), 300 + 10 * k + i, if near { 8 } else { 5 }), SkLook { alt: .Some(ink(0x766F65, 0u8, 205u8)), mix: 0.4 })
     }
 }
 
+priv fn wd_shore(a: f32) -> f32 { 0.385 + 0.045 * sinf(3.0 * a + 0.6) + 0.02 * sinf(5.0 * a) }
 pub fn seep(mut m: Model) {
-    let rim: Vec<bloodshot.Point2> = []
-    let pool: Vec<bloodshot.Point2> = []
-    let n: u64 = 18
-    for i in 0..n {
-        let a = TAU * i.to_f32() / n.to_f32()
-        let r = 0.385 + 0.045 * sinf(3.0 * a + 0.6) + 0.02 * sinf(5.0 * a)
-        rim.push(bloodshot.pt2((r + 0.05) * cosf(a), (r + 0.05) * sinf(a)))
-        pool.push(bloodshot.pt2(r * cosf(a), r * sinf(a)))
+    let near = m.detail > 1
+    let n = m.sk_n(26, 12)
+    // The pool: rings of oil whose sheen shifts from violet to green.
+    let q = bloodshot.Mesh3D {}
+    let rows = m.sk_n(7, 1)
+    q.vertex(v(0.0, 0.026, 0.0), v(0.0, 1.0, 0.0), 0.0, 0.0)
+    for i in 1..(rows + 1) { for j in 0..n {
+        let a = TAU * j.to_f32() / n.to_f32()
+        let r = wd_shore(a) * i.to_f32() / rows.to_f32()
+        q.vertex(v(r * cosf(a), 0.026, r * sinf(a)), v(0.0, 1.0, 0.0), 0.0, 0.0)
+        let o = 1 + (i - 1) * n + j
+        let p = 1 + (i - 1) * n + (j + n - 1) % n
+        if j > 0 { if i == 1 { oriented(mut q, 0, o, p) } else { oriented(mut q, o, p, o - n); oriented(mut q, p, p - n, o - n) } }
+        if j == n - 1 {
+            let f = 1 + (i - 1) * n
+            if i == 1 { oriented(mut q, 0, o, f) } else { oriented(mut q, o, f, o - n); oriented(mut q, f, f - n, o - n) }
+        }
+    } }
+    let k = m.sk_mark()
+    let oil = ink(0x15141A, 40u8, 14u8)
+    m.ink(oil)
+    m.add(q, at(0.0, 0.0, 0.0))
+    m.sk_paint(k) { p, _n =>
+        let nz = bloodshot.Noise { seed: 12u32 }
+        let g = nz.perlin3(p.x * 5.0, 0.5, p.z * 5.0).value + 0.5 * nz.perlin3(p.x * 10.0, 2.5, p.z * 10.0).value
+        let s = 0.5 + 0.5 * sinf(16.0 * g + 9.0 * v(p.x - 0.08, 0.0, p.z + 0.05).length())
+        if s > 0.62 { sk_mix(oil, if g > 0.0 { ink(0x5B4A8E, 40u8, 14u8) } else { ink(0x2F7A78, 40u8, 14u8) }, (s - 0.62) * 1.7) } else { oil }
     }
-    let none: Vec<Vec<bloodshot.Point2>> = []
-    m.ink(ink(0x4A4038, 0u8, 220u8))
-    m.plate(at(0.0, 0.0, 0.0), rim, [pool.clone()], 0.055, 0.0)
-    m.ink(ink(0x17161A, 40u8, 14u8))
-    m.plate(at(0.0, -0.02, 0.0), pool, none, 0.05, 0.0)
-    m.ink(STONE_LO)
-    for i in 0..7 {
-        let a = TAU * i.to_f32() / 7.0 + 0.3
-        m.rock(at(0.42 * cosf(a), 0.03, 0.42 * sinf(a)), v(spread(7, i, 0.05, 0.085), 0.055, 0.06), 200 + i, 0.3, 0u32)
+    // Tarred lip, then thrown-up stones.
+    let ring: Vec<bloodshot.V3> = []
+    for j in 0..(n + 1) { for i in 0..3 {
+        let a = TAU * (j % n).to_f32() / n.to_f32()
+        let e = wd_shore(a)
+        let w = 0.055 + 0.018 * sinf(7.0 * a + 1.0)
+        let r = if i == 0 { e - 0.018 } else if i == 1 { e + 0.4 * w } else { e + 1.6 * w }
+        ring.push(v(r * cosf(a), if i == 0 { 0.018 } else if i == 1 { 0.055 + 0.012 * sinf(9.0 * a) } else { -0.004 }, r * sinf(a)))
+    } }
+    let s = m.sk_mark()
+    let tar = ink(0x4A4038, 0u8, 220u8)
+    m.ink(tar)
+    m.sk_sheet(ring, 3, 0.004)
+    m.sk_paint(s) { p, _n => sk_mix(ink(0x2A2422, 0u8, 220u8), ink(0x8A7D6E, 0u8, 220u8), (v(p.x, 0.0, p.z).length() - 0.40) * 9.0) }
+    for i in 0..(if near { 11u64 } else { 6u64 }) {
+        let a = TAU * i.to_f32() / (if near { 11.0 } else { 6.0 }) + spread(4, i, -0.15, 0.15)
+        let e = wd_shore(a) + 0.035
+        let w = spread(7, i, 0.040, 0.080)
+        m.ink(if i % 3 == 0 { STONE } else if i % 3 == 1 { STONE_LO } else { ink(0x6A625A, 0u8, 205u8) })
+        m.sk_solid(at(e * cosf(a), 0.026, e * sinf(a)).yaw(-a), sk_shatter(v(w * 0.85, w * 0.75, w), 200 + i, if near { 9 } else { 5 }), SkLook { bevel: if near && i % 2 == 0 { 0.005 } else { 0.0 }, alt: .Some(ink(0x57504A, 0u8, 205u8)), mix: 0.3, edge: .Some(SALT) })
     }
     let _ = m.moving(.Bob { axis: v(0.0, 1.0, 0.0), rate: 0.7, amp: 0.03 })
-    m.ink(ink(0x24222A, 60u8, 12u8))
-    m.dome(at(0.10, 0.0, -0.05), 0.075, 0.05, 8, 0.0)
-    m.dome(at(-0.14, -0.005, 0.10), 0.05, 0.04, 8, 0.0)
+    let film = ink(0x2A2733, 60u8, 12u8)
+    let b = [v(0.10, 0.0, -0.05), v(-0.14, -0.005, 0.10), v(0.02, -0.012, 0.14), v(-0.06, -0.010, -0.14), v(0.20, -0.014, 0.08)]
+    let w = [0.078f32, 0.054f32, 0.034f32, 0.040f32, 0.028f32]
+    for i in 0..(if near { 5u64 } else { 2u64 }) {
+        let t = m.sk_mark()
+        m.ink(film)
+        m.sk_ball(at(b[i].x, b[i].y, b[i].z), w[i], w[i] * 0.74, 0.0, if i < 2 { 14 } else { 9 }, 7)
+        m.sk_paint(t) { p, n => if n.y > 0.80 { sk_mix(film, ink(0x7C93B8, 60u8, 12u8), 0.6) } else { sk_mix(film, ink(0x53407A, 60u8, 12u8), 0.6 * std.f32.abs(n.x)) } }
+    }
     m.fixed()
 }
 
-/// Curved, plated hull panel standing on its keel edge.
-priv fn Model.shell(mut m: Model, x0: f32, x1: f32, bays: u64, r: f32, a0: f32, a1: f32, seed: u64, holes: u64) {
-    let rows: u64 = 4
-    for i in 0..bays {
-        for j in 0..rows {
-            if holes > 0 && chance(seed + i * 7, j) < holes.to_f32() * 0.1 { continue }
-            let xa = x0 + (x1 - x0) * i.to_f32() / bays.to_f32()
-            let xb = x0 + (x1 - x0) * (i + 1).to_f32() / bays.to_f32()
-            let b0 = a0 + (a1 - a0) * j.to_f32() / rows.to_f32()
-            let b1 = a0 + (a1 - a0) * (j + 1).to_f32() / rows.to_f32()
-            let ra = r * (1.0 - 0.55 * maxf(0.0, (std.f32.abs(xa) / maxf(x1, -x0)) - 0.45))
-            let rb = r * (1.0 - 0.55 * maxf(0.0, (std.f32.abs(xb) / maxf(x1, -x0)) - 0.45))
-            let q = bloodshot.Mesh3D {}
-            let p = [v(xa, r - ra * cosf(b0), ra * sinf(b0)), v(xb, r - rb * cosf(b0), rb * sinf(b0)), v(xb, r - rb * cosf(b1), rb * sinf(b1)), v(xa, r - ra * cosf(b1), ra * sinf(b1))]
-            let n = p[1].sub(p[0]).cross(p[3].sub(p[0])).unit()
-            for s in 0..2 {
-                let up = if s == 0 { n } else { n.mul(-1.0) }
-                let o = q.positions.len()
-                for c in 0..4 { q.vertex(p[c].add(up.mul(0.02 + 0.006 * ((i + j) % 2).to_f32())), up, 0.0, 0.0) }
-                oriented(mut q, o, o + 1, o + 2)
-                oriented(mut q, o, o + 2, o + 3)
-            }
-            m.ink([RUST, RUST_HI, RUST_LO, ink(0x7F5A48, 30u8, 205u8)][(chance(seed + 90 + i, j) * 3.99).to_u64()])
-            m.add(q, bloodshot.Transform3D {})
-        }
-        // Ribs show where plates are gone.
-        let xm = x0 + (x1 - x0) * i.to_f32() / bays.to_f32()
-        let rr = r * (1.0 - 0.55 * maxf(0.0, (std.f32.abs(xm) / maxf(x1, -x0)) - 0.45)) - 0.05
-        let path: Vec<bloodshot.V3> = []
-        for k in 0..6 {
-            let a = a0 + (a1 - a0) * k.to_f32() / 5.0
-            path.push(v(xm, r - rr * cosf(a), rr * sinf(a)))
-        }
-        m.ink(RUST_LO)
-        m.hose(path, 0.05, 4)
-    }
-}
-
-
-
-pub fn wreck(mut m: Model, k: u64) {
-    match k {
-        0 => {
-            // Bow half lying on its side, open to the sky.
-            m.shell(-2.4, 2.4, 8, 1.35, -1.25, 1.15, 5, 2)
-            m.ink(RUST_LO)
-            m.beam(v(-2.4, 0.06, 0.0), v(2.3, 0.06, 0.0), 0.22, 0.16, 0.03)
-            m.ink(KELP)
-            m.box(-0.4, 0.22, 0.0, 2.6, 0.06, 0.9, 0.0)
-            m.ink(IRON)
-            m.tube(v(0.9, 0.2, 0.1), v(1.5, 2.1, 0.55), 0.10, 0.06, 8, true)
-            m.ink(SALT)
-            m.rock(at(-1.6, 0.05, 0.9), v(0.7, 0.18, 0.5), 12, 0.3, 1u32)
-            m.rock(at(1.2, 0.03, -1.0), v(0.8, 0.14, 0.45), 13, 0.3, 1u32)
-        }
-        1 => {
-            // Deckhouse with a leaning funnel.
-            m.ink(RUST)
-            m.box_at(at(-0.7, 0.50, 0.0).yaw(0.06).pitch(-0.05), 2.6, 1.10, 1.9, 0.05)
-            m.ink(ENAMEL_LO)
-            m.box_at(at(-0.95, 1.36, -0.05).yaw(0.06).pitch(-0.05), 1.5, 0.72, 1.4, 0.05)
-            m.ink(RUST_LO)
-            m.box_at(at(-0.95, 1.75, -0.05).yaw(0.06).pitch(-0.05), 1.7, 0.08, 1.6, 0.02)
-            m.ink(BLACK)
-            for i in 0..4 { m.box_at(at(-1.42 + 0.34 * i.to_f32(), 1.42, 0.69).yaw(0.06).pitch(-0.05), 0.22, 0.26, 0.04, 0.0) }
-            for i in 0..5 { m.puck(lay_z(-1.7 + 0.5 * i.to_f32(), 0.62, 0.95).yaw(0.0), 0.12, 0.10, 10) }
-            m.ink(RED_LO)
-            m.lathe(bloodshot.Transform3D.align_y(v(1.0, 0.2, 0.1), v(0.42, 1.0, 0.1)), [pt(0.46, 0.0), pt(0.44, 1.7), pt(0.50, 1.75), pt(0.38, 1.75), pt(0.36, 1.3)], 14)
-            m.ink(SALT)
-            m.band(bloodshot.Transform3D.align_y(v(1.0, 0.2, 0.1), v(0.42, 1.0, 0.1)).compose(at(0.0, 1.1, 0.0)), 0.40, 0.475, 0.26, 14)
-            m.ink(RUST_HI)
-            m.shell(-1.8, 2.2, 5, 1.0, 0.35, 1.2, 15, 4)
-            m.ink(SALT)
-            m.rock(at(0.6, 0.02, 1.0), v(1.1, 0.16, 0.4), 14, 0.3, 1u32)
-        }
-        _ => {
-            // Stern: propeller, rudder and torn ribs.
-            m.shell(-2.3, 1.7, 6, 1.15, -1.0, 1.35, 25, 3)
-            m.ink(RUST_LO)
-            m.beam(v(-2.3, 0.08, 0.0), v(2.0, 0.08, 0.0), 0.2, 0.18, 0.03)
-            m.ink(BRASS_LO)
-            m.puck(lay_x(2.10, 0.72, 0.0), 0.16, 0.34, 10)
-            for i in 0..4 {
-                let a = PI * 0.5 * i.to_f32() + 0.35
-                let q = bloodshot.Transform3D.compose(at(2.10, 0.72, 0.0), bloodshot.Transform3D {}.rotated_about(v(1.0, 0.0, 0.0), a)).compose(at(0.0, 0.38, 0.0).yaw(0.6))
-                m.box_at(q, 0.05, 0.58, 0.32, 0.02)
-            }
-            m.ink(RED_LO)
-            m.box_at(at(2.42, 0.72, 0.0).yaw(0.25), 0.36, 1.35, 0.08, 0.02)
-            m.ink(CORAL)
-            m.rock(at(-0.9, 0.10, 0.7), v(0.30, 0.16, 0.24), 16, 0.4, 1u32)
-            m.fan(v(-1.5, 0.05, 0.9), 0.5, 0.4, CORAL_HI, 21)
-        }
-    }
-}
-
 pub fn meteor(mut m: Model) {
-    m.ink(ink(0x8C8F9A, 0u8, 190u8))
-    m.rock(at(0.0, 0.27, 0.0), v(0.29, 0.27, 0.28), 51, 0.42, 2u32)
-    m.ink(Ink { rgb: 0xAFC4FF, rough: 60u8, glow: 210u8 })
-    m.prism(at(0.12, 0.38, 0.12).pitch(0.6).yaw(-0.6), [pt(0.06, 0.0), pt(0.07, 0.12), pt(0.0, 0.22)], 5)
-    m.prism(at(-0.14, 0.36, 0.08).pitch(0.5).yaw(0.9), [pt(0.05, 0.0), pt(0.055, 0.10), pt(0.0, 0.18)], 5)
-    m.prism(at(0.0, 0.44, -0.08).pitch(-0.3), [pt(0.045, 0.0), pt(0.05, 0.10), pt(0.0, 0.17)], 5)
+    let near = m.detail > 1
+    let hot = Ink { rgb: 0xAFC4FF, rough: 60u8, glow: 210u8 }
+    let pits = [v(0.35, 0.65, 0.65), v(-0.70, 0.45, 0.50), v(0.80, 0.30, -0.30), v(-0.10, 0.20, 0.97), v(-0.45, 0.80, -0.35), v(0.60, -0.05, 0.75)]
+    let deep = [0.34f32, 0.30f32, 0.32f32, 0.26f32, 0.30f32, 0.22f32]
+    // A tumbled lump with craters bitten out of it.
+    let r = 0.285f32
+    let cell = if near { 0.021f32 } else { 0.052f32 }
+    let lo = v(-0.40, -0.40, -0.40)
+    let g = WdGrid.around(lo, v(0.40, 0.40, 0.40), cell)
+    let nz = bloodshot.Noise { seed: 51u32 }
+    let cuts = sk_shatter(v(r, r * 0.95, r), 51, 12)
+    let f: Vec<f32> = Vec.filled(g.count(), 9.0f32)
+    let i0: u64 = 0
+    for k in 0..(g.nz + 1) { for j in 0..(g.ny + 1) { for i in 0..(g.nx + 1) {
+        let p = lo.add(v(i.to_f32() * cell, j.to_f32() * cell, k.to_f32() * cell))
+        let d = p.length() - r * 0.98
+        for u in cuts { d = maxf(d, u.n.dot(p) - u.d) }
+        d += 0.030 * nz.perlin3(p.x * 9.0, p.y * 9.0, p.z * 9.0).value
+        for c in 0..6 { let b = deep[c] * r; d = maxf(d, b - p.distance(pits[c].unit().mul(r * 1.02))) }
+        f[i0] = d
+        i0 += 1
+    } } }
+    let s = m.sk_mark()
+    let rock = ink(0x8C8F9A, 0u8, 205u8)
+    m.ink(rock)
+    m.add(g.mesh(f.view_of(), if near { 1000 } else { 96 }, 38.0), at(0.0, 0.27, 0.0))
+    m.sk_paint(s) { p, n =>
+        let d = p.sub(v(0.0, 0.27, 0.0)).length() / r
+        let g = nz.perlin3(p.x * 7.0, p.y * 7.0, p.z * 7.0).value
+        sk_mix(sk_mix(rock, ink(0x565865, 0u8, 205u8), (0.95 - d) * 6.0 + g), ink(0xC6C9D4, 0u8, 205u8), 0.45 * maxf(0.0, n.y) + g)
+    }
+    // Moonlight leaks out of the pits and stands up in blades.
+    m.ink(hot)
+    if near {
+        for i in 0..5 {
+            let d = pits[i].unit()
+            m.sk_ball(sk_on(d.mul(r * 0.70).add(v(0.0, 0.27, 0.0)), d), deep[i] * r * 0.62, 0.012, 0.0, 8, 0)
+        }
+    }
+    let spikes = [(v(0.35, 0.65, 0.65), 0.052f32, 0.235f32), (v(-0.70, 0.55, 0.50), 0.044f32, 0.200f32), (v(-0.05, 1.0, -0.30), 0.042f32, 0.190f32), (v(0.55, 0.62, 0.40), 0.028f32, 0.150f32), (v(-0.50, 0.75, 0.30), 0.026f32, 0.140f32), (v(0.10, 0.70, 0.80), 0.024f32, 0.130f32)]
+    for i in 0..(if near { 6u64 } else { 2u64 }) {
+        let (d, w, h) = spikes[i]
+        m.sk_solid(sk_on(d.unit().mul(r * 0.60).add(v(0.0, 0.27, 0.0)), d), sk_shard(w, h, 0.5, if near { 6 } else { 4 }, 60 + i), SkLook { alt: .Some(Ink { rgb: 0xDCE6FF, rough: 60u8, glow: 210u8 }), mix: 0.4, seed: i })
+    }
     m.spin(0.0, 0.0, 0.0, v(0.0, 1.0, 0.0), 0.5)
-    for i in 0..4 {
-        let a = TAU * i.to_f32() / 4.0
-        m.rock(at(0.36 * cosf(a), 0.30 + 0.08 * sinf(2.0 * a + 0.6), 0.36 * sinf(a)), v(0.035, 0.03, 0.035), 60 + i, 0.3, 0u32)
+    for i in 0..(if near { 7u64 } else { 3u64 }) {
+        let a = TAU * i.to_f32() / (if near { 7.0 } else { 3.0 })
+        let w = spread(8, i, 0.020, 0.038)
+        m.ink(if i % 3 == 1 { hot } else { rock })
+        m.sk_solid(at(0.36 * cosf(a), 0.30 + 0.09 * sinf(2.0 * a + 0.6), 0.36 * sinf(a)).yaw(a), sk_shatter(v(w, w * 0.8, w), 60 + i, if near { 7 } else { 4 }), SkLook { alt: .Some(if i % 3 == 1 { hot } else { ink(0xB6B9C4, 0u8, 205u8) }), mix: 0.4 })
     }
     m.fixed()
 }
@@ -311,4 +689,626 @@ pub fn ghost_arrow(mut m: Model) {
     m.ink(Ink { rgb: 0xFFFFFF, rough: 140u8, glow: 120u8, tint: 255u8 })
     let none: Vec<Vec<bloodshot.Point2>> = []
     m.plate(at(0.0, 0.01, 0.0), [bloodshot.pt2(-0.30, -0.24), bloodshot.pt2(0.0, 0.06), bloodshot.pt2(0.30, -0.24), bloodshot.pt2(0.30, 0.0), bloodshot.pt2(0.0, 0.30), bloodshot.pt2(-0.30, 0.0)], none, 0.025, 0.0)
+}
+
+// ---------------------------------------------------------------- wrecks
+
+/// Lines of a hull along x: how wide, how deep, how full and how high the sheer.
+@derive(Copy)
+priv struct WdHull { x0: f32, x1: f32, beam: f32, deep: f32, bow: bool }
+/// Point on the shell. `u` runs 0..1 along x, `a` from the port rail (-1) past the keel (0) to starboard (1).
+priv fn WdHull.on(h: WdHull, u: f32, a: f32) -> bloodshot.V3 {
+    let end = maxf(0.0, (u - 0.42) / 0.58)
+    let slim = 1.0 - (if h.bow { 0.98 * std.f32.pow(end, 1.9) } else { 0.80 * std.f32.pow(end, 2.3) })
+    let t = std.f32.abs(a)
+    // Full amidships, a wedge at the ends.
+    let belly = 0.62 + (if h.bow { 1.05 } else { 1.5 }) * end * end
+    let side = std.f32.pow(t, belly) * (0.90 + 0.10 * t)
+    let up = std.f32.pow(t, 2.5 - 1.25 * end * end)
+    let foot = if h.bow { 0.12 * end * end * end } else { 0.66 * std.f32.pow(end, 2.4) }
+    let sheer = h.deep * (1.0 + (if h.bow { 0.26 } else { 0.12 }) * end * end)
+    let rake = if h.bow { 0.24 * end * end * t } else { 0.22 * end * end * t }
+    v(h.x0 + (h.x1 - h.x0) * u + rake, h.deep * foot + (sheer - h.deep * foot) * up, h.beam * slim * side * (if a < 0.0 { -1.0 } else { 1.0 }))
+}
+priv fn WdHull.out(h: WdHull, u: f32, a: f32) -> bloodshot.V3 {
+    let e = 0.02f32
+    let du = h.on(minf(1.0, u + e), a).sub(h.on(maxf(0.0, u - e), a))
+    let da = h.on(u, minf(1.0, a + e)).sub(h.on(u, maxf(-1.0, a - e)))
+    let n = da.cross(du).unit()
+    let mid = h.on(u, a)
+    if n.dot(v(0.0, mid.y - 0.8 * h.deep, mid.z)) < 0.0 { n.mul(-1.0) } else { n }
+}
+
+/// Old paint: `c` eaten by rust, streaked down the section.
+priv fn wd_rust(c: Ink, p: bloodshot.V3, down: f32, eaten: f32) -> Ink {
+    let nz = bloodshot.Noise { seed: 23u32 }
+    let g = nz.perlin3(p.x * 3.4, p.y * 3.4, p.z * 3.4).value
+    let f = nz.perlin3(p.x * 13.0, p.y * 2.2, p.z * 5.0).value
+    let bite = eaten + 1.7 * g + 1.1 * f + down
+    let d = sk_mix(c, RUST_HI, std.f32.clamp(bite * 1.5, 0.0, 1.0))
+    sk_mix(d, RUST_LO, std.f32.clamp((bite - 0.42) * 1.2, 0.0, 0.85))
+}
+priv fn wd_coat(rgb: u32) -> Ink { Ink { rgb, metal: 30u8, rough: 190u8, kind: PAINT } }
+
+priv fn Model.wd_rivet(mut m: Model, p: bloodshot.V3, n: bloodshot.V3, r: f32) {
+    let f = sk_on(p, n)
+    let q = bloodshot.Mesh3D {}
+    for i in 0..4 { let a = 0.25 * TAU * i.to_f32() + 0.4; let c = v(cosf(a), 0.0, sinf(a)); q.vertex(f.point(c.mul(r)), f.vector(c.add(v(0.0, 0.5, 0.0))).unit(), 0.0, 0.0) }
+    q.vertex(f.point(v(0.0, r * 0.62, 0.0)), n, 0.0, 0.0)
+    for i in 0..4 { oriented(mut q, i, (i + 1) % 4, 4) }
+    m.add(q, at(0.0, 0.0, 0.0))
+}
+
+priv fn wd_torn(gone: f32, u: f32, a: f32) -> f32 { gone * (1.5 - 1.2 * u) * (0.6 + 0.8 * a) }
+/// Is there still a flat plate behind this spot of the near shell?
+priv fn wd_plated(bays: u64, strakes: u64, gone: f32, seed: u64, u: f32, a: f32) -> bool {
+    let i = (u * bays.to_f32()).to_u64()
+    let j = ((std.f32.abs(a) - 0.03) / 0.97 * strakes.to_f32()).to_u64()
+    let s: u64 = if a < 0.0 { 0 } else { 1 }
+    chance(seed + 40 * s + i * 7, j) >= wd_torn(gone, i.to_f32() / bays.to_f32(), 0.03 + 0.97 * (j + 1).to_f32() / strakes.to_f32()) + 0.16
+}
+
+/// The plating. `gone` is the share of plates lost, more towards the broken end.
+priv fn Model.wd_shell(mut m: Model, h: WdHull, bays: u64, strakes: u64, top: Ink, low: Ink, gone: f32, seed: u64) {
+    let near = m.detail > 1
+    let nb = if near { bays } else { bays / 2 }
+    let ns = if near { strakes } else { strakes / 2 }
+    for s in 0..2 { for i in 0..nb { for j in 0..ns {
+        let u0 = i.to_f32() / nb.to_f32()
+        let u1 = (i + 1).to_f32() / nb.to_f32()
+        let a0 = 0.03 + 0.97 * j.to_f32() / ns.to_f32()
+        let a1 = 0.03 + 0.97 * (j + 1).to_f32() / ns.to_f32()
+        let luck = chance(seed + 40 * s + i * 7, j)
+        let torn = wd_torn(gone, u0, a1)
+        if luck < torn { continue }
+        // Survivors next to a tear have sprung away from the ribs.
+        let loose = near && luck < torn + 0.16
+        let curl = if loose { spread(seed + 3, i * 9 + j + s, 0.10, 0.26) } else { 0.0 }
+        let from_end = chance(seed + 5, i * 5 + j + s) > 0.5
+        let g: u64 = if loose { 4 } else if near { 3 } else { 2 }
+        let side: f32 = if s == 0 { -1.0 } else { 1.0 }
+        let lap = 0.012 * ((i + 2 * j) % 3).to_f32()
+        let pts: Vec<bloodshot.V3> = []
+        for b in 0..g { for c in 0..g {
+            let fu = c.to_f32() / (g - 1).to_f32()
+            let fa = b.to_f32() / (g - 1).to_f32()
+            let ragged = if near && i == 0 && c == 0 { 0.030 * chance(seed + 8, j * 5 + b + s) } else { 0.0 }
+            let u = u0 + (u1 - u0) * fu + ragged
+            let a = (a0 + (a1 - a0) * fa) * side
+            let n = h.out(u, a)
+            let w = if from_end { 1.0 - fu } else { fu }
+            pts.push(h.on(u, a).add(n.mul(lap + curl * w * w)))
+        } }
+        let k = m.sk_mark()
+        let c = if a1 < 0.60 { low } else { top }
+        m.ink(c)
+        m.sk_sheet(pts, g, 0.010)
+        let tone = spread(seed + 12, i * 11 + j + s, -0.18, 0.22)
+        let mid = 0.5 * (a0 + a1) * side
+        m.sk_paint(k) { p, n => 
+            let inner = n.dot(h.out(0.5 * (u0 + u1), mid)) < -0.2
+            if inner { sk_mix(sk_mix(c, RUST_LO, 0.90), RUST, 0.6 * maxf(0.0, tone + 0.3)) } else { wd_rust(c, p, tone, 0.20 + 0.35 * gone) }
+        }
+        if near && !loose {
+            m.ink(sk_mix(RUST_HI, c, 0.25))
+            for e in 0..3 {
+                let a = (a0 + (a1 - a0) * (0.2 + 0.3 * e.to_f32())) * side
+                let u = u0 + 0.10 * (u1 - u0)
+                let n = h.out(u, a)
+                m.wd_rivet(h.on(u, a).add(n.mul(lap + 0.010)), n, 0.020)
+            }
+            for e in 0..3 {
+                let a = (a0 + 0.12 * (a1 - a0)) * side
+                let u = u0 + (u1 - u0) * (0.30 + 0.28 * e.to_f32())
+                let n = h.out(u, a)
+                m.wd_rivet(h.on(u, a).add(n.mul(lap + 0.010)), n, 0.020)
+            }
+        }
+    } } }
+}
+/// Frames, stringers and keel under the plating.
+priv fn Model.wd_bones(mut m: Model, h: WdHull, n: u64, seed: u64) {
+    let near = m.detail > 1
+    let all = if near { n } else { (n + 1) / 2 }
+    let steps = m.sk_n(7, 3)
+    for i in 0..all {
+        let u = 0.01 + 0.93 * i.to_f32() / (all - 1).to_f32()
+        for s in 0..2 {
+            let side: f32 = if s == 0 { -1.0 } else { 1.0 }
+            // Bare frames at the break end jagged and short.
+            let reach = if i == 0 { spread(seed, s, 0.62, 0.90) } else { spread(seed + i, s, 0.92, 1.02) }
+            let k = m.sk_mark()
+            m.ink(RUST)
+            for j in 0..steps {
+                let t0 = 0.02 + reach * j.to_f32() / steps.to_f32()
+                let t1 = 0.02 + reach * (j + 1).to_f32() / steps.to_f32()
+                let p = h.on(u, side * minf(1.0, t0)).sub(h.out(u, side * minf(1.0, t0)).mul(0.045))
+                let q = h.on(u, side * minf(1.0, t1)).sub(h.out(u, side * minf(1.0, t1)).mul(0.045))
+                if p.distance(q) > 0.01 { m.sk_bar(p, q, 0.045, 0.085, 0.0) }
+            }
+            m.sk_paint(k) { p, _n => sk_mix(RUST, if p.y < 0.3 { RUST_LO } else { RUST_HI }, 0.35 + 1.2 * bloodshot.Noise { seed: 2u32 }.perlin3(p.x * 4.0, p.y * 6.0, p.z * 6.0).value) }
+        }
+    }
+    if near {
+        // Stringers tie the frames together.
+        m.ink(RUST_LO)
+        for s in 0..2 { for r in 0..2 {
+            let a = (if s == 0 { -1.0f32 } else { 1.0f32 }) * (if r == 0 { 0.50 } else { 0.80 })
+            for i in 0..5 {
+                let u0 = 0.01 + 0.18 * i.to_f32()
+                m.sk_bar(h.on(u0, a).sub(h.out(u0, a).mul(0.075)), h.on(u0 + 0.18, a).sub(h.out(u0 + 0.18, a).mul(0.075)), 0.035, 0.050, 0.0)
+            }
+        } }
+    }
+    m.ink(RUST_LO)
+    let e = m.sk_n(6, 2)
+    for i in 0..e {
+        let u0 = i.to_f32() / e.to_f32()
+        let u1 = (i + 1).to_f32() / e.to_f32()
+        m.sk_bar(h.on(u0, 0.0).add(v(0.0, -0.02, 0.0)), h.on(u1, 0.0).add(v(0.0, -0.02, 0.0)), 0.11, 0.13, if near { 0.012 } else { 0.0 })
+    }
+}
+/// Porthole: brass ring, bolts, black glass (some smashed out).
+priv fn Model.wd_port(mut m: Model, p: bloodshot.V3, n: bloodshot.V3, r: f32) {
+    let f = sk_on(p, n)
+    m.ink(BRASS_LO)
+    m.sk_turn_lod(f, [pt(r, -0.01), pt(r, 0.022), pt(r * 0.90, 0.034), pt(r * 0.70, 0.030), pt(r * 0.66, 0.008)], [pt(r, 0.0), pt(r * 0.72, 0.030)], 14, 6)
+    m.ink(ink(0x1F3B3C, 0u8, 34u8).of(GLASS))
+    m.sk_turn(f, [pt(r * 0.70, 0.010), pt(0.0, 0.016)], 12, 6)
+    if m.detail > 1 { m.ink(GOLD); for i in 0..6 { let a = TAU * i.to_f32() / 6.0; m.wd_rivet(f.point(v(0.83 * r * cosf(a), 0.032, 0.83 * r * sinf(a))), n, 0.013) } }
+}
+/// Stud-link chain through `path`; a plain rope of iron from afar.
+priv fn Model.wd_chain(mut m: Model, path: [SkKnot], links: u64, size: f32) {
+    let line = sk_flow(path, 6)
+    m.ink(sk_mix(IRON, RUST, 0.5))
+    if m.detail <= 1 { let far = sk_flow(path, 1); for i in 0..far.len() { far[i].r = size * 0.6 }; m.sk_tube(far, 3); return }
+    let total = 0.0f32
+    for i in 1..line.len() { total += line[i].p.distance(line[i - 1].p) }
+    let step = total / links.to_f32()
+    let walked = 0.0f32
+    let next = step * 0.5
+    let count: u64 = 0
+    for i in 1..line.len() {
+        let a = line[i - 1].p
+        let b = line[i].p
+        let l = a.distance(b)
+        while next <= walked + l && l > 1.0e-6 {
+            let c = a.lerp(b, (next - walked) / l)
+            let f = sk_on(c, b.sub(a).unit())
+            let w = size * 0.62
+            let h = step * 0.66
+            // Alternate links stand on edge.
+            let s = f.vector(if count % 2 == 0 { v(1.0, 0.0, 0.0) } else { v(0.0, 0.0, 1.0) })
+            let d = b.sub(a).unit()
+            let loop_ = [c.add(s.mul(w)).add(d.mul(h * 0.45)), c.add(d.mul(h * 0.80)), c.sub(s.mul(w)).add(d.mul(h * 0.45)), c.sub(s.mul(w)).sub(d.mul(h * 0.45)), c.sub(d.mul(h * 0.80)), c.add(s.mul(w)).sub(d.mul(h * 0.45)), c.add(s.mul(w)).add(d.mul(h * 0.45))]
+            let ring: Vec<SkKnot> = []
+            for p in loop_ { ring.push(SkKnot { p, r: size * 0.26 }) }
+            m.sk_tube(ring, 3)
+            next += step
+            count += 1
+        }
+        walked += l
+    }
+}
+/// Rail on stanchions; `sag` of them have been knocked over.
+priv fn Model.wd_rail(mut m: Model, foot: [bloodshot.V3], up: bloodshot.V3, tall: f32, c: Ink, seed: u64) {
+    let tops: Vec<SkKnot> = []
+    let mids: Vec<SkKnot> = []
+    for i in 0..foot.len {
+        let lean = v(spread(seed, i, -0.16, 0.16), 0.0, spread(seed + 1, i, -0.16, 0.16))
+        let d = up.add(lean).unit()
+        let h = tall * spread(seed + 2, i, 0.78, 1.04)
+        m.ink(sk_mix(c, RUST, spread(seed + 3, i, 0.1, 0.8)))
+        m.sk_rod(foot[i], foot[i].add(d.mul(h)), 0.017, m.sk_n(5, 3))
+        tops.push(SkKnot { p: foot[i].add(d.mul(h)), r: 0.016 })
+        mids.push(SkKnot { p: foot[i].add(d.mul(h * 0.52)), r: 0.011 })
+    }
+    m.ink(sk_mix(c, RUST, 0.35))
+    m.sk_tube(sk_flow(tops, m.sk_n(2, 1)), m.sk_n(5, 3))
+    if m.detail > 1 { m.sk_tube(mids, 4) }
+}
+/// Salt and silt banked against iron.
+priv fn Model.wd_drift(mut m: Model, x: f32, z: f32, rx: f32, rz: f32, h: f32, seed: u64) {
+    let near = m.detail > 1
+    let n = m.sk_n(16, 7)
+    let rows = m.sk_n(4, 2)
+    let nz = bloodshot.Noise { seed: seed.to_u32() }
+    let q = bloodshot.Mesh3D {}
+    q.vertex(v(x, h, z), v(0.0, 1.0, 0.0), 0.0, 0.0)
+    for i in 1..(rows + 1) { for j in 0..n {
+        let t = i.to_f32() / rows.to_f32()
+        let a = TAU * j.to_f32() / n.to_f32()
+        let w = 1.0 + 0.32 * nz.perlin3(cosf(a) * 1.3, seed.to_f32(), sinf(a) * 1.3).value * 2.0
+        let px = x + rx * w * t * cosf(a)
+        let pz = z + rz * w * t * sinf(a)
+        q.vertex(v(px, h * (1.0 - t * t) * (1.0 + 0.7 * nz.perlin3(px * 4.0, 0.0, pz * 4.0).value) - 0.012 * t, pz), v(0.0, 1.0, 0.0), 0.0, 0.0)
+        if i == 1 && j + 1 == n { for e in 0..n { oriented(mut q, 0, 1 + e, 1 + (e + 1) % n) } }
+        if i > 1 && j + 1 == n { for e in 0..n { let c = 1 + (i - 1) * n + e; let d = 1 + (i - 1) * n + (e + 1) % n; oriented(mut q, c, d, c - n); oriented(mut q, d, d - n, c - n) } }
+    } }
+    bloodshot.mesh_recompute_normals(mut q)
+    let k = m.sk_mark()
+    m.ink(SALT)
+    m.add(q, at(0.0, 0.0, 0.0))
+    m.sk_paint(k) { p, _n => sk_mix(SALT, ink(0xC7B48C, 0u8, 205u8), 0.75 - 4.0 * p.y + nz.perlin3(p.x * 6.0, 1.0, p.z * 6.0).value) }
+    if near { for i in 0..3 { let a = 2.4 * i.to_f32() + seed.to_f32(); m.ink(STONE); m.sk_solid(at(x + 0.8 * rx * cosf(a), 0.02, z + 0.8 * rz * sinf(a)), sk_shatter(v(0.07, 0.05, 0.06), seed + i, 7), SkLook { alt: .Some(STONE_LO), mix: 0.4 }) } }
+}
+priv fn Model.wd_planks(mut m: Model, a: bloodshot.V3, along: bloodshot.V3, across: bloodshot.V3, long: f32, n: u64, w: f32, seed: u64) {
+    // Decking that has shrunk, split and lost boards.
+    let k = if m.detail > 1 { n } else { n / 2 }
+    let pitch = n.to_f32() * w / k.to_f32()
+    for i in 0..k {
+        if chance(seed, i) < 0.17 { continue }
+        let s = a.add(across.mul(pitch * (i.to_f32() + 0.5)))
+        let t0 = spread(seed + 1, i, 0.0, 0.16)
+        let t1 = 1.0 - (if chance(seed + 2, i) < 0.4 { spread(seed + 3, i, 0.1, 0.5) } else { 0.02 })
+        m.ink(sk_mix(sk_mix(KELP_HI, SALT, 0.35), KELP_LO, spread(seed + 4, i, 0.0, 0.7)))
+        m.sk_bar(s.add(along.mul(long * t0)), s.add(along.mul(long * t1)).add(v(0.0, spread(seed + 5, i, -0.02, 0.03), 0.0)), pitch * 0.90, 0.035, if m.detail > 1 { 0.004 } else { 0.0 })
+    }
+}
+priv fn Model.wd_anchor(mut m: Model, f: bloodshot.Transform3D, s: f32) {
+    let near = m.detail > 1
+    let sides = m.sk_n(6, 3)
+    m.ink(sk_mix(IRON, RUST, 0.4))
+    let at_ = [f.point(v(0.0, 0.0, 0.0)), f.point(v(0.0, s, 0.0))]
+    m.sk_tube([SkKnot { p: at_[0], r: 0.055 * s }, SkKnot { p: at_[1], r: 0.040 * s }], sides)
+    let arms: Vec<SkKnot> = []
+    for i in 0..7 { let a = -1.15 + 2.30 * i.to_f32() / 6.0; arms.push(SkKnot { p: f.point(v(0.46 * s * sinf(a), 0.40 * s - 0.44 * s * cosf(a), 0.0)), r: s * (0.060 - 0.026 * std.f32.abs(a)) }) }
+    m.sk_tube(arms, sides)
+    m.sk_tube([SkKnot { p: f.point(v(0.0, 0.86 * s, -0.36 * s)), r: 0.030 * s }, SkKnot { p: f.point(v(0.0, 0.86 * s, 0.36 * s)), r: 0.030 * s }], sides)
+    for i in 0..2 {
+        let e: f32 = if i == 0 { -1.0 } else { 1.0 }
+        m.sk_slab(f.compose(at(0.38 * s * e, 0.24 * s, 0.0).rotated_about(v(0.0, 0.0, 1.0), -0.75 * e)), 0.05 * s, 0.24 * s, 0.20 * s, if near { 0.01 } else { 0.0 })
+        if near { m.sk_ball(f.compose(at(0.0, 0.86 * s, 0.37 * s * e)), 0.050 * s, 0.05 * s, -1.57, 7, 0) }
+    }
+    if near { m.sk_hoop(f.compose(at(0.0, 1.06 * s, 0.0).pitch(PI * 0.5)), 0.075 * s, 0.018 * s, 10, 0) }
+}
+
+pub fn wreck(mut m: Model, k: u64) {
+    let near = m.detail > 1
+    match k {
+        0 => {
+            // Bow of a steamer rolled on her side, decks to the south, ribs open where she broke.
+            let h = WdHull { x0: -2.15, x1: 2.05, beam: 0.98, deep: 1.42, bow: true }
+            let lie = at(0.0, 0.50, -0.86).pitch(0.74)
+            m.frame = lie
+            m.wd_bones(h, 9, 4)
+            m.wd_shell(h, 8, 5, wd_coat(0x3E4A50), wd_coat(0x9A3E2C), 0.17, 5)
+            // Stem bar.
+            m.ink(RUST_LO)
+            let stem: Vec<SkKnot> = []
+            for i in 0..5 { stem.push(SkKnot { p: h.on(1.0, 0.25 * i.to_f32()).add(v(0.03, 0.0, 0.0)), r: 0.055 }) }
+            m.sk_tube(stem, m.sk_n(6, 3))
+            // Deck beams and what is left of the planking.
+            for i in 0..(if near { 6u64 } else { 3u64 }) {
+                let u = 0.30 + (if near { 0.115 } else { 0.23 }) * i.to_f32()
+                m.ink(RUST)
+                m.sk_bar(h.on(u, -0.90).add(v(0.0, 0.0, 0.03)), h.on(u, 0.90).sub(v(0.0, 0.0, 0.03)), 0.05, 0.08, 0.0)
+            }
+            for s in 0..2 {
+                let z: f32 = if s == 0 { -0.68 } else { 0.12 }
+                m.wd_planks(v(-0.95, 1.13, z), v(1.0, 0.03, 0.0), v(0.0, 0.0, 1.0), 2.1, 7, 0.080, 60 + s)
+            }
+            m.wd_planks(v(1.02, 1.20, -0.34), v(1.0, 0.09, 0.0), v(0.0, 0.0, 1.0), 0.75, 8, 0.082, 66)
+            // Hatch coaming and windlass.
+            m.ink(sk_mix(IRON, RUST, 0.6))
+            for e in [(v(-0.35, 1.20, -0.10), v(0.45, 1.22, -0.10)), (v(-0.35, 1.20, 0.10), v(0.45, 1.22, 0.10))] { let (a, b) = e; m.sk_bar(a, b, 0.05, 0.16, 0.0) }
+            m.ink(sk_mix(IRON, RUST, 0.35))
+            m.sk_turn_lod(lay_z(1.02, 1.36, -0.30), [pt(0.0, 0.0), pt(0.13, 0.0), pt(0.13, 0.05), pt(0.075, 0.08), pt(0.075, 0.22), pt(0.12, 0.25), pt(0.12, 0.35), pt(0.075, 0.38), pt(0.075, 0.52), pt(0.13, 0.55), pt(0.13, 0.60), pt(0.0, 0.60)], [pt(0.0, 0.0), pt(0.12, 0.0), pt(0.12, 0.60), pt(0.0, 0.60)], 14, 6)
+            if near { for i in 0..2 { m.ink(RUST); m.sk_slab(at(1.02, 1.27, -0.18 + 0.36 * i.to_f32()), 0.20, 0.20, 0.05, 0.015) } }
+            // Portholes in the topsides that face up.
+            for i in 0..(if near { 5u64 } else { 3u64 }) {
+                let u = (if near { 0.30 } else { 0.32 }) + (if near { 0.125 } else { 0.22 }) * i.to_f32()
+                for s in 0..2 { let a: f32 = if s == 0 { -0.86 } else { 0.86 }; if wd_plated(8, 5, 0.17, 5, u, a) && (near || s == 0) { let n = h.out(u, a); m.wd_port(h.on(u, a).add(n.mul(0.030)), n, 0.082) } }
+            }
+            // Rails along both sides of the forecastle.
+            for s in 0..2 {
+                let a: f32 = if s == 0 { -1.0 } else { 1.0 }
+                let feet: Vec<bloodshot.V3> = []
+                for i in 0..(if near { 7u64 } else { 4u64 }) { feet.push(h.on(0.50 + (if near { 0.075 } else { 0.15 }) * i.to_f32(), a)) }
+                m.wd_rail(feet, v(0.0, 1.0, 0.10 * a), 0.26, ENAMEL_LO, 30 + s)
+            }
+            // Hawse pipe.
+            let u = 0.86f32
+            let n = h.out(u, 0.72)
+            let mouth = h.on(u, 0.72)
+            m.ink(RUST_HI)
+            m.sk_hoop(sk_on(mouth.add(n.mul(0.03)), n), 0.075, 0.026, 12, 0)
+            m.frame = bloodshot.Transform3D {}
+            let g = lie.point(mouth.add(n.mul(0.05)))
+            // The anchor has run out over the seabed.
+            m.wd_chain([SkKnot { p: g, r: 0.0 }, sk_k(g.x + 0.10, maxf(0.12, g.y * 0.45), g.z + 0.18, 0.0), sk_k(1.42, 0.05, 0.86, 0.0), sk_k(0.92, 0.045, 1.08, 0.0), sk_k(0.52, 0.05, 0.98, 0.0)], 21, 0.050)
+            m.wd_anchor(at(-0.10, 0.10, 1.00).rotated_about(v(0.0, 0.0, 1.0), -1.50).pitch(0.0).yaw(1.15), 0.56)
+            // Broken mast across the deck.
+            m.ink(sk_mix(KELP, SALT, 0.25))
+            m.sk_tube([sk_k(-0.55, 0.16, 0.95, 0.070), sk_k(-1.25, 0.62, 0.52, 0.060), sk_k(-1.95, 1.10, 0.05, 0.046)], m.sk_n(9, 4))
+            if near { m.ink(IRON); for i in 0..3 { let t = 0.2 + 0.3 * i.to_f32(); m.sk_hoop(sk_on(v(-0.55 - 1.40 * t, 0.16 + 0.94 * t, 0.95 - 0.90 * t), v(-1.4, 0.94, -0.90).unit()), 0.066, 0.014, 10, 0) } }
+            m.wd_drift(-1.45, 0.62, 0.72, 0.46, 0.15, 12)
+            m.wd_drift(1.25, 0.10, 0.80, 0.42, 0.13, 13)
+            m.wd_fan(v(-1.55, 0.10, 0.82), 0.42, 0.3, 0.25, CORAL, 15)
+            m.wd_barnacles(lie.point(h.on(0.35, -0.55).add(h.out(0.35, -0.55).mul(0.03))), lie.vector(h.out(0.35, -0.55)), 12, 0.22, 0.036, 3)
+            m.wd_barnacles(lie.point(h.on(0.62, -0.62).add(h.out(0.62, -0.62).mul(0.03))), lie.vector(h.out(0.62, -0.62)), 10, 0.20, 0.034, 6)
+        }
+        1 => {
+            // Deckhouse and funnel on a torn slab of deck.
+            let tip = at(-0.70, 0.0, 0.0).yaw(0.06).rotated_about(v(0.0, 0.0, 1.0), 0.045)
+            m.frame = tip
+            let hull = wd_coat(0x6F868A)
+            let cream = wd_coat(0xDDD0B4)
+            // Lower house: framed plates round a dark core.
+            m.ink(RUST_LO)
+            m.sk_crate(0.0, 0.0, 0.0, 2.50, 1.02, 1.74, 0.0)
+            m.wd_wall(v(-1.30, 0.0, 0.92), v(1.0, 0.0, 0.0), 2.60, 1.04, v(0.0, 0.0, 1.0), 5, hull, 0.0, 70)
+            m.wd_wall(v(1.30, 0.0, 0.92), v(0.0, 0.0, -1.0), 1.84, 1.04, v(1.0, 0.0, 0.0), 3, hull, 0.0, 71)
+            m.wd_wall(v(-1.30, 0.0, -0.92), v(0.0, 0.0, 1.0), 1.84, 1.04, v(-1.0, 0.0, 0.0), 3, hull, 0.0, 72)
+            m.wd_wall(v(1.30, 0.0, -0.92), v(-1.0, 0.0, 0.0), 2.60, 1.04, v(0.0, 0.0, -1.0), if near { 4 } else { 1 }, hull, 0.0, 73)
+            for i in 0..5 { if i != 2 && (near || i % 2 == 0) { m.wd_port(v(-1.04 + 0.52 * i.to_f32(), 0.62, 0.945), v(0.0, 0.0, 1.0), 0.115) } }
+            // Door, ajar.
+            m.ink(BLACK)
+            m.sk_tile(at(0.0, 0.48, 0.935).pitch(PI * 0.5), 0.34, 0.012, 0.74)
+            m.ink(sk_mix(wd_coat(0x4C6A66), RUST, 0.2))
+            m.sk_slab(at(0.215, 0.48, 1.07).yaw(-1.05), 0.33, 0.73, 0.035, if near { 0.008 } else { 0.0 })
+            if near { m.ink(BRASS_LO); m.sk_hoop(at(0.225, 0.52, 1.105).yaw(-1.05).pitch(PI * 0.5), 0.055, 0.012, 10, 0) }
+            // Boat deck, overhanging, boards showing.
+            m.ink(sk_mix(cream, RUST, 0.45))
+            m.sk_slab(at(0.0, 1.07, 0.0), 2.84, 0.07, 2.06, if near { 0.015 } else { 0.0 })
+            m.wd_planks(v(0.52, 1.120, -0.98), v(1.0, 0.0, 0.0), v(0.0, 0.0, 1.0), 0.88, 20, 0.098, 80)
+            m.wd_planks(v(-1.40, 1.120, 0.72), v(1.0, 0.0, 0.0), v(0.0, 0.0, 1.0), 1.92, 3, 0.098, 81)
+            // Wheelhouse.
+            m.ink(BLACK)
+            m.sk_crate(-0.34, 1.10, -0.10, 1.40, 0.64, 1.22, 0.0)
+            m.wd_wall(v(-1.10, 1.10, 0.57), v(1.0, 0.0, 0.0), 1.52, 0.30, v(0.0, 0.0, 1.0), 3, cream, 0.0, 74)
+            m.wd_wall(v(0.42, 1.10, 0.57), v(0.0, 0.0, -1.0), 1.34, 0.30, v(1.0, 0.0, 0.0), 2, cream, 0.0, 75)
+            m.wd_wall(v(-1.10, 1.10, -0.77), v(0.0, 0.0, 1.0), 1.34, 0.30, v(-1.0, 0.0, 0.0), 2, cream, 0.0, 76)
+            m.wd_wall(v(0.42, 1.10, -0.77), v(-1.0, 0.0, 0.0), 1.52, 0.66, v(0.0, 0.0, -1.0), 1, cream, 0.0, 77)
+            // Windows between mullions, two of them broken.
+            for i in 0..6 {
+                let x = -1.08 + 0.30 * i.to_f32()
+                m.ink(sk_mix(cream, RUST, 0.25))
+                if near || i % 5 == 0 { m.sk_slab(at(x, 1.57, 0.575), 0.055, 0.40, 0.055, if near { 0.008 } else { 0.0 }) }
+                if i < 5 && i != 1 && i != 4 { m.ink(SEAGLASS_LO); m.sk_tile(at(x + 0.15, 1.57, 0.555).pitch(PI * 0.5), 0.24, 0.010, 0.34) }
+            }
+            for i in 0..5 {
+                let z = 0.57 - 0.335 * i.to_f32()
+                m.ink(sk_mix(cream, RUST, 0.25))
+                if near || i % 4 == 0 { m.sk_slab(at(0.425, 1.57, z), 0.055, 0.40, 0.055, if near { 0.008 } else { 0.0 }); m.sk_slab(at(-1.105, 1.57, z), 0.055, 0.40, 0.055, if near { 0.008 } else { 0.0 }) }
+                if i < 4 && i != 2 { m.ink(SEAGLASS_LO); m.sk_tile(at(0.405, 1.57, z - 0.165).yaw(PI * 0.5).pitch(PI * 0.5), 0.27, 0.010, 0.34) }
+            }
+            // Roof with a sprung corner, a compass and a whistle.
+            let roof: Vec<bloodshot.V3> = []
+            let g = m.sk_n(10, 3)
+            for i in 0..g { for j in 0..g {
+                let a = j.to_f32() / (g - 1).to_f32()
+                let b = i.to_f32() / (g - 1).to_f32()
+                let up = maxf(0.0, a + b - 1.35)
+                roof.push(v(-1.22 + 1.76 * a, 1.80 + 0.05 * sinf(PI * b) + 0.75 * up * up, -0.90 + 1.62 * b))
+            } }
+            let mark = m.sk_mark()
+            m.ink(cream)
+            m.sk_sheet(roof, g, 0.022)
+            m.sk_paint(mark) { p, _n => wd_rust(cream, v(p.x * 2.4, p.y, p.z * 2.0), 0.0, 0.10) }
+            if near {
+                m.ink(RUST_HI)
+                for i in 0..9 { let x = -1.12 + 0.18 * i.to_f32(); m.wd_rivet(v(x, 1.826, 0.62), v(0.0, 1.0, 0.0), 0.018); m.wd_rivet(v(x, 1.826, -0.82), v(0.0, 1.0, 0.0), 0.018) }
+                m.ink(BRASS_LO)
+                m.sk_turn(at(-0.80, 1.84, -0.20), [pt(0.11, 0.0), pt(0.075, 0.03), pt(0.060, 0.13), pt(0.095, 0.16), pt(0.095, 0.20), pt(0.0, 0.24)], 12, 0)
+            }
+            // Rails and a cowl ventilator.
+            m.wd_rail([v(-1.36, 1.10, 0.98), v(-0.86, 1.10, 0.98), v(-0.36, 1.10, 0.98), v(0.14, 1.10, 0.98), v(0.66, 1.10, 0.98)], v(0.0, 1.0, 0.0), 0.30, ENAMEL_LO, 33)
+            m.wd_rail([v(-1.36, 1.10, 0.94), v(-1.36, 1.10, 0.46), v(-1.36, 1.10, -0.02), v(-1.36, 1.10, -0.50), v(-1.36, 1.10, -0.96)], v(0.0, 1.0, 0.0), 0.30, ENAMEL_LO, 34)
+            m.wd_cowl(at(1.12, 1.10, 0.72).yaw(-0.9), 0.52, cream)
+            // Ladder up the south wall.
+            if near {
+                m.ink(sk_mix(IRON, RUST, 0.5))
+                for i in 0..2 { m.sk_rod(v(-0.40 + 0.20 * i.to_f32(), 0.0, 1.10), v(-0.40 + 0.20 * i.to_f32(), 1.24, 1.04), 0.014, 5) }
+                for i in 0..7 { m.sk_rod(v(-0.40, 0.14 + 0.15 * i.to_f32(), 1.095 - 0.007 * i.to_f32()), v(-0.20, 0.14 + 0.15 * i.to_f32(), 1.095 - 0.007 * i.to_f32()), 0.010, 4) }
+            }
+            m.frame = bloodshot.Transform3D {}
+            // The funnel has torn off its seat and leans away east.
+            let f = bloodshot.Transform3D.align_y(v(1.00, 0.06, 0.05), v(0.46, 1.0, 0.10).unit())
+            let s = m.sk_mark()
+            let red = wd_coat(0xB0452F)
+            m.ink(red)
+            m.sk_turn_lod(f, [pt(0.50, 0.0), pt(0.50, 0.05), pt(0.455, 0.08), pt(0.45, 0.50), pt(0.445, 0.95), pt(0.44, 1.45), pt(0.44, 1.76), pt(0.485, 1.79), pt(0.485, 1.86), pt(0.40, 1.87), pt(0.385, 1.70), pt(0.37, 1.25)], [pt(0.48, 0.0), pt(0.44, 1.76), pt(0.48, 1.86), pt(0.40, 1.87), pt(0.37, 1.25)], 26, 9)
+            m.sk_paint(s) { p, _n =>
+                let q = p.sub(v(1.0, 0.06, 0.05)).dot(v(0.46, 1.0, 0.10).unit())
+                wd_rust(if q > 1.60 { sk_mix(red, BLACK, 0.80) } else { red }, p, 0.0, 0.10)
+            }
+            m.ink(BLACK)
+            m.sk_turn(f, [pt(0.385, 1.26), pt(0.0, 1.27)], 16, 9)
+            let w = m.sk_mark()
+            m.ink(cream)
+            m.sk_turn(f, [pt(0.458, 1.02), pt(0.462, 1.03), pt(0.460, 1.33), pt(0.452, 1.34)], 26, 9)
+            m.sk_paint(w) { p, _n => wd_rust(cream, p, 0.0, 0.05) }
+            if near {
+                m.ink(sk_mix(RUST_HI, red, 0.3))
+                for i in 0..22 { let a = TAU * i.to_f32() / 22.0; for r in 0..2 { let n = f.vector(v(cosf(a), 0.0, sinf(a))); m.wd_rivet(f.point(v(0.449 * cosf(a), 0.42 + 1.02 * r.to_f32(), 0.449 * sinf(a))), n, 0.017) } }
+                // Steam pipe and its brackets.
+                m.ink(COPPER)
+                m.sk_tube(sk_flow([SkKnot { p: f.point(v(-0.10, 0.05, 0.51)), r: 0.036 }, SkKnot { p: f.point(v(-0.10, 1.0, 0.51)), r: 0.036 }, SkKnot { p: f.point(v(-0.10, 1.72, 0.50)), r: 0.036 }], 1), 8)
+                m.ink(IRON)
+                for i in 0..3 { m.sk_hoop(f.compose(at(-0.10, 0.30 + 0.55 * i.to_f32(), 0.51)), 0.042, 0.012, 9, 0) }
+            }
+            // Stays trail from the lip.
+            m.ink(IRON)
+            m.sk_tube(sk_flow([SkKnot { p: f.point(v(-0.42, 1.60, 0.10)), r: 0.014 }, sk_k(0.70, 1.22, 0.30, 0.014), sk_k(0.46, 1.10, 0.42, 0.014)], m.sk_n(3, 1)), m.sk_n(4, 3))
+            // Torn deck plates and frames around the foot.
+            m.wd_scrap(v(1.62, 0.03, 0.72), 0.5, 0.45, 40)
+            m.wd_scrap(v(1.75, 0.03, -0.55), -0.4, 0.40, 41)
+            m.wd_scrap(v(0.62, 0.02, 1.22), 1.2, 0.30, 42)
+            m.ink(RUST)
+            for i in 0..(if near { 4u64 } else { 2u64 }) {
+                let z = -0.74 + (if near { 0.46 } else { 1.2 }) * i.to_f32()
+                let p: Vec<SkKnot> = [sk_k(0.75, 0.05, z, 0.036), sk_k(1.45, 0.07, z + 0.03, 0.036), sk_k(1.95, 0.24 + 0.05 * i.to_f32(), z + 0.06, 0.034), sk_k(2.12, 0.62 + 0.10 * (i % 2).to_f32(), z + 0.05, 0.030)]
+                m.sk_tube(sk_flow(p, m.sk_n(3, 1)), m.sk_n(4, 3))
+            }
+            m.wd_drift(0.45, 1.02, 0.80, 0.34, 0.13, 14)
+            m.wd_drift(-1.55, 1.00, 0.45, 0.28, 0.12, 15)
+            m.wd_fan(v(-1.72, 0.06, 1.12), 0.36, -0.2, 0.25, CORAL_HI, 25)
+            m.wd_polyps(v(0.55, 0.12, 1.04), v(0.0, 1.0, 0.3).unit(), 9, 0.12, 0.045, CORAL, 5)
+            m.wd_barnacles(tip.point(v(-0.95, 0.24, 0.94)), v(0.0, 0.0, 1.0), 14, 0.22, 0.036, 8)
+        }
+        _ => {
+            // Stern, nearly upright: counter, propeller and a rudder hanging by one strap.
+            let h = WdHull { x0: -2.20, x1: 1.72, beam: 0.96, deep: 1.08, bow: false }
+            let lie = at(0.0, -0.01, -0.06).pitch(0.20)
+            m.frame = lie
+            m.wd_bones(h, 9, 14)
+            m.wd_shell(h, 8, 5, wd_coat(0x49585C), wd_coat(0xA04630), 0.27, 25)
+            // Aft deck.
+            for i in 0..(if near { 5u64 } else { 2u64 }) {
+                let u = 0.44 + (if near { 0.12 } else { 0.36 }) * i.to_f32()
+                m.ink(RUST)
+                m.sk_bar(h.on(u, -0.94), h.on(u, 0.94), 0.05, 0.07, 0.0)
+            }
+            m.wd_planks(v(-0.45, 1.01, -0.78), v(1.0, 0.05, 0.03), v(0.0, 0.0, 1.0), 1.75, 18, 0.086, 90)
+            for s in 0..2 {
+                let a: f32 = if s == 0 { -1.0 } else { 1.0 }
+                let feet: Vec<bloodshot.V3> = []
+                for i in 0..(if near { 7u64 } else { 4u64 }) { feet.push(h.on(0.50 + (if near { 0.078 } else { 0.156 }) * i.to_f32(), a)) }
+                m.wd_rail(feet, v(0.0, 1.0, 0.0), 0.22, ENAMEL_LO, 50 + s)
+            }
+            // Steering wheel still on its post, bollards beside it.
+            m.ink(BRASS_LO)
+            m.sk_turn_lod(at(0.55, 1.07, 0.0), [pt(0.085, 0.0), pt(0.05, 0.05), pt(0.042, 0.22), pt(0.07, 0.26), pt(0.0, 0.28)], [pt(0.06, 0.0), pt(0.05, 0.28), pt(0.0, 0.28)], 10, 4)
+            m.ink(KELP)
+            let hub = at(0.55, 1.27, 0.075).pitch(PI * 0.5)
+            m.sk_hoop(hub, 0.135, 0.018, 16, 7)
+            if near {
+                for i in 0..4 { let a = 0.25 * PI * i.to_f32(); m.sk_rod(hub.point(v(0.19 * cosf(a), 0.0, 0.19 * sinf(a))), hub.point(v(-0.19 * cosf(a), 0.0, -0.19 * sinf(a))), 0.011, 5) }
+                m.ink(sk_mix(IRON, RUST, 0.4))
+                for i in 0..4 { m.sk_turn(at(1.02 + 0.17 * (i % 2).to_f32(), 1.09, -0.36 + 0.72 * (i / 2).to_f32()), [pt(0.045, 0.0), pt(0.045, 0.13), pt(0.062, 0.15), pt(0.062, 0.18), pt(0.0, 0.19)], 9, 0) }
+            }
+            for i in 0..(if near { 4u64 } else { 2u64 }) { let u = 0.40 + (if near { 0.13 } else { 0.28 }) * i.to_f32(); let n = h.out(u, 0.84); if wd_plated(8, 5, 0.27, 25, u, 0.84) { m.wd_port(h.on(u, 0.84).add(n.mul(0.034)), n, 0.080) } }
+            // Shaft, boss and four twisted blades.
+            m.ink(RUST_LO)
+            m.sk_rod(v(1.15, 0.60, 0.0), v(1.98, 0.60, 0.0), 0.080, m.sk_n(10, 5))
+            m.ink(IRON)
+            m.sk_turn(lay_x(1.70, 0.60, 0.0), [pt(0.13, 0.0), pt(0.13, 0.10), pt(0.10, 0.14)], 12, 0)
+            let boss = lay_x(1.98, 0.60, 0.0)
+            m.ink(BRASS)
+            m.sk_turn_lod(boss, [pt(0.12, 0.0), pt(0.155, 0.03), pt(0.155, 0.17), pt(0.13, 0.24), pt(0.07, 0.32), pt(0.0, 0.35)], [pt(0.14, 0.0), pt(0.14, 0.20), pt(0.0, 0.35)], 16, 6)
+            for i in 0..4 { m.wd_blade_metal(v(2.07, 0.60, 0.0), 0.5 * PI * i.to_f32() + 0.42, 0.60, 90 + i) }
+            // Rudder and its post.
+            m.ink(RUST)
+            m.sk_rod(v(2.36, 0.02, 0.0), v(2.22, 1.42, 0.02), 0.045, m.sk_n(8, 4))
+            let red = wd_coat(0x9E4530)
+            let rud: Vec<bloodshot.V3> = []
+            let g = m.sk_n(5, 2)
+            let turn = 0.42f32
+            for i in 0..g { for j in 0..g {
+                let y = i.to_f32() / (g - 1).to_f32()
+                let x = j.to_f32() / (g - 1).to_f32()
+                let w = 0.44 * (0.72 + 0.42 * sinf(PI * (0.15 + 0.8 * y)))
+                rud.push(v(2.36 - 0.12 * y + w * x * cosf(turn), 0.06 + 1.10 * y, w * x * sinf(turn) + 0.05 * x * y))
+            } }
+            let k0 = m.sk_mark()
+            m.ink(red)
+            m.sk_sheet(rud, g, 0.030)
+            m.sk_paint(k0) { p, _n => wd_rust(red, p, 0.0, 0.16) }
+            if near {
+                m.ink(IRON)
+                for i in 0..3 { let y = 0.22 + 0.36 * i.to_f32(); let x = 2.35 - 0.10 * y; m.sk_bar(v(x - 0.05, y, 0.0), v(x + 0.26 * cosf(turn), y, 0.26 * sinf(turn) + 0.02), 0.11, 0.055, 0.008) }
+            }
+            m.frame = bloodshot.Transform3D {}
+            m.wd_chain([sk_k(-0.62, 0.96, 0.90, 0.0), sk_k(-0.66, 0.55, 1.06, 0.0), sk_k(-0.60, 0.06, 1.14, 0.0), sk_k(-0.10, 0.045, 1.24, 0.0), sk_k(0.42, 0.045, 1.10, 0.0)], 19, 0.050)
+            // Plates she has shed.
+            m.wd_scrap(v(-1.45, 0.03, 1.00), 0.4, 0.46, 51)
+            m.wd_scrap(v(-2.00, 0.03, -0.75), 1.1, 0.36, 52)
+            m.wd_scrap(v(1.10, 0.03, 0.98), -0.5, 0.34, 53)
+            m.wd_drift(-0.55, 0.78, 0.85, 0.36, 0.13, 16)
+            m.wd_drift(1.55, 0.30, 0.70, 0.40, 0.14, 17)
+            m.wd_fan(v(-0.95, 0.10, 0.96), 0.46, 0.35, 0.25, CORAL, 21)
+            m.wd_fan(v(-1.10, 0.09, 0.90), 0.30, -0.9, 0.20, CORAL_HI, 23)
+            m.wd_polyps(v(1.45, 0.14, 0.42), v(0.0, 1.0, 0.3).unit(), 9, 0.13, 0.046, CORAL_HI, 7)
+            m.wd_barnacles(lie.point(h.on(0.62, 0.55).add(h.out(0.62, 0.55).mul(0.035))), lie.vector(h.out(0.62, 0.55)), 14, 0.22, 0.036, 4)
+            m.wd_barnacles(lie.point(h.on(0.42, 0.50).add(h.out(0.42, 0.50).mul(0.035))), lie.vector(h.out(0.42, 0.50)), 10, 0.18, 0.034, 9)
+        }
+    }
+}
+/// Riveted wall from `a` along `along`, facing `out`.
+priv fn Model.wd_wall(mut m: Model, a: bloodshot.V3, along: bloodshot.V3, long: f32, tall: f32, out: bloodshot.V3, panels: u64, c: Ink, eaten: f32, seed: u64) {
+    let near = m.detail > 1
+    let n = if near { panels } else { 1 }
+    let up = v(0.0, 1.0, 0.0)
+    let w = long / n.to_f32()
+    for i in 0..n {
+        let g: u64 = if near { 4 } else { 2 }
+        let pts: Vec<bloodshot.V3> = []
+        let lap = 0.010 * (i % 2).to_f32()
+        for y in 0..g { for x in 0..g {
+            let fx = x.to_f32() / (g - 1).to_f32()
+            let fy = y.to_f32() / (g - 1).to_f32()
+            // Panels pant between their frames.
+            let dent = if near && x > 0 && x + 1 < g && y > 0 && y + 1 < g { spread(seed + 4, i * 16 + y * 4 + x, -0.030, 0.012) } else { 0.0 }
+            pts.push(a.add(along.mul(w * (i.to_f32() + fx))).add(up.mul(tall * fy)).add(out.mul(lap + dent)))
+        } }
+        let k = m.sk_mark()
+        m.ink(c)
+        m.sk_sheet(pts, g, 0.012)
+        m.sk_paint(k) { p, _n => wd_rust(c, p, 0.30 * maxf(0.0, 0.35 - (p.y - a.y) / tall) + spread(seed, i, -0.12, 0.12), 0.10 + eaten) }
+        if near {
+            m.ink(sk_mix(RUST_HI, c, 0.3))
+            let rows = (tall / 0.17).to_u64()
+            for y in 0..rows { m.wd_rivet(a.add(along.mul(w * i.to_f32() + 0.035)).add(up.mul(tall * (y.to_f32() + 0.5) / rows.to_f32())).add(out.mul(lap + 0.012)), out, 0.019) }
+            let cols = (w / 0.17).to_u64()
+            for x in 0..cols { m.wd_rivet(a.add(along.mul(w * (i.to_f32() + (x.to_f32() + 0.7) / cols.to_f32()))).add(up.mul(tall - 0.04)).add(out.mul(lap + 0.012)), out, 0.019) }
+        }
+    }
+}
+/// Ventilator with a trumpet mouth.
+priv fn Model.wd_cowl(mut m: Model, f: bloodshot.Transform3D, h: f32, c: Ink) {
+    let near = m.detail > 1
+    let s = m.sk_mark()
+    m.ink(c)
+    let p: Vec<SkKnot> = [SkKnot { p: f.point(v(0.0, 0.0, 0.0)), r: 0.095 }, SkKnot { p: f.point(v(0.0, 0.62 * h, 0.0)), r: 0.092 }, SkKnot { p: f.point(v(0.03, 0.86 * h, 0.0)), r: 0.105 }, SkKnot { p: f.point(v(0.13, 1.0 * h, 0.0)), r: 0.135 }, SkKnot { p: f.point(v(0.23, 1.02 * h, 0.0)), r: 0.170 }]
+    m.sk_tube(p, m.sk_n(12, 5))
+    m.sk_paint(s) { q, _n => wd_rust(c, q, 0.0, 0.05) }
+    m.ink(wd_coat(0xA8402C))
+    m.sk_turn(sk_on(f.point(v(0.232, 1.02 * h, 0.0)), f.vector(v(1.0, 0.03, 0.0)).unit()), [pt(0.155, 0.002), pt(0.0, if near { -0.05 } else { 0.004 })], 12, 5)
+}
+/// One bent plate lying on the seabed with a rib or two attached.
+priv fn Model.wd_scrap(mut m: Model, p: bloodshot.V3, yaw: f32, s: f32, seed: u64) {
+    let g = m.sk_n(5, 2)
+    let f = bloodshot.Transform3D.at(p).yaw(yaw)
+    let pts: Vec<bloodshot.V3> = []
+    for i in 0..g { for j in 0..g {
+        let x = 2.0 * j.to_f32() / (g - 1).to_f32() - 1.0
+        let z = 2.0 * i.to_f32() / (g - 1).to_f32() - 1.0
+        let e = if m.detail > 1 && (i == 0 || j == 0 || i + 1 == g || j + 1 == g) { spread(seed, i * 7 + j, 0.78, 1.10) } else { 1.0 }
+        let lift = 0.30 * maxf(0.0, x) * maxf(0.0, x) + 0.10 * maxf(0.0, -z) + 0.02
+        pts.push(f.point(v(s * x * e, s * lift, s * 0.72 * z * e)))
+    } }
+    let c = wd_coat([0x9A3E2Cu32, 0x46545Au32, 0x7A5340u32][seed % 3])
+    let k = m.sk_mark()
+    m.ink(c)
+    m.sk_sheet(pts, g, 0.012)
+    m.sk_paint(k) { q, _n => wd_rust(c, q, 0.0, 0.42) }
+    if m.detail > 1 {
+        m.ink(RUST_HI)
+        for i in 0..5 { m.wd_rivet(f.point(v(s * (-0.7 + 0.32 * i.to_f32()), 0.03 + s * 0.30 * maxf(0.0, -0.7 + 0.32 * i.to_f32()) * maxf(0.0, -0.7 + 0.32 * i.to_f32()), s * 0.45)), v(0.0, 1.0, 0.0), 0.020) }
+    }
+}
+/// Screw blade: broad, raked and twisted along its length.
+priv fn Model.wd_blade_metal(mut m: Model, c: bloodshot.V3, a: f32, long: f32, seed: u64) {
+    let near = m.detail > 1
+    let rows = m.sk_n(6, 3)
+    let g = m.sk_n(5, 2)
+    let d = v(0.0, cosf(a), sinf(a))
+    let t = v(0.0, -sinf(a), cosf(a))
+    let ax = v(1.0, 0.0, 0.0)
+    let pts: Vec<bloodshot.V3> = []
+    for i in 0..rows {
+        let u = i.to_f32() / (rows - 1).to_f32()
+        let w = 0.235 * std.f32.sqrt(maxf(0.02, sinf(PI * (0.13 + 0.80 * u))))
+        let twist = 1.05 - 0.55 * u
+        for j in 0..g {
+            let x = 2.0 * j.to_f32() / (g - 1).to_f32() - 1.0
+            let nick = if near && seed % 4 == 1 && i + 1 == rows && j == 3 { 0.10 } else { 0.0 }
+            pts.push(c.add(d.mul(0.10 + (long - nick) * u + 0.03 * (1.0 - x * x))).add(t.mul(w * x * cosf(twist))).add(ax.mul(w * x * sinf(twist) - 0.02 * u + 0.03 * x * x)))
+        }
+    }
+    let k = m.sk_mark()
+    m.ink(BRASS)
+    m.sk_sheet(pts, g, 0.014)
+    m.sk_paint(k) { p, _n => sk_mix(BRASS, ink(0x4E8A78, 0u8, 100u8), 0.10 + 1.6 * bloodshot.Noise { seed: 31u32 }.perlin3(p.x * 5.0, p.y * 5.0, p.z * 5.0).value + 0.6 * maxf(0.0, 0.32 - p.distance(c))) }
 }

@@ -1,5 +1,6 @@
 // WebGL2 renderer. Blood decides what is where; this file only draws the lists it is given.
 // Everything is lit in high dynamic range and only becomes a picture in the last pass (see shaders.js).
+import { leaveAir, setSpace } from './space.js';
 import * as S from './shaders.js';
 
 // What each grade of picture is allowed to spend.
@@ -135,7 +136,7 @@ export class Renderer {
   // Camera set-up; also returns the ground rectangle the view covers, in tiles.
   aim() {
     const c = this.cam, F = c.free, a = this.canvas.width / Math.max(1, this.canvas.height), h = Math.cos(c.tilt) * c.dist, w = c.yaw || 0; const t = F ? F.at : [c.x, c.lift, c.y];
-    const e = F ? F.eye : [c.x - Math.sin(w) * h, c.lift + Math.sin(c.tilt) * c.dist, c.y + Math.cos(w) * h]; const v = look(e, t, [0, 1, 0]);
+    const e = F ? F.eye : [c.x - Math.sin(w) * h, c.lift + Math.sin(c.tilt) * c.dist, c.y + Math.cos(w) * h]; const v = look(e, t, F?.up || [0, 1, 0]);
     this.eye = e; this.right = v.x; this.up = v.y; this.fwd = v.z.map(q => -q); this.fov = F?.fov || c.fov; this.near = F ? .3 : Math.min(Math.max(1, c.dist * .12), Math.max(.3, e[1] * .3)); this.vp = mul(persp(this.fov, a, this.near, 900), v.m); this.aspect = a;
     // The ground in view. A camera that sees the horizon stops at what is worth drawing.
     const most = Math.max(110, c.dist * 1.9); let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const [nx, ny] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const p = this.pick(nx, ny), dx = p[0] - e[0], dz = p[1] - e[2], k = Math.min(1, most / (Math.hypot(dx, dz) + .01)), x = e[0] + dx * k, z = e[2] + dz * k; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, z); y1 = Math.max(y1, z); }
@@ -163,7 +164,7 @@ export class Renderer {
   // One place that knows every uniform; each program takes the ones it declares.
   common(q) {
     const g = this.gl, u = q.u, v3 = (k, v) => u[k] && g.uniform3fv(u[k], v), f = (k, v) => u[k] && g.uniform1f(u[k], v), m = (k, v) => u[k] && g.uniformMatrix4fv(u[k], false, v), v4 = (k, v) => u[k] && g.uniform4fv(u[k], v);
-    m('uVP', this.vp); m('uSunVP', this.svp); v3('uEye', this.eye); v3('uFwd', this.fwd); v3('uRight', this.right); v3('uUp', this.up); v3('uSunDir', this.sunDir); v3('uSunCol', this.sunCol); v3('uSkyCol', this.sky); v3('uGndCol', this.gnd); v3('uSR', this.sr); v3('uSU', this.su); v4('uSh', this.sh); v4('uLampRect', this.lrect); v3('uZen', this.zen); v3('uHor', this.hor); v3('uHorA', this.horA); v3('uSunAt', this.sunAt); f('uFar', this.fwd[1] < -.6 ? Math.max(95, this.cam.dist * 1.25) : 95); v4('uMoonV', this.moonV); v4('uMoonL', this.moonL);
+    m('uVP', this.vp); m('uSunVP', this.svp); v3('uEye', this.eye); v3('uFwd', this.fwd); v3('uRight', this.right); v3('uUp', this.up); v3('uSunDir', this.sunDir); v3('uSunCol', this.sunCol); v3('uSkyCol', this.sky); v3('uGndCol', this.gnd); v3('uSR', this.sr); v3('uSU', this.su); v4('uSh', this.sh); v4('uLampRect', this.lrect); v3('uZen', this.zen); v3('uHor', this.hor); v3('uHorA', this.horA); v3('uSunAt', this.sunAt); f('uFar', this.fwd[1] < -.6 ? Math.max(95, this.cam.dist * 1.25) : 95); v4('uMoonV', this.moonV); v4('uMoonL', this.moonL); setSpace(g, u, this.space);
     f('uTime', this.time); f('uStep', this.g.steady ? this.tick % 64 : 0); f('uNight', this.night); f('uDrift', this.clock); f('uMist', this.mistiness); f('uExp', this.exposure); f('uPatterns', this.patterns ? 1 : 0); f('uWind', this.wind.calm); v4('uHeroAt', this.heroAt); const t = Math.tan(this.fov / 2); v4('uCam', [t * this.aspect, t, this.near, 900]); if (u.uView) g.uniform2f(u.uView, this.vw ?? this.canvas.width, this.vh ?? this.canvas.height); if (u.uHalf) g.uniform2f(u.uHalf, 1 / this.mist.w, 1 / this.mist.h);
   }
   use(q, extra) {
@@ -234,7 +235,7 @@ export class Renderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.pressb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(d), gl.STREAM_DRAW); this.use(this.P.print); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); this.quads(0, null, -2, this.pressb, d.length / 8); gl.disable(gl.BLEND);
   }
   frame(data, count, table, L, opt) {
-    const gl = this.gl, P = this.P, g = this.g; this.time = opt.time; this.clock += Math.min(opt.dt, .1); this.tick++; this.tris = 0; this.stage = opt.stage; this.light(opt.sun, opt.day); this.hang(); this.buffers(); const W = this.canvas.width, H = this.canvas.height; this.vw = W; this.vh = H;
+    const gl = this.gl, P = this.P, g = this.g; this.time = opt.time; this.clock += Math.min(opt.dt, .1); this.tick++; this.tris = 0; this.stage = opt.stage; this.light(opt.sun, opt.day); this.hang(); if (this.space) leaveAir(this, this.space); this.buffers(); const W = this.canvas.width, H = this.canvas.height; this.vw = W; this.vh = H;
     this.follow(data, table, opt.dt); this.sorted = this.classed && this.fwd[1] > -.62; if (this.sorted) this.sort(data, table); this.upload(data, count, L);
     // Shadow frustum hugs the visible ground and snaps to texels so edges do not crawl.
     const r = this.rect, cx = (r[0] + r[2]) / 2, cy = (r[1] + r[3]) / 2, half = Math.min(Math.max(r[2] - r[0], r[3] - r[1]) / 2 + 4, 75); const sv = look([cx + this.sunDir[0] * 90, this.sunDir[1] * 90, cy + this.sunDir[2] * 90], [cx, 0, cy], [0, 0, -1]); const tx = half * 2 / g.shadow; sv.m[12] = Math.round(sv.m[12] / tx) * tx; sv.m[13] = Math.round(sv.m[13] / tx) * tx; this.svp = mul(ortho(half, half, 1, 220), sv.m); this.sr = sv.x; this.su = sv.y; this.sh = [.5 / half, 1 / 219, 0, this.shadows ? 1 : 0];

@@ -1,6 +1,7 @@
 import { pref } from './store.js';
 import { G, TPS } from './state.js';
 import { wireArk } from './ark.js';
+import { wireEnding } from './ending.js';
 import { wireCine, cineFrame, skip, roll, cineProps } from './cine.js';
 // Where the picture is taken from. The walk, the wheel, a trip across the map, a glance at the Moon, a knock and a film
 // are each worked out on their own and added up once a frame, so none of them ever leaves a trace in another.
@@ -49,7 +50,7 @@ export const blend = (a, b, e) => ({ eye: a.eye.map((v, i) => mix(v, b.eye[i], e
 export const towards = (eye, at, fov = .7) => { const x = at[0] - eye[0], y = at[1] - eye[1], z = at[2] - eye[2]; return { eye, yaw: Math.atan2(x, -z), pitch: Math.atan2(y, Math.hypot(x, z)), fov }; };
 export function playing() { const c = G.r.cam, h = Math.cos(c.tilt) * c.dist; return { eye: [c.x, c.lift + Math.sin(c.tilt) * c.dist, c.y + h], yaw: 0, pitch: -c.tilt, fov: .5 }; }
 let last = null, plain = true;
-export function setView(p) { const c = Math.cos(p.pitch) * 10, e = p.eye; last = p; plain = false; G.r.cam.free = { eye: e, at: [e[0] + Math.sin(p.yaw) * c, e[1] + Math.sin(p.pitch) * 10, e[2] - Math.cos(p.yaw) * c], fov: p.fov }; }
+export function setView(p) { const c = Math.cos(p.pitch) * 10, e = p.eye; last = p; plain = false; G.r.cam.free = { eye: e, at: [e[0] + Math.sin(p.yaw) * c, e[1] + Math.sin(p.pitch) * 10, e[2] - Math.cos(p.yaw) * c], fov: p.fov, up: p.up }; }
 // The Moon as it is now: nearer with every stage of the Ark and every hour. It always hangs just clear of the haze and looms out of the frame as it grows.
 export const moonSize = () => .165 + .02 * (G.hud.era || 0) + .005 * Math.min(8, G.hud.tick / 216000);
 export const moonAt = (yaw, up, radius, glow = 1) => ({ dir: [Math.sin(yaw) * Math.cos(up), Math.sin(up), -Math.cos(yaw) * Math.cos(up)], radius, glow });
@@ -95,5 +96,5 @@ G.cam = { kick, rumble, glide, look, zoom, skip, settle, roll, busy: () => !!(G.
 export function wireCamera() {
   swaying(); G.on('setting', e => { if (e.key === 'shake') swaying(); }); calm.addEventListener?.('change', swaying); G.on('begin', settle);
   G.on('impact', e => { const m = G.me; if (e.near > .3) { kick((m?.x ?? 0) - e.x, (m?.z ?? 0) - e.y, .25 * e.near); rumble(.4 * e.near, .5); } }); G.on('felled', e => kick(G.me.x - e.x, G.me.z - e.y, .05));
-  G.on('seated', e => { const w = Math.max(e.w || 1, e.h || 1); if (w > 1) kick(0, 0, .015 * w); }); wireCine(); wireArk();
+  G.on('seated', e => { const w = Math.max(e.w || 1, e.h || 1); if (w > 1) kick(0, 0, .015 * w); }); wireCine(); wireArk(); wireEnding();
 }

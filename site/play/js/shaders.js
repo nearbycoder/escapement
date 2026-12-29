@@ -1,5 +1,6 @@
 // Every shader in the game. gl.js decides the order they run in:
 // noise maps once, then sky map, lamp map, sun shadows, mirrored pass, HDR scene, occlusion, fog, combine, smoke, bloom, film.
+import { SPACE } from './space.js';
 const HEAD = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D; precision highp sampler2DShadow; precision highp sampler2DArray;
 `;
@@ -322,18 +323,18 @@ vec4 wreckage(vec3 d,float px){ vec3 m3=moonward(d); vec2 q=m3.xy; float l=lengt
   if(rr>1.2&&rr<2.6&&!(back&&l<1.)){ float az=atan(p.y,p.x)*.15915494, lod=max(0.,log2(1024.*one/I*.5)-1.5); float lanes=smoothstep(.36,.62,textureLod(uMatA,vec2(rr*.55,.23),lod).r), clump=textureLod(uMatA,vec2(az*4.+uDrift*.0005,rr*.30),max(lod-1.,0.)).r, grain=textureLod(uMatA,vec2(az*18.+uDrift*.002,rr*1.4),lod).r; float arc=.25+.75*pow(max(.5+.5*cos(6.2831*(az-.06)),0.),1.3); float den=smoothstep(1.24,1.40,rr)*smoothstep(2.55,1.75,rr)*(.25+.75*lanes)*smoothstep(.30,.72,clump*.7+grain*.35)*arc; vec3 P=vec3(k.x,k.y,-p.y*sqrt(1.-I*I)); float b=dot(P,L), sh=b<0.?smoothstep(.92,1.04,length(P-L*b)):1.; float edge=smoothstep(2.,8.,1./(one/I+1e-4)*.02+4.); o=vec4(vec3(.62,.56,.49)*lit*(.10+.95*sh),1.)*den*.62*edge; }
   for(int i=0;i<30;i++){ float f=float(i); vec4 h=rnd(vec2(f*3.7+1.,f*1.3+9.)); float a=h.x*6.2831+uDrift*.0035*(1.4-h.y), R=1.30+.95*h.y*h.y; vec2 c=vec2(cos(a)*R,sin(a)*R*I+(h.z-.5)*.16); float sz=.007+.040*pow(h.w,5.); vec2 e=(k-c)/sz; float r=length(e); if(r>1.6||(sin(a)>0.&&l<1.)) continue; float an=atan(e.y,e.x)+uDrift*.05*(h.z-.5)+h.x*9.; r*=1.+.16*sin(an*3.+h.y*9.)+.10*sin(an*5.+h.z*20.)+.06*sin(an*9.); float aa=one/sz; if(r>1.+aa) continue; vec3 N=normalize(vec3(e,sqrt(max(1.05-r*r,.0))+.25)); N=normalize(N+(vec3(sin(e.x*4.+f),sin(e.y*5.+f*2.),0.))*.35); vec3 P=vec3(c,sin(a)*-R); float b=dot(P,L), sh=b<0.?smoothstep(.92,1.04,length(P-L*b)):1.; vec3 g=vec3(.60,.55,.49)*lit*(max(dot(N,L),0.)*1.1*sh+.05); float al=smoothstep(1.+aa,1.-aa,r); o=vec4(mix(o.rgb,g,al),mix(o.a,1.,al)); }
   return o*far_; }`;
-const FS_COMBINE = HEAD + `in vec2 vT; out vec4 o; ` + VIEW + `uniform sampler2D uScene,uAO,uFog,uMatA,uMatN; uniform vec2 uHalf,uView; uniform float uFar; uniform vec3 uSunDir,uSunCol,uSkyCol,uGndCol; uniform float uNight,uDrift;` + SKY + HEAVENS + `
+const FS_COMBINE = HEAD + `in vec2 vT; out vec4 o; ` + VIEW + `uniform sampler2D uScene,uAO,uFog,uMatA,uMatN; uniform vec2 uHalf,uView; uniform float uFar; uniform vec3 uSunDir,uSunCol,uSkyCol,uGndCol; uniform float uNight,uDrift;` + SKY + HEAVENS + SPACE + `
 void main(){ vec4 c=textureLod(uScene,vT,0.); float mv=step(.5,c.a), z=far(vT); c.a=(c.a-mv*.51)*2.04; vec3 d=normalize(ray(vT)), h=normalize(vec3(d.x,.02,d.z)), hz=air(h); hz=mix(hz,hz*vec3(1.03,.97,.90),.5);
   if(z>700.){ float px=2.*uCam.y/uView.y, y=max(d.y,0.); vec3 up=vec3(d.x,y,d.z), s=sky(up); s+=stars(d,px); float R=uMoonV.w, far_=max(acos(clamp(dot(d,MOON),-1.,1.))-R,0.)/R, thin=smoothstep(-.02,.30,d.y); vec4 m=moonAt(d,max(0.,log2(724.*px/R)),true), w=wreckage(d,px); vec3 veil=air(up);
     s+=(vec3(.62,.72,.95)*uNight*.16+vec3(1.,.42,.16)*uMoonL.w*uNight*.05+uHor*(1.-uNight)*.05)*(exp(-far_*2.6)+.35*exp(-far_*.8))*(1.-m.a);
     // By day the air in front of the Moon is as bright as the sky beside it; low down it sinks into the dust.
     float day=1.-uNight; s=mix(s,m.rgb*mix(.45,1.,thin)+veil*mix(.60,.36,thin)*day+veil*(1.-thin)*.35*uNight,m.a); s=s*(1.-w.a*mix(.35,1.,thin))+(w.rgb+veil*.22*day*w.a)*mix(.35,1.,thin);
-    s+=uSunCol*smoothstep(.99985,.99992,dot(d,uSunAt))*24.*day; c.rgb=hills(d,s,hz,px); c.rgb=mix(c.rgb,hz,smoothstep(.004,-.002,d.y)); }
+    s+=uSunCol*smoothstep(.99985,.99992,dot(d,uSunAt))*24.*day; c.rgb=hills(d,s,hz,px); c.rgb=mix(c.rgb,hz,smoothstep(.004,-.002,d.y)); if(uSpace.x>0.) c.rgb=mix(c.rgb,space(d,px),uSpace.x); }
   else {
 #if AO > 0
     vec2 q=vT/uHalf-.5, f=fract(q); q=(floor(q)+.5)*uHalf; float s=0.,w=0.; for(int y=0;y<2;y++) for(int x=0;x<2;x++){ vec2 a=textureLod(uAO,q+vec2(x,y)*uHalf,0.).rg; float k=(x==0?1.-f.x:f.x)*(y==0?1.-f.y:f.y)*max(.0,1.-abs(a.g-z)*2.)+.0005; s+=a.r*k; w+=k; } float ao=s/w; c.rgb*=mix(vec3(1.),mix(vec3(ao),vec3(1.),vec3(.10,.05,.02)*(1.-ao)),clamp(c.a*1.0+.34,0.,1.));
 #endif
-    float far_=1.-exp(-max(z-uFar,0.)*.0075); if(far_>0.) c.rgb=mix(c.rgb,hz,far_); }
+    float far_=1.-exp(-max(z-uFar,0.)*.0075); far_*=1.-uSpace.x; if(far_>0.) c.rgb=mix(c.rgb,hz,far_); }
   vec4 g=vec4(0.); for(int i=0;i<4;i++) g+=textureLod(uFog,vT+(vec2(i&1,i>>1)*2.-1.)*uHalf*1.0,0.)*.25; o=vec4(c.rgb*g.a+g.rgb,z>700.?0.:mv); }`;
 
 // ---- Steady: the last picture is moved to where the camera is now and averaged in. Grain in shadows, mist and fine brass melts away;

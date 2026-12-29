@@ -24,9 +24,22 @@
 #cine .hold{position:absolute;right:28px;bottom:0;height:var(--bar);display:flex;align-items:center;gap:10px;color:#cfd3d0;font-size:15px;opacity:0;transition:opacity .2s}
 #cine .hold.on{opacity:1}
 #cine .hold::before{content:"";width:22px;height:22px;border-radius:50%;background:conic-gradient(var(--brass2) calc(var(--h,0)*1%),#ffffff2e 0);-webkit-mask:radial-gradient(circle,transparent 7px,#000 8px);mask:radial-gradient(circle,transparent 7px,#000 8px)}
-#cine .end{position:absolute;inset:0;background:#10161c;color:#f4ecda;display:grid;place-items:center;pointer-events:auto;animation:fade 2.4s}
-@keyframes fade{from{opacity:0}}
-#cine .end div{max-width:640px;text-align:center;padding:20px}
-#cine .end h2{font-size:clamp(40px,6vw,76px);margin-bottom:14px}
-#cine .end p{font-size:19px;color:#cfd3d0;margin-bottom:8px}
-#cine .end .btn{margin:22px 6px 0;color:var(--ink)}
+/* The end: the works at night, four words, and the certificate */
+#cine.bare>.top,#cine.bare>.foot{display:none}
+#cine .end{position:absolute;inset:0;display:grid;grid-template-rows:1fr auto;justify-items:center;align-items:center;gap:18px;padding:3vh 3vw 26px;pointer-events:auto;transition:opacity .2s}
+#cine .end.gone{opacity:0}
+#cine .end h2{grid-area:1/1/3/2;font-size:clamp(40px,6.4vw,92px);color:#fff7e4;opacity:0;letter-spacing:.05em;transition:opacity .9s,letter-spacing 1.4s cubic-bezier(.2,.7,.3,1);text-shadow:0 2px 30px #05080cb0;pointer-events:none}
+#cine .end h2.on{opacity:1;letter-spacing:0}
+#cine .end h2.gone{opacity:0;transition:opacity .35s}
+#cine figure{grid-area:1/1;position:relative;margin:0;width:min(94vw,calc((100vh - 150px)*1.6));border-radius:8px;box-shadow:0 2px 3px #0008,0 24px 70px #000a;animation:card .7s cubic-bezier(.2,.9,.3,1.06)}
+#cine figure[hidden],#cine .end .row[hidden]{display:none}
+#cine figure>canvas:first-child{display:block;width:100%;border-radius:8px}
+#cine .seal{position:absolute;animation:strike .16s cubic-bezier(.5,0,1,.6)}
+#cine figure.struck{animation:struck .22s}
+#cine .end .row{grid-area:2/1;display:flex;gap:10px;flex-wrap:wrap;justify-content:center;animation:say .4s}
+#cine .end .btn{min-width:150px;color:var(--ink)}
+#cine .end .btn.go{color:#fff}
+@keyframes card{from{transform:translateY(30px);opacity:0}}
+@keyframes strike{from{transform:scale(1.7) rotate(-9deg);opacity:0}}
+@keyframes struck{0%{transform:none}30%{transform:translateY(5px) scale(.996)}100%{transform:none}}
+@media (prefers-reduced-motion:reduce){#cine figure,#cine .seal,#cine figure.struck,#cine .end .row{animation:none}}

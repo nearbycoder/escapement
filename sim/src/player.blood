@@ -5,6 +5,9 @@ pub const IN_UP: u64 = 1
 pub const IN_DOWN: u64 = 2
 pub const IN_LEFT: u64 = 4
 pub const IN_RIGHT: u64 = 8
+/// A thumb stick or a found path steers finer than four keys: a heading in bits 8 to 15 (256ths of a turn, clockwise from north)
+/// and how hard in bits 16 to 23.
+pub const IN_HEAD: u64 = 32
 
 fn blocks(g: Game, x: f64, y: f64) -> bool {
     let tx = std.f64.floor(x).to_i64()
@@ -26,8 +29,14 @@ fn hits(g: Game, x: f64, y: f64) -> bool {
 fn step_player(mut g: Game, input: u64) {
     let ax = (if (input & IN_RIGHT) != 0 { 1.0f64 } else { 0.0 }) - (if (input & IN_LEFT) != 0 { 1.0f64 } else { 0.0 })
     let ay = (if (input & IN_DOWN) != 0 { 1.0f64 } else { 0.0 }) - (if (input & IN_UP) != 0 { 1.0f64 } else { 0.0 })
-    let len = std.f64.sqrt(ax * ax + ay * ay)
     let spd = 7.0 * (1.0 + g.bonus[S_WALK] / 100.0)
+    if (input & IN_HEAD) != 0 {
+        let a = ((input >> 8) & 255).to_f64() * 0.02454369260617026
+        ax = std.f64.sin(a)
+        ay = 0.0 - std.f64.cos(a)
+        spd = spd * ((input >> 16) & 255).to_f64() / 255.0
+    }
+    let len = std.f64.sqrt(ax * ax + ay * ay)
     let wx = if len > 0.0 { ax / len * spd } else { 0.0 }
     let wy = if len > 0.0 { ay / len * spd } else { 0.0 }
     g.vx = g.vx + (wx - g.vx) * 0.22

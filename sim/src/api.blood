@@ -521,11 +521,11 @@ fn craft_json(g: Game, mut b: std.bytes.Bytes) {
 }
 @export("es_drop") pub fn es_drop(h: u64) -> u32 { if std.hot.try_box_drop<Session>(h) { 1 } else { 0 } }
 
-/// Advances `n` ticks. `keys` is the movement bits, bit 4 is the mine button.
+/// Advances `n` ticks. `keys` is the movement bits (see player.blood), bit 4 is the mine button.
 @export("es_tick") pub fn es_tick(h: u64, n: u32, keys: u32, mx: i32, my: i32) -> u32 {
     std.hot.try_with_box_mut<Session, u32>(h) { mut s =>
         let k = keys.to_u64()
-        for _i in 0u32..n { tick(mut s.g, k & 15, (k & 16) != 0, mx.to_i64(), my.to_i64()) }
+        for _i in 0u32..n { tick(mut s.g, k, (k & 16) != 0, mx.to_i64(), my.to_i64()) }
         n
     } ?? 0
 }
@@ -648,7 +648,7 @@ fn craft_json(g: Game, mut b: std.bytes.Bytes) {
 fn turn_group(mut g: Game, i: u64, d: u64) -> u64 { g.group = g.group + 1; turn_ent(mut g, i, d, true) }
 fn uu(x: i64) -> u64 { std.num.max(x, 0).to_u64() }
 
-/// 1 place kind x y dir mode · 2 remove box · 3 undo · 4 copy box · 5 rotate clip · 6 paste x y · 7 new undo group
+/// 1 place kind x y dir mode · 2 remove box (fifth 1: same undo step) · 3 undo · 4 copy box · 5 rotate clip · 6 paste x y (third 1: same step) · 7 new undo step
 /// 10 craft recipe n · 11 cancel job · 12 queue research · 13 unqueue · 14 decode core · 15 choose alternate · 16 launch
 /// 20 recipe ent r · 21 filter ent item · 22 mode ent m · 23 clock ent pct · 24 seat jewel ent item · 25 pull jewel ent slot · 26 rotate ent
 /// 30 give ent item n · 31 take ent slot kind · 32 fill ent from pack · 33 empty ent · 34 store all in chest · 35 flush pipe
@@ -659,12 +659,12 @@ fn act(mut g: Game, op: u64, a: i64, b: i64, c: i64, d: i64, e: i64) -> u64 {
         if too_far(g, b, c) { return 0 }
         return place(mut g, Ghost { kind: uu(a), x: b, y: c, d: uu(d), recipe: 0, filter: 0, mode: uu(e), clock: 100 }, true, true)
     }
-    if op == 2 { g.group = g.group + 1; return remove_area(mut g, a, b, c, d, true) }
+    if op == 2 { if e != 1 { g.group = g.group + 1 }; return remove_area(mut g, a, b, c, d, true) }
     if op == 3 { return undo_last(mut g) }
     if op == 4 { return if g.bonus[S_BLUEPRINT] > 0.0 { copy_area(mut g, a, b, c, d) } else { 0 } }
     if op == 8 { return redo_last(mut g) }
     if op == 5 { rotate_clip(mut g); return 1 }
-    if op == 6 { g.group = g.group + 1; return paste(mut g, a, b) }
+    if op == 6 { if c != 1 { g.group = g.group + 1 }; return paste(mut g, a, b) }
     if op == 7 { g.group = g.group + 1; return 1 }
     if op == 10 { return enqueue(mut g, uu(a), std.num.clamp(uu(b), 1, 500)) }
     if op == 11 {

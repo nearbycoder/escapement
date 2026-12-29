@@ -50,6 +50,8 @@ kbd{display:inline-block;min-width:20px;padding:0 5px;border:1px solid var(--lin
 .slot.zero em{color:var(--red)}
 .slot:focus-visible{outline-offset:1px;z-index:1}
 
+#thrown{position:fixed;left:0;top:0;width:0;height:0;z-index:70;pointer-events:none;zoom:var(--size,1)}
+#thrown .ic{position:absolute;left:0;top:0;margin:-20px;filter:drop-shadow(0 4px 4px #1a232c55)}
 /* panels: one stage, one top line, one centre line. #leaving holds what is on its way out. */
 #panels,#leaving{position:fixed;inset:0;pointer-events:none;display:flex;align-items:flex-start;justify-content:center;gap:12px;padding:84px 20px 122px;z-index:60;zoom:var(--size,1)}
 #leaving{z-index:59}

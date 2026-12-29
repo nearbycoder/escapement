@@ -5,6 +5,8 @@ import { Panels } from './panels.js';
 import { Ledger } from './ledger.js';
 import { Chart } from './chart.js';
 import { Menus } from './menus.js';
+import { Figures } from './figure.js';
+import { Dials } from './dial.js';
 const TOOLS = [['pack', 'Pack', 'E'], ['tree', 'Research', 'T'], ['ledger', 'Ledger', 'P'], ['chart', 'Chart', 'M'], ['prints', 'Blueprints', 'B'], ['help', 'Help', 'H'], ['menu', 'Menu', 'Esc']];
 // The method that draws each window; the rest are called what they are named.
 const ROOM = { saves: 'saveList' }, PAUSE = ['menu', 'saves', 'alts'];
@@ -15,17 +17,18 @@ const seat = 'cubic-bezier(.3,1.6,.5,1)', MOVES = {
   ring: [[{ boxShadow: '0 0 0 3px #e3c581' }, { boxShadow: '0 0 0 7px #e3c58100' }], { duration: 260, easing: 'ease-out' }],
   shake: [[0, -4, 4, -4, 4, 0].map(x => ({ transform: `translateX(${x}px)` })), { duration: 170 }],
   stamp: [[{ transform: 'scale(1.5) rotate(-9deg)', opacity: 0 }, { transform: 'scale(.94)', opacity: 1, offset: .7 }, { transform: 'none' }], { duration: 210, easing: 'ease-in' }],
+  press: [[{ transform: 'none' }, { transform: 'scale(.96)', offset: .3 }, { transform: 'scale(1.02)', offset: .7 }, { transform: 'none' }], { duration: 260, easing: 'ease-out' }],
   seat: [[{ transform: 'translateY(-7px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 170, easing: seat }],
 };
 
 // What every panel is made from. The rest of the interface is layered on below, one file a subject.
 class Base {
   constructor(G) {
-    this.G = G; this.open = null; this.tab = 0; this.over = 0; this.feed = new Map(); this.sayT = 0; this.tree = new Tree(G, this); const t = $('tools');
+    this.G = G; this.open = null; this.tab = 0; this.over = 0; this.feed = new Map(); this.sayT = 0; this.figs = new Figures(G); this.dials = new Dials(); this.tree = new Tree(G, this); const t = $('tools');
     for (const [k, n, key] of TOOLS) { const b = el('button', '', n); b.type = 'button'; b.append(el('kbd', '', key)); b.onclick = () => this.toggle(k); b.dataset.tool = k; t.append(b); }
     $('panels').after(this.gone = Object.assign(el('div'), { id: 'leaving', inert: true })); $('panels').addEventListener('pointerdown', e => { if (e.target === $('panels')) this.closeAll(); });
     const size = () => { const v = this.size = +G.opt('size', 1) || 1; document.documentElement.style.setProperty('--size', v); }; size(); G.on('setting', e => { if (e.key === 'size') size(); });
-    $('mini').onclick = () => this.toggle('chart'); $('power').onclick = () => { this.ledTab = 1; this.show('ledger'); }; $('moon').onclick = () => this.show('ark'); $('study').onclick = () => this.toggle('tree'); this.barMake();
+    $('mini').onclick = () => this.toggle('chart'); $('power').onclick = () => { this.ledTab = 1; this.show('ledger'); }; $('moon').onclick = () => this.show('ark'); $('study').onclick = () => this.toggle('tree'); $('goal').addEventListener('click', () => this.toGoal()); G.on('first', e => this.entered(e.a)); this.barMake();
     document.addEventListener('pointerover', e => this.hover(e.target.closest?.('[data-i],[data-r],[data-tip]'))); document.addEventListener('pointermove', e => { this.cx = e.clientX; this.cy = e.clientY; if (!$('tip').hidden) this.place(); });
     document.addEventListener('pointerdown', () => { this.G.snd.wake(); }, true); addEventListener('keydown', e => this.keys(e), true);
   }
@@ -35,6 +38,12 @@ class Base {
   // Motion is off when the system or the player asks for that.
   still() { return this.G.opt('motion', true) === false || matchMedia('(prefers-reduced-motion:reduce)').matches; }
   move(e, k, o) { if (e?.isConnected && !this.still()) return e.animate(MOVES[k][0], { ...MOVES[k][1], ...o }); }
+
+  // An icon thrown from one place in a window to another, over everything. Up to five for a handful.
+  toss(i, from, to, { n = 1, delay = 0, ms = 330, done } = {}) {
+    if (this.still() || !from?.isConnected || !to?.isConnected) return done?.(); const L = this.thrown ??= document.body.appendChild(Object.assign(el('div'), { id: 'thrown' })), k = this.size, mid = e => { const b = e.getBoundingClientRect(); return [(b.left + b.width / 2) / k, (b.top + b.height / 2) / k]; }, a = mid(from), b = mid(to), lift = 30 + Math.hypot(a[0] - b[0], a[1] - b[1]) * .13, top = Math.min(a[1], b[1]) - lift;
+    for (let j = 0, m = Math.min(5, n); j < m; j++) { const e = L.appendChild(this.ic(i)), dx = (j % 3 - 1) * 7, F = []; for (let q = 0; q <= 8; q++) { const u = q / 8, v = u * u * (3 - 2 * u), w = 1 - v; F.push({ transform: `translate(${w * w * (a[0] + dx) + 2 * w * v * (a[0] + b[0]) / 2 + v * v * b[0]}px,${w * w * a[1] + 2 * w * v * top + v * v * b[1]}px) scale(${1.05 - .3 * v})` }); } e.animate(F, { duration: ms, delay: delay + j * 45, fill: 'backwards' }).onfinish = () => { e.remove(); if (j === m - 1) { this.move(to, 'bump'); done?.(); } }; }
+  }
 
   // ---- Small parts
   ic(i, c = '') { const s = el('span', 'ic ' + c); s.style.setProperty('--c', i % 16); s.style.setProperty('--r', i / 16 | 0); return s; }
@@ -81,4 +90,7 @@ class Base {
     const q = [...g.querySelectorAll('.slot')], r = a.getBoundingClientRect(), dx = { ArrowLeft: -1, ArrowRight: 1 }[e.code] || 0, dy = { ArrowUp: -1, ArrowDown: 1 }[e.code] || 0; let best = null, m = 1e9; for (const s of q) { if (s === a) continue; const b = s.getBoundingClientRect(), x = b.left - r.left, y = b.top - r.top, f = x * dx + y * dy, o = Math.abs(x * dy) + Math.abs(y * dx); if (f > 4 && f + o * 3 < m) { m = f + o * 3; best = s; } } if (best) { best.focus(); best.scrollIntoView({ block: 'nearest' }); } stop();
   }
 }
-export class UI extends Menus(Chart(Ledger(Panels(Hud(Base))))) { }
+export class UI extends Menus(Chart(Ledger(Panels(Hud(Base))))) {
+  // Dials and figures move every frame, not ten times a second. The figures' own drawing is warmed up while nobody is looking.
+  frame(t, box) { super.frame(t, box); const dt = Math.min(.1, (t - (this.ft || t)) / 1000); this.ft = t; this.dials.frame(dt); this.figs.frame(t); if (!this.warm && t > (this.warmAt ??= t + 1500) && !this.open) { this.warm = true; (window.requestIdleCallback || setTimeout)(() => this.figs.start()); } }
+}

@@ -1,227 +1,1306 @@
-/// Drills and the pumpjack.
+/// Drills and the pumpjack: everything that opens the seabed.
+/// The three drills share one idea, a screw turning over stepped rock, told by
+/// a stone well with a steam tripod, an enamel bore with a ring gear on four
+/// pillars, and a derrick over a rotary table.
 namespace bloodshot.escapement
 
-pub fn burner_drill(mut m: Model) {
-    m.plinth(1.86, 1.86, 0.14, SLAB)
-    m.ink(STONE)
-    m.lathe(at(0.0, 0.12, 0.08), [pt(0.78, 0.0), pt(0.76, 0.30), pt(0.70, 0.36), pt(0.56, 0.36), pt(0.50, 0.0)], 14)
-    m.ink(BLACK)
-    m.drum(0.0, 0.13, 0.08, 0.52, 0.05, 14)
-    // Tripod head holds the auger over the pit.
-    m.ink(RED)
-    for i in 0..3 {
-        let a = PI * 0.5 + TAU * i.to_f32() / 3.0
-        m.beam(v(0.66 * cosf(a), 0.42, 0.08 + 0.66 * sinf(a)), v(0.16 * cosf(a), 1.10, 0.08 + 0.16 * sinf(a)), 0.13, 0.13, 0.03)
+priv const MINE_ROCK: Ink = Ink { rgb: 0xC0B29A, rough: 210u8, kind: ROCK }
+priv const MINE_ROCK_LO: Ink = Ink { rgb: 0x8E8272, rough: 214u8, kind: ROCK }
+priv const MINE_ROCK_RED: Ink = Ink { rgb: 0xB5785A, rough: 212u8, kind: ROCK }
+priv const MINE_COAL: Ink = Ink { rgb: 0x26272A, rough: 120u8, kind: ROCK }
+priv const MINE_BLADE: Ink = Ink { rgb: 0xAFB8C0, metal: 215u8, rough: 70u8 }
+priv const MINE_OIL: Ink = Ink { rgb: 0x120F0E, rough: 18u8, kind: GLASS }
+
+/// Drive-belt leather without the coarse hide grain.
+priv const MINE_BELT: Ink = Ink { rgb: 0x5C3D29, rough: 150u8, kind: PAINT }
+
+priv fn mine_sg(i: u64) -> f32 { if i % 2 == 0 { -1.0 } else { 1.0 } }
+priv fn mine_deg(a: f32) -> f32 { a * PI / 180.0 }
+
+// ---------------------------------------------------------------- shared by the family
+
+/// Turned part with a stated number of sides; the far mesh takes fewer.
+priv fn Model.mine_turn(mut m: Model, xf: bloodshot.Transform3D, path: [bloodshot.Profile3D], segs: u64, bevel: f32) {
+    m.add_worn(turned(path, if m.detail > 2 { segs * 2 } else if m.near() { segs } else { maxf(6.0, segs.to_f32() * 0.42).to_u64() }, if m.near() { bevel } else { 0.0 }), xf)
+}
+/// Box with one plain chamfer, whatever its size. Far away the chamfer goes too.
+priv fn Model.mine_box(mut m: Model, xf: bloodshot.Transform3D, w: f32, h: f32, d: f32, bevel: f32) {
+    if m.near() { m.add(chamfer_box(v(w, h, d), bevel), xf) } else { m.box_at(xf, w, h, d, 0.0) }
+}
+/// Lighter wheel than `cog`: straight-sided teeth, and a plain rim far away once the teeth are fine.
+priv fn Model.mine_cog(mut m: Model, xf: bloodshot.Transform3D, rp: f32, teeth: u64, h: f32, spokes: u64, a0: f32) {
+    let step = TAU / teeth.to_f32()
+    let unit = 2.0 * rp / teeth.to_f32()
+    let ro = rp + unit * 0.9
+    let ri = rp - unit * 1.1
+    let outer: Vec<bloodshot.Point2> = []
+    if m.near() {
+        for i in 0..teeth { for q in [p2(ri, -0.345), p2(ro, -0.135), p2(ro, 0.135), p2(ri, 0.345)] { let a = a0 + (i.to_f32() + q.y) * step; outer.push(p2(q.x * cosf(a), q.x * sinf(a))) } }
+    } else if teeth <= 24 {
+        for i in 0..teeth { for q in [p2(ri, -0.3), p2(ro, -0.13), p2(ro, 0.13)] { let a = a0 + (i.to_f32() + q.y) * step; outer.push(p2(q.x * cosf(a), q.x * sinf(a))) } }
+    } else {
+        for q in round_pts(0.0, 0.0, rp, 24) { outer.push(q) }
     }
-    m.ink(ENAMEL)
-    m.lathe(at(0.0, 1.02, 0.08), [pt(0.30, 0.0), pt(0.34, 0.05), pt(0.34, 0.24), pt(0.26, 0.32), pt(0.0, 0.32)], 14)
+    let holes: Vec<Vec<bloodshot.Point2>> = []
+    let hub = rp * 0.24
+    let web = ri - maxf(unit * 1.5, rp * 0.13)
+    for s in 0..spokes {
+        let sweep = TAU / spokes.to_f32()
+        let b = a0 + s.to_f32() * sweep
+        let g1 = rp * 0.055 / web
+        let g0 = rp * 0.075 / hub
+        let raw: Vec<bloodshot.Point2> = []
+        let arcs: u64 = if m.near() { maxf(2.0, web * sweep / 0.17).to_u64() } else { 2 }
+        for i in 0..(arcs + 1) { let a = b + g1 + (sweep - 2.0 * g1) * i.to_f32() / arcs.to_f32(); raw.push(p2(web * cosf(a), web * sinf(a))) }
+        for i in 0..2 { let a = b + sweep - g0 - (sweep - 2.0 * g0) * i.to_f32(); raw.push(p2(hub * cosf(a), hub * sinf(a))) }
+        holes.push(move raw)
+    }
+    m.add_worn(plate_mesh(outer, holes, h, if m.near() && unit > 0.018 { 0.007 } else { 0.0 }, m.near(), 1), xf.compose(at(0.0, -0.5 * h, 0.0)))
+}
+/// Rolled section from `a` to `b`: a counter-clockwise outline on the axes `x` and `y`, open at the ends.
+priv fn Model.mine_section(mut m: Model, a: bloodshot.V3, b: bloodshot.V3, x: bloodshot.V3, y: bloodshot.V3, pts: [bloodshot.Point2]) {
+    let d = b.sub(a).unit()
+    let ex = x.sub(d.mul(x.dot(d))).unit()
+    let ey = y.sub(d.mul(y.dot(d))).unit()
+    let q = bloodshot.Mesh3D {}
+    for i in 0..pts.len {
+        let p = pts[i]
+        let g = pts[(i + 1) % pts.len]
+        let n = ex.mul(g.y - p.y).add(ey.mul(p.x - g.x)).unit()
+        let o = q.positions.len()
+        for e in 0..2 {
+            let base = if e == 0 { a } else { b }
+            q.vertex(base.add(ex.mul(p.x)).add(ey.mul(p.y)), n, 0.0, 0.0)
+            q.vertex(base.add(ex.mul(g.x)).add(ey.mul(g.y)), n, 0.0, 0.0)
+        }
+        oriented(mut q, o, o + 1, o + 2)
+        oriented(mut q, o + 1, o + 3, o + 2)
+    }
+    m.add_worn(q, bloodshot.Transform3D {})
+}
+/// Flat bar whose hidden back is a ridge: six triangles.
+priv fn Model.mine_flat(mut m: Model, a: bloodshot.V3, b: bloodshot.V3, out: bloodshot.V3, w: f32) {
+    m.mine_section(a, b, out.cross(b.sub(a)).unit(), out, [p2(w * 0.5, 0.0), p2(-0.5 * w, 0.0), p2(0.0, -0.45 * w)])
+}
+/// Lens in a turned collar.
+priv fn Model.mine_lens(mut m: Model, xf: bloodshot.Transform3D, r: f32, glow: Ink) {
     m.ink(BRASS)
-    m.band(at(0.0, 1.10, 0.08), 0.32, 0.37, 0.07, 14)
-    // Firebox on the south-east corner, stack on the north-east.
-    m.ink(IRON)
-    m.box(0.62, 0.13, 0.62, 0.50, 0.44, 0.50, 0.06)
-    m.ink(FIRE)
-    m.box_at(at(0.62, 0.32, 0.875), 0.26, 0.17, 0.02, 0.0)
+    m.mine_turn(xf, [pt(r * 1.42, 0.0), pt(r * 1.42, r * 0.34), pt(r * 0.98, r * 0.60)], 14, 0.006)
+    m.ink(glow)
+    if m.near() { m.mine_turn(xf, [pt(r, r * 0.36), pt(r * 0.88, r * 0.82), pt(r * 0.50, r * 1.16), pt(0.0, r * 1.28)], 12, 0.0) }
+    else { m.hold(true); m.mine_turn(xf, [pt(r * 1.1, r * 0.3), pt(0.0, r * 1.3)], 12, 0.0); m.hold(false) }
+}
+/// Small ruby in a gold ring.
+priv fn Model.mine_jewel(mut m: Model, xf: bloodshot.Transform3D, r: f32) {
+    if !m.near() { return }
+    m.ink(GOLD)
+    m.mine_turn(xf, [pt(r * 1.6, 0.0), pt(r * 1.6, r * 0.4), pt(r, r * 0.4)], 12, 0.0)
+    m.ink(RUBY)
+    m.mine_turn(xf, [pt(r * 1.02, r * 0.30), pt(r * 0.6, r * 0.62), pt(0.0, r * 0.75)], 10, 0.0)
+}
+/// Hinged door: dark seam, plate, two hinges and a brass pull.
+priv fn Model.mine_door(mut m: Model, xf: bloodshot.Transform3D, w: f32, h: f32, color: Ink) {
+    if !m.near() { return }
     m.ink(BLACK)
-    for i in 0..3 { m.box_at(at(0.53 + 0.09 * i.to_f32(), 0.32, 0.888), 0.025, 0.19, 0.02, 0.0) }
-    m.stack(0.62, 0.55, 0.60, 0.13, 0.72, IRON)
-    m.chute(-0.76, 0.52, 0.26)
-    m.spin(0.0, 0.0, 0.08, v(0.0, 1.0, 0.0), 1.6)
-    m.auger(0.0, 0.08, 0.16, 1.04, 0.32, 3.2)
+    m.box_at(xf.compose(at(0.0, 0.001, 0.0)), w + 0.022, 0.006, h + 0.022, 0.0)
+    m.ink(color)
+    m.mine_box(xf.compose(at(0.0, 0.008, 0.0)), w, 0.018, h, 0.005)
     m.ink(BRASS)
-    m.gear(at(0.0, 1.38, 0.08), 0.30, 11, 0.07, 4)
-    m.ink(IRON_HI)
-    m.boss(at(0.0, 1.43, 0.08), 0.07, 0.09)
-    m.fixed()
+    for i in 0..2 { m.box_at(xf.compose(at(w * -0.5 + 0.006, 0.016, mine_sg(i) * h * 0.30)), 0.020, 0.014, 0.050, 0.0) }
+    m.box_at(xf.compose(at(w * 0.34, 0.024, 0.0)), 0.016, 0.018, 0.075, 0.0)
+}
+/// Light guard rail: posts, two wires, no knobs.
+priv fn Model.mine_rail(mut m: Model, pts: [bloodshot.V3], h: f32, color: Ink) {
+    m.ink(color)
+    let hi: Vec<bloodshot.V3> = []
+    let mid: Vec<bloodshot.V3> = []
+    for p in pts { hi.push(p.add(v(0.0, h, 0.0))); mid.push(p.add(v(0.0, h * 0.52, 0.0))) }
+    m.hold(true)
+    m.wire(hi, 0.016)
+    m.hold(false)
+    if !m.near() { return }
+    m.wire(mid, 0.0095)
+    for p in pts { m.bar(p, p.add(v(0.0, h, 0.0)), 0.013) }
+}
+/// Motor barrel along the frame's Y: end bells and cooling ribs.
+priv fn Model.mine_motor(mut m: Model, xf: bloodshot.Transform3D, r: f32, h: f32, ribs: u64, color: Ink) {
+    m.ink(color)
+    let path: Vec<bloodshot.Profile3D> = [pt(0.0, 0.0), pt(r * 0.72, 0.0), pt(r, h * 0.12)]
+    if m.near() {
+        let y0 = h * 0.24
+        let step = h * 0.52 / ribs.to_f32()
+        for i in 0..ribs {
+            let y = y0 + step * i.to_f32()
+            path.push(pt(r, y))
+            path.push(pt(r * 0.84, y + step * 0.18))
+            path.push(pt(r * 0.84, y + step * 0.42))
+            path.push(pt(r, y + step * 0.60))
+        }
+    }
+    path.push(pt(r, h * 0.88))
+    path.push(pt(r * 0.72, h))
+    path.push(pt(0.0, h))
+    m.mine_turn(xf, path, 18, 0.0)
 }
 
-/// Tapered shaft with a helical flight.
-priv fn Model.auger(mut m: Model, x: f32, z: f32, y0: f32, y1: f32, r: f32, turns: f32) {
-    m.ink(BLUED)
-    m.tube(v(x, y0, z), v(x, y1, z), 0.05, 0.09, 8, false)
+/// The usual machine bed, cut through for a bore at (cx, cz). The pit's own wall hides the cut.
+priv fn Model.mine_bed(mut m: Model, w: f32, d: f32, h: f32, body: Ink, line: Ink, cx: f32, cz: f32, r: f32) {
+    let hole = round_pts(cx, 0.0 - cz, r * 1.09, 8)
+    m.ink(DARK)
+    m.plate(at(0.0, 0.0, 0.0), rect(w, d, 0.10, m.steps(4)), [hole.clone()], h * 0.42, 0.02)
+    m.ink(BLACK)
+    if m.near() {
+        for i in 0..2 {
+            m.box_at(at(0.0, h * 0.49, mine_sg(i) * (d * 0.5 - 0.075)), w - 0.10, h * 0.2, 0.06, 0.0)
+            m.box_at(at(mine_sg(i) * (w * 0.5 - 0.075), h * 0.49, 0.0), 0.06, h * 0.2, d - 0.10, 0.0)
+        }
+    }
+    m.ink(body)
+    m.plate(at(0.0, h * 0.54, 0.0), rect(w - 0.03, d - 0.03, 0.12, m.steps(4)), [hole.clone()], h * 0.46, 0.022)
+    if m.near() {
+        m.ink(line)
+        m.plate(at(0.0, h - 0.004, 0.0), rect(w - 0.15, d - 0.15, 0.10, 2), [rect(w - 0.19, d - 0.19, 0.085, 2)], 0.009, 0.0)
+    }
+}
+/// Thin strap round a drum: outer face, soft shoulder, top.
+priv fn Model.mine_hoop(mut m: Model, xf: bloodshot.Transform3D, r: f32, t: f32, h: f32) {
+    m.mine_turn(xf, [pt(r - 0.004, 0.0), pt(r + t, 0.0), pt(r + t, h), pt(r - 0.004, h)], if r > 0.15 { 18 } else { 14 }, 0.0)
+}
+/// Holding-down bolt on a brass washer.
+priv fn Model.mine_anchor(mut m: Model, x: f32, y: f32, z: f32, r: f32) {
+    if !m.near() { return }
+    m.ink(BRASS)
+    m.turn_soft(at(x, y - 0.003, z), [pt(r * 1.9, 0.0), pt(r * 1.8, 0.016), pt(0.0, 0.016)], 0.0)
     m.ink(STEEL)
+    m.hex(at(x, y + 0.012, z).yaw(x * 3.0 + z), r)
+}
+/// Bore through living rock: rough terraces of coloured strata going down to a crushed floor.
+priv fn Model.mine_pit(mut m: Model, x: f32, z: f32, r0: f32, y0: f32, r1: f32, y1: f32, n: u64, seed: u64) {
+    let steps: u64 = if m.near() { n } else { 2 }
+    let segs: u64 = if m.near() { maxf(15.0, r0 * 24.0).to_u64() } else { 8 }
+    let p: Vec<bloodshot.V3> = []
+    for row in 0..(2 * steps + 1) {
+        let kr = (row / 2).to_f32() / steps.to_f32()
+        let ky = ((row + 1) / 2).to_f32() / steps.to_f32()
+        let r = (r0 + (r1 - r0) * kr) * (if row % 2 == 1 { 0.965 } else { 1.0 })
+        let y = y0 + (y1 - y0) * ky
+        for j in 0..segs {
+            let a = (j.to_f32() + 0.5 * spread(seed + row, j, -0.5, 0.5)) * TAU / segs.to_f32()
+            let f = if row == 0 { 1.0 } else { 1.0 + spread(seed + row * 3, j + 7, -0.075, 0.055) }
+            let g = if row == 0 || row == 2 * steps { 0.0 } else { spread(seed + row * 5, j, -0.17, 0.17) * (y0 - y1) / steps.to_f32() }
+            p.push(v(r * f * cosf(a), y + g, r * f * sinf(a)))
+        }
+    }
+    p.push(v(0.0, y1 - 0.01, 0.0))
+    let inks = [MINE_ROCK, MINE_ROCK_LO, MINE_ROCK_RED]
+    for s in 0..(steps + 1) {
+        let q = bloodshot.Mesh3D {}
+        for row in (2 * s)..(2 * s + 2) {
+            if s == steps && row > 2 * s { continue }
+            for j in 0..segs {
+                let g = (j + 1) % segs
+                let a = p[row * segs + j]
+                let b = p[row * segs + g]
+                if s == steps { mine_facet(mut q, a, b, p[p.len() - 1]); continue }
+                let c = p[(row + 1) * segs + j]
+                let d = p[(row + 1) * segs + g]
+                if (j + row) % 2 == 0 { mine_facet(mut q, a, b, c); mine_facet(mut q, b, d, c) }
+                else { mine_facet(mut q, a, b, d); mine_facet(mut q, a, d, c) }
+            }
+        }
+        m.ink(inks[(s + seed) % 3])
+        m.add(q, at(x, 0.0, z))
+    }
+}
+/// Flat triangle that faces up and towards the axis.
+priv fn mine_facet(mut q: bloodshot.Mesh3D, a: bloodshot.V3, b: bloodshot.V3, c: bloodshot.V3) {
+    let n = b.sub(a).cross(c.sub(a))
+    if n.length() < 1.0e-7 { return }
+    let mid = a.add(b).add(c)
+    let u = if n.dot(v(-mid.x, 1.0, -mid.z)) < 0.0 { n.mul(-1.0).unit() } else { n.unit() }
+    let o = q.positions.len()
+    q.vertex(a, u, 0.0, 0.0)
+    q.vertex(b, u, 0.0, 0.0)
+    q.vertex(c, u, 0.0, 0.0)
+    oriented(mut q, o, o + 1, o + 2)
+}
+/// Screw flight about (x, z): top, bright outer edge, underside. A positive spin lifts.
+/// The radius grows from r0 to r1 over the first `taper` of the length.
+priv fn Model.mine_flight(mut m: Model, x: f32, z: f32, y0: f32, y1: f32, core: f32, r0: f32, r1: f32, taper: f32, laps: f32, a0: f32, thick: f32, lap: u64) {
     let q = bloodshot.Mesh3D {}
-    let n = (turns * (if m.detail > 1 { 48.0 } else { 13.0 })).to_u64()
-    for side in 0..2 {
-        let base = q.positions.len()
-        for i in 0..(n + 1) {
-            let t = i.to_f32() / n.to_f32()
-            let a = t * turns * TAU
-            let w = r * (0.45 + 0.55 * t)
-            let y = y0 + (y1 - y0) * 0.86 * t
-            let up: f32 = if side == 0 { 1.0 } else { -1.0 }
-            q.vertex(v(x + 0.05 * cosf(a), y + 0.012 * up, z + 0.05 * sinf(a)), v(0.0, up, 0.0), 0.0, 0.0)
-            q.vertex(v(x + w * cosf(a), y + 0.012 * up, z + w * sinf(a)), v(0.35 * cosf(a), up, 0.35 * sinf(a)).unit(), 0.0, 0.0)
-            if i > 0 {
-                let o = base + (i - 1) * 2
-                oriented(mut q, o, o + 1, o + 2)
-                oriented(mut q, o + 1, o + 3, o + 2)
+    let n = (laps * (if m.detail > 2 { 48.0 } else if m.near() { lap.to_f32() } else { 8.0 }) + 0.5).to_u64()
+    let rise = (y1 - y0) / (laps * TAU)
+    for i in 0..(n + 1) {
+        let k = i.to_f32() / n.to_f32()
+        let a = a0 + k * laps * TAU
+        let r = r0 + (r1 - r0) * minf(1.0, k / taper)
+        let y = y0 + (y1 - y0) * k
+        let c = cosf(a)
+        let s = sinf(a)
+        let hi = v(rise * s, r, 0.0 - rise * c).unit()
+        let lo = hi.mul(-1.0)
+        let d = v(c, 0.0, s)
+        let up = v(0.0, thick * 0.5, 0.0)
+        let e = d.mul(r).add(v(0.0, y, 0.0))
+        let w = d.mul(core).add(v(0.0, y, 0.0))
+        q.vertex(w.add(up), hi, 0.0, 0.0)
+        q.vertex(e.add(up), hi, 0.0, 0.6)
+        q.vertex(e.add(up), d, 0.0, 1.0)
+        q.vertex(e.sub(up), d, 0.0, 1.0)
+        q.vertex(e.sub(up), lo, 0.0, 0.0)
+        q.vertex(w.sub(up), lo, 0.0, 0.0)
+        if i > 0 {
+            let o = (i - 1) * 6
+            for e in 0..3 {
+                let b = o + e * 2
+                oriented(mut q, b, b + 1, b + 6)
+                oriented(mut q, b + 1, b + 7, b + 6)
             }
         }
     }
-    m.add(q, bloodshot.Transform3D {})
+    // Close the two ends.
+    for e in 0..2 {
+        let o = if e == 0 { 0 } else { n * 6 }
+        let g = a0 + (if e == 0 { 0.0 } else { laps * TAU })
+        let f: f32 = if e == 0 { 1.0 } else { -1.0 }
+        let d = v(sinf(g) * f, 0.0, 0.0 - cosf(g) * f)
+        let b = q.positions.len()
+        for k in [0u64, 1u64, 4u64, 5u64] { let at = q.positions[o + k]; q.vertex(at, d, 0.0, 0.5) }
+        oriented(mut q, b, b + 1, b + 2)
+        oriented(mut q, b, b + 2, b + 3)
+    }
+    m.add_worn(q, at(x, 0.0, z))
+}
+/// Broken stone: a flat-faced nugget.
+priv fn Model.mine_chip(mut m: Model, x: f32, y: f32, z: f32, r: f32, seed: u64) {
+    if !m.near() { return }
+    m.rock(at(x, y, z).yaw(seed.to_f32() * 1.7).pitch(seed.to_f32() * 0.9), v(r * spread(seed, 1, 0.8, 1.25), r * spread(seed, 2, 0.6, 0.95), r * spread(seed, 3, 0.8, 1.2)), seed, 0.30, 0u32)
+}
+/// Cast web of thickness `t` standing in the vertical plane through (x, z) along direction `a`.
+/// The outline is (distance, height). Both faces have soft rims.
+priv fn Model.mine_web(mut m: Model, x: f32, z: f32, a: f32, t: f32, pts: [bloodshot.Point2], holes: [Vec<bloodshot.Point2>], bevel: f32) {
+    let d = v(0.0 - sinf(a), 0.0, cosf(a))
+    if !m.near() { m.plate(wall(x - d.x * t * 0.5, 0.0, z - d.z * t * 0.5, d), pts, NO_HOLES, t, 0.0); return }
+    m.plate(wall(x, 0.0, z, d), pts, holes, t * 0.5, bevel)
+    let back: Vec<bloodshot.Point2> = []
+    for q in pts { back.push(p2(0.0 - q.x, q.y)) }
+    let hb: Vec<Vec<bloodshot.Point2>> = []
+    for h in holes {
+        let k: Vec<bloodshot.Point2> = []
+        for q in h { k.push(p2(0.0 - q.x, q.y)) }
+        hb.push(move k)
+    }
+    m.plate(wall(x, 0.0, z, d.mul(-1.0)), back, hb, t * 0.5, bevel)
+}
+/// Open spoil trough leaving at -Z: cheeks, sloping bed, brass lip, and a slide of broken stone.
+priv fn Model.mine_trough(mut m: Model, z0: f32, y0: f32, z1: f32, y1: f32, w: f32, foot: f32, body: Ink, chips: u64, size: f32) {
+    let t: f32 = if w > 0.8 { 0.06 } else { 0.045 }
+    let rim: f32 = if w > 0.8 { 0.16 } else { 0.11 }
+    let h = w * 0.5
+    m.ink(body)
+    for i in 0..2 {
+        m.mine_web(mine_sg(i) * (h - t * 0.5), 0.0, PI * 0.5, t, [p2(z0, foot), p2(z0, y0 + rim), p2(z0 + (z1 - z0) * 0.35, y0 + (y1 - y0) * 0.35 + rim), p2(z1, y1 + rim * 0.75), p2(z1, foot)], NO_HOLES, 0.010)
+    }
+    m.ink(IRON_HI)
+    m.hold(true)
+    m.beam(v(0.0, y0, z0), v(0.0, y1, z1 + 0.01), w - 2.0 * t + 0.01, 0.025, 0.0)
+    m.hold(false)
+    m.ink(BLACK)
+    m.box_at(at(0.0, (foot + y1) * 0.5 - 0.01, z1 + 0.06), w - 2.0 * t, y1 - foot, 0.02, 0.0)
+    m.ink(BRASS)
+    m.box_at(at(0.0, y1 + 0.004, z1 + 0.012), w - 2.0 * t + 0.004, 0.036, 0.045, 0.010)
+    if m.near() {
+        for i in 0..2 {
+            let x = mine_sg(i) * h
+            m.ink(BRASS)
+            for k in 0..3 { m.rivet(wall(x, foot + 0.05, z0 + (z1 - z0) * (0.2 + 0.3 * k.to_f32()), v(mine_sg(i), 0.0, 0.0)), 0.017) }
+        }
+        let inks = [MINE_ROCK, MINE_ROCK_LO, MINE_ROCK_RED]
+        for k in 0..chips {
+            let u = (k.to_f32() + spread(k, 91, 0.0, 0.9)) / chips.to_f32()
+            let r = size * spread(k, 92, 0.7, 1.15)
+            m.ink(inks[k % 3])
+            m.mine_chip((chance(k, 93) - 0.5) * (w - 2.0 * t - 2.4 * r), y0 + (y1 - y0) * u * 0.96 + r * 0.55, z0 + (z1 - z0) * u * 0.94, r, k + 11)
+        }
+    }
 }
 
-pub fn drill(mut m: Model) {
-    m.plinth(2.86, 2.86, 0.16, IRON)
-    // Enamel horseshoe around an open bore.
-    m.ink(ENAMEL)
-    m.lathe(at(0.0, 0.14, 0.0), [pt(1.24, 0.0), pt(1.24, 0.42), pt(1.16, 0.52), pt(0.92, 0.52), pt(0.84, 0.44), pt(0.84, 0.0)], 24)
-    m.ink(BRASS)
-    m.band(at(0.0, 0.30, 0.0), 1.2, 1.28, 0.09, 24)
+/// Riveted stack with a flared, sooty crown.
+priv fn Model.mine_stack(mut m: Model, x: f32, y: f32, z: f32, r: f32, h: f32, body: Ink) {
+    m.ink(body)
+    m.mine_turn(at(x, y, z), [pt(r * 1.30, 0.0), pt(r * 1.02, 0.04), pt(r * 0.90, h * 0.80), pt(r * 1.22, h * 0.95), pt(r * 1.22, h), pt(r * 1.02, h), pt(r * 0.80, h * 0.84)], 16, 0.006)
     m.ink(BLACK)
-    m.drum(0.0, 0.15, 0.0, 0.86, 0.04, 20)
-    // Four blued pillars carry the head frame.
-    for i in 0..4 {
-        let a = PI * 0.25 + PI * 0.5 * i.to_f32()
-        m.ink(BLUED)
-        m.beam(v(1.04 * cosf(a), 0.6, 1.04 * sinf(a)), v(0.62 * cosf(a), 1.42, 0.62 * sinf(a)), 0.17, 0.17, 0.035)
-        m.ink(BRASS)
-        m.puck(at(1.04 * cosf(a), 0.68, 1.04 * sinf(a)), 0.15, 0.10, 8)
-    }
+    m.mine_turn(at(x, y, z), [pt(r * 0.84, h * 0.86), pt(0.0, h * 0.85)], 12, 0.0)
+    m.ink(BRASS)
+    m.mine_hoop(at(x, y + h * 0.36, z), r * 0.97, 0.013, 0.036)
+    m.mine_hoop(at(x, y + h * 0.70, z), r * 0.92, 0.013, 0.036)
+}
+/// Turned frame pillar, blued between brass ends, with a watchmaker's screw on top.
+priv fn Model.mine_pillar(mut m: Model, x: f32, y: f32, z: f32, r: f32, h: f32) {
+    m.ink(BRASS)
+    m.turn_soft(at(x, y, z), [pt(r * 1.75, 0.0), pt(r * 1.75, r * 0.45), pt(r * 1.2, r * 0.9)], 0.007)
+    m.turn_soft(at(x, y + h - r * 0.95, z), [pt(r * 0.95, 0.0), pt(r * 1.45, r * 0.3), pt(r * 1.45, r * 0.95)], 0.007)
+    m.ink(BLUED)
+    m.hold(true)
+    m.turn_soft(at(x, y, z), [pt(r * 1.2, r * 0.85), pt(r * 0.90, r * 1.7), pt(r * 0.98, h * 0.45), pt(r * 0.78, h - r * 1.6), pt(r * 1.0, h - r * 0.8)], 0.0)
+    m.hold(false)
+}
+
+/// Enamel switch cabinet with a navy lid, a door and a vent; `a` turns its face from south.
+priv fn Model.mine_cabinet(mut m: Model, x: f32, y: f32, z: f32, a: f32, w: f32, h: f32, d: f32) {
+    let f = at(x, y, z).yaw(a)
     m.ink(ENAMEL)
-    m.lathe(at(0.0, 1.36, 0.0), [pt(0.60, 0.0), pt(0.74, 0.05), pt(0.74, 0.17), pt(0.66, 0.24), pt(0.0, 0.24)], 20)
-    m.ink(RED)
-    m.box(0.0, 1.18, 0.88, 0.44, 0.44, 0.50, 0.07)
+    m.mine_box(f.compose(at(0.0, h * 0.5, 0.0)), w, h, d, 0.018)
+    m.ink(NAVY)
+    m.mine_box(f.compose(at(0.0, h + 0.012, 0.0)), w + 0.04, 0.034, d + 0.04, 0.010)
+    if !m.near() { return }
+    for i in 0..2 {
+        // Door towards the walkway, vent on the other face.
+        let q = f.compose(bloodshot.Transform3D {}.yaw(PI * i.to_f32())).compose(south(0.0, h * 0.52, d * 0.5))
+        if i == 0 {
+            m.mine_door(q, w * 0.76, h * 0.74, ENAMEL_LO)
+        } else {
+            m.louvres(q, w * 0.62, h * 0.44, 5, IRON_HI)
+        }
+    }
+}
+/// Rolled section between two points; `side` says which way its width `w` lies.
+priv fn Model.mine_strut(mut m: Model, a: bloodshot.V3, b: bloodshot.V3, side: bloodshot.V3, w: f32, h: f32, bevel: f32) {
+    let d = b.sub(a).unit()
+    let x = side.sub(d.mul(side.dot(d))).unit()
+    m.box_at(bloodshot.Transform3D { x, y: d.cross(x), z: d, origin: a.add(b).mul(0.5) }, w, h, b.sub(a).length(), bevel)
+}
+
+// ---------------------------------------------------------------- burner drill
+
+/// Well-curb of cut stone, a red cast tripod, and a tiny steam engine on top whose
+/// crank turns the wheel that turns the screw.
+pub fn burner_drill(mut m: Model) {
+    let cx: f32 = -0.10
+    let cz: f32 = -0.04
+    m.mine_bed(1.86, 1.86, 0.14, SLAB, BRASS_LO, cx, cz, 0.47)
+    for q in [p2(-0.79, -0.79), p2(0.79, -0.79)] { m.mine_anchor(q.x, 0.14, q.y, 0.036) }
+    m.mine_pit(cx, cz, 0.465, 0.27, 0.17, 0.03, 3, 5)
+    // Curb: voussoirs with real joints, open to the north for the spoil.
+    let gap = mine_deg(25.0)
+    let from = PI * 1.5 + gap
+    let span = TAU - 2.0 * gap
+    let n: u64 = if m.near() { 11 } else { 1 }
+    for i in 0..n {
+        let a = from + span * i.to_f32() / n.to_f32()
+        let b = a + span / n.to_f32() - (if m.near() { 0.018 } else { 0.0 })
+        let sub: u64 = if m.near() { 2 } else { 10 }
+        let out: Vec<bloodshot.Point2> = []
+        let ro = 0.675 + (if m.near() { spread(i, 3, -0.012, 0.012) } else { 0.0 })
+        for k in 0..(sub + 1) { let g = a + (b - a) * k.to_f32() / sub.to_f32(); out.push(p2(ro * cosf(g), 0.0 - ro * sinf(g))) }
+        for k in 0..(sub + 1) { let g = b + (a - b) * k.to_f32() / sub.to_f32(); out.push(p2(0.455 * cosf(g), 0.0 - 0.455 * sinf(g))) }
+        m.ink(if i % 3 == 1 { CONCRETE } else { STONE })
+        m.plate(at(cx, 0.135, cz), out, NO_HOLES, 0.215 + (if m.near() { spread(i, 4, 0.0, 0.016) } else { 0.0 }), 0.020)
+    }
+    if m.near() {
+        m.ink(IRON)
+        let mids: Vec<bloodshot.V3> = []
+        let outs: Vec<bloodshot.V3> = []
+        for k in 0..19 { let g = from + span * k.to_f32() / 18.0; mids.push(v(cx, 0.0, cz)); outs.push(v(cosf(g), 0.0, sinf(g))) }
+        m.add_worn(swept([pt(0.70, 0.205), pt(0.70, 0.260), pt(0.67, 0.260)], mids, outs, 0.0), bloodshot.Transform3D {})
+    }
+    m.mine_trough(-0.44, 0.27, -0.925, 0.20, 0.52, 0.10, IRON, 9, 0.066)
+    // Tripod: three cast legs and an enamel gear case.
+    for i in 0..3 {
+        let a = mine_deg(120.0 * i.to_f32())
+        let c = cosf(a)
+        let s = sinf(a)
+        m.ink(RED)
+        m.mine_web(cx, cz, a, 0.078, [p2(0.47, 0.35), p2(0.70, 0.35), p2(0.70, 0.395), p2(0.625, 0.425), p2(0.585, 0.52), p2(0.555, 0.65), p2(0.50, 0.80), p2(0.41, 0.94), p2(0.31, 1.04), p2(0.20, 1.10), p2(0.20, 0.95), p2(0.31, 0.88), p2(0.40, 0.76), p2(0.455, 0.62), p2(0.485, 0.50), p2(0.50, 0.42), p2(0.47, 0.395)], NO_HOLES, 0.008)
+        if m.near() {
+            m.ink(IRON)
+            m.box_at(at(cx + 0.60 * c, 0.366, cz + 0.60 * s).yaw(0.0 - a), 0.205, 0.028, 0.19, 0.008)
+            m.ink(STEEL)
+            for k in 0..2 { m.hex(at(cx + 0.60 * c - mine_sg(k) * 0.066 * s, 0.379, cz + 0.60 * s + mine_sg(k) * 0.066 * c), 0.0215) }
+        }
+    }
+    m.ink(NAVY)
+    m.mine_turn(at(cx, 0.95, cz), [pt(0.14, 0.0), pt(0.215, 0.02), pt(0.235, 0.06), pt(0.235, 0.18)], 16, 0.0)
     m.ink(BRASS)
-    m.puck(lay_z(0.0, 1.40, 1.15), 0.15, 0.07, 10)
-    m.dial(at(-0.98, 0.65, 0.98).pitch(0.0), 0.15, ENAMEL, 12, 4)
-    m.ink(AMBER)
-    m.dome(at(0.98, 0.16, 0.98), 0.10, 0.18, 8, 0.0)
-    m.chute(-1.26, 0.72, 0.34)
+    m.mine_hoop(at(cx, 1.015, cz), 0.235, 0.013, 0.030)
+    // Everything that runs lies on one enamel bridge, propped at its far end.
+    m.ink(ENAMEL)
+    m.plate(at(cx, 1.128, cz), link_pts(0.0, 0.0, 0.235, 0.76, 0.0, 0.095, m.steps(6)), NO_HOLES, 0.036, 0.012)
+    m.ink(IRON)
+    m.mine_turn(at(cx + 0.76, 0.135, cz), [pt(0.075, 0.0), pt(0.075, 0.025), pt(0.036, 0.045), pt(0.030, 0.10), pt(0.030, 0.90), pt(0.060, 0.998)], 10, 0.0)
+    // Cylinder on a saddle, with its steam chest, gland and end covers.
+    let ay = 1.305f32
+    m.ink(GUN)
+    m.box_at(at(cx + 0.69, 1.195, cz), 0.19, 0.075, 0.12, 0.012)
+    m.ink(BLUED)
+    m.mine_turn(lay_x(cx + 0.59, ay, cz), [pt(0.077, 0.0), pt(0.077, 0.21)], 12, 0.0)
+    m.ink(BRASS)
+    for i in 0..2 { m.mine_turn(lay_x(cx + 0.572 + 0.213 * i.to_f32(), ay, cz), [pt(0.0, 0.0), pt(0.092, 0.0), pt(0.092, 0.028), pt(0.0, 0.028)], 12, 0.0) }
+    if m.near() {
+        m.mine_turn(lay_x(cx + 0.532, ay, cz), [pt(0.0, 0.0), pt(0.034, 0.0), pt(0.034, 0.042)], 8, 0.0)
+        m.ink(STEEL)
+        m.studs(lay_x(cx + 0.813, ay, cz), 0.070, 5, 0.012)
+        m.hex(at(cx + 0.69, ay + 0.074, cz), 0.020)
+    }
+    m.ink(IRON)
+    m.box_at(at(cx + 0.69, ay + 0.012, cz + 0.098), 0.15, 0.085, 0.060, 0.012)
+    // Firebox with a kelp-lagged boiler over it.
+    let bx = 0.62f32
+    let bz = 0.62f32
+    m.ink(GUN)
+    m.mine_turn(at(bx, 0.135, bz), [pt(0.215, 0.0), pt(0.215, 0.035), pt(0.185, 0.055), pt(0.215, 0.13), pt(0.228, 0.20), pt(0.215, 0.28), pt(0.180, 0.335)], 16, 0.0)
+    m.mine_box(at(bx, 0.315, bz + 0.17), 0.33, 0.25, 0.15, 0.025)
+    m.mine_grate(south(bx, 0.315, bz + 0.245), 0.23, 0.155)
+    m.ink(KELP_HI)
+    m.prism(at(bx, 0.455, bz), [pt(0.188, 0.0), pt(0.188, 0.31)], if m.near() { 16 } else { 8 })
+    m.ink(BRASS)
+    for i in 0..2 { m.mine_hoop(at(bx, 0.485 + 0.205 * i.to_f32(), bz), 0.188, 0.010, 0.032) }
+    m.ink(GUN)
+    m.mine_turn(at(bx, 0.755, bz), [pt(0.198, 0.0), pt(0.198, 0.026), pt(0.165, 0.055), pt(0.115, 0.085), pt(0.0, 0.085)], 16, 0.0)
+    m.mine_stack(bx, 0.825, bz, 0.092, 0.475, IRON)
+    m.gauge(south(bx, 0.622, bz + 0.182).pitch(-0.35), 0.058, turns(19.0))
     m.ink(COPPER)
-    m.pipe([v(-1.2, 0.16, -0.2), v(-1.2, 0.95, -0.2), v(-0.5, 1.45, -0.1)], 0.07, 0.25, 8)
-    m.spin(0.0, 0.0, 0.0, v(0.0, 1.0, 0.0), 1.2)
-    m.auger(0.0, 0.0, 0.18, 1.40, 0.66, 2.6)
+    let port = v(cx + 0.69, ay + 0.012, cz + 0.125)
+    m.hold(true)
+    m.tubing([v(bx - 0.03, 0.79, bz - 0.13), v(bx - 0.03, ay + 0.012, bz - 0.15), port], 0.026, 0.13)
+    m.hold(false)
+    m.flanged(port.add(v(0.0, 0.0, 0.02)), v(0.0, 0.0, 1.0), 0.026, BRASS)
+    // Coal in a strapped kelp box.
+    let kx: f32 = -0.665
+    let kz = 0.665f32
+    m.ink(KELP)
+    for i in 0..2 {
+        m.box_at(at(kx + mine_sg(i) * 0.145, 0.215, kz), 0.030, 0.155, 0.32, 0.006)
+        m.box_at(at(kx, 0.215, kz + mine_sg(i) * 0.145), 0.262, 0.155, 0.030, 0.006)
+    }
+    m.ink(MINE_COAL)
+    m.box_at(at(kx, 0.20, kz), 0.262, 0.10, 0.262, 0.0)
+    if m.near() {
+        for i in 0..7 { m.mine_chip(kx + spread(i, 51, -0.09, 0.09), 0.262 + 0.02 * chance(i, 53), kz + spread(i, 52, -0.09, 0.09), 0.058, i + 60) }
+        m.ink(IRON_HI)
+        for i in 0..4 { m.box_at(at(kx + mine_sg(i) * 0.150, 0.217, kz + (if i < 2 { -1.0 } else { 1.0 }) * 0.150), 0.036, 0.162, 0.036, 0.0) }
+    }
+    // Screw and wheel.
+    let big: u64 = 24
+    let small: u64 = 8
+    let rp = 0.315f32
+    let px = cx + rp * 4.0 / 3.0
+    m.spin(cx, 0.0, cz, v(0.0, 1.0, 0.0), turns(12.0))
+    m.ink(BLUED)
+    m.mine_turn(at(cx, 0.0, cz), [pt(0.0, 0.03), pt(0.032, 0.10), pt(0.048, 0.16), pt(0.048, 0.95)], 8, 0.0)
+    m.ink(MINE_BLADE)
+    m.mine_flight(cx, cz, 0.055, 0.83, 0.045, 0.10, 0.290, 0.38, 2.6, 0.4, 0.024, 16)
     m.ink(BRASS)
-    m.gear(at(0.0, 1.68, 0.0), 0.62, 18, 0.10, 5)
+    m.mine_cog(at(cx, 1.222, cz), rp, big, 0.052, 5, 0.0)
+    m.ink(GUN)
+    m.turn_soft(at(cx, 1.16, cz), [pt(0.09, 0.0), pt(0.075, 0.03)], 0.0)
     m.ink(RED)
-    m.boss(at(0.0, 1.74, 0.0), 0.13, 0.12)
-    m.spin(0.0, 0.0, 0.80, v(0.0, 1.0, 0.0), -3.72)
+    m.mine_turn(at(cx, 1.246, cz), [pt(0.066, 0.0), pt(0.066, 0.030), pt(0.0, 0.054)], 12, 0.0)
     m.ink(STEEL)
-    m.gear(at(0.0, 1.68, 0.80), 0.215, 6, 0.12, 0)
+    m.hex(at(cx, 1.296, cz), 0.026)
+    // Pinion, crank disc and pin; the slotted yoke takes the pin's sideways half.
+    let fast = turns(-36.0)
+    let throw_ = 0.066f32
+    m.spin(px, 0.0, cz, v(0.0, 1.0, 0.0), fast)
+    m.ink(STEEL)
+    m.mine_cog(at(px, 1.222, cz), rp / 3.0, small, 0.062, 0, meshed(big, 0.0, small, 0.0))
+    m.ink(GUN)
+    m.mine_turn(at(px, 1.250, cz), [pt(0.092, 0.0), pt(0.092, 0.022), pt(0.0, 0.022)], 12, 0.0)
+    m.ink(BRASS)
+    m.pin(v(px, 1.268, cz + throw_), v(px, 1.340, cz + throw_), 0.018)
+    let _ = m.moving(.Bob { axis: v(1.0, 0.0, 0.0), rate: fast, amp: throw_ })
+    m.ink(IRON_HI)
+    if m.near() {
+        m.plate(at(px, 1.288, cz), rect(0.085, 0.235, 0.025, 2), [rect(0.040, 0.180, 0.0, 1)], 0.030, 0.006)
+    } else { m.hold(true); m.box_at(at(px, 1.303, cz), 0.085, 0.03, 0.235, 0.0) }
+    m.ink(STEEL)
+    m.bar(v(px + 0.036, 1.303, cz), v(cx + 0.60, 1.303, cz), 0.014)
+    m.hold(false)
     m.fixed()
 }
-
-pub fn deep_drill(mut m: Model) {
-    m.plinth(4.84, 4.84, 0.20, IRON)
-    m.ink(ENAMEL)
-    m.prism(at(0.0, 0.18, 0.0).yaw(PI / 8.0), [pt(2.06, 0.0), pt(2.06, 0.46), pt(1.92, 0.60), pt(1.36, 0.60), pt(1.24, 0.48), pt(1.24, 0.0)], 8)
-    m.ink(BRASS)
-    m.prism(at(0.0, 0.42, 0.0).yaw(PI / 8.0), [pt(2.11, 0.0), pt(2.11, 0.12), pt(2.0, 0.12)], 8)
+/// Open grate: a bright bed of fire that stands proud between bars, so it shows from above.
+priv fn Model.mine_grate(mut m: Model, xf: bloodshot.Transform3D, w: f32, d: f32) {
+    m.ink(FIRE)
+    m.box_at(xf.compose(at(0.0, 0.004, 0.0)), w, 0.030, d, 0.0)
+    if !m.near() { return }
+    m.ink(IRON_HI)
+    m.box_at(xf.compose(at(0.0, 0.010, 0.0 - d * 0.5 - 0.012)), w + 0.06, 0.036, 0.026, 0.006)
+    m.box_at(xf.compose(at(0.0, 0.016, d * 0.5 + 0.012)), w + 0.06, 0.050, 0.026, 0.006)
     m.ink(BLACK)
-    m.drum(0.0, 0.19, 0.0, 1.30, 0.04, 20)
-    // Derrick.
+    for i in 0..5 { m.box_at(xf.compose(at((i.to_f32() - 2.0) * w * 0.25, 0.016, 0.0)), 0.016, 0.020, d + 0.01, 0.0) }
+    m.ink(BRASS)
+    m.orb(xf.compose(at(w * 0.5 + 0.03, 0.03, 0.0)), 0.018)
+}
+
+// ---------------------------------------------------------------- drill
+
+/// An enamel bore with a scale round its lip. Four pillars carry a blued bridge, and on
+/// it a ring gear as wide as the hole turns the screw; a red motor in the corner drives it.
+pub fn drill(mut m: Model) {
+    let up = v(0.0, 1.0, 0.0)
+    m.mine_bed(2.86, 2.86, 0.16, SLAB, BRASS, 0.0, 0.0, 0.90)
+    for i in 0..4 { m.mine_anchor(mine_sg(i) * 1.275, 0.16, (if i < 2 { -1.0 } else { 1.0 }) * 0.68, 0.036) }
+    for i in 0..2 { m.mine_anchor(mine_sg(i) * 0.68, 0.16, 1.275, 0.036) }
+    m.mine_pit(0.0, 0.0, 0.89, 0.42, 0.26, 0.03, 4, 21)
+    // Collar, open to the north.
+    let gap = mine_deg(25.5)
+    let from = PI * 1.5 + gap
+    let span = TAU - 2.0 * gap
+    let n: u64 = if m.near() { 34 } else { 11 }
+    let mids: Vec<bloodshot.V3> = []
+    let outs: Vec<bloodshot.V3> = []
+    for k in 0..(n + 1) { let g = from + span * k.to_f32() / n.to_f32(); mids.push(v(0.0, 0.0, 0.0)); outs.push(v(cosf(g), 0.0, sinf(g))) }
+    let flat = bloodshot.Transform3D {}
+    m.ink(ENAMEL)
+    m.add_worn(swept(if m.near() { [pt(1.24, 0.15), pt(1.24, 0.42), pt(1.17, 0.54), pt(0.95, 0.54), pt(0.875, 0.48), pt(0.875, 0.30)] } else { [pt(1.24, 0.15), pt(1.24, 0.42), pt(1.17, 0.54), pt(0.95, 0.54), pt(0.875, 0.48), pt(0.875, 0.30)] }, mids, outs, if m.near() { 0.016 } else { 0.0 }), flat)
+    m.ink(BRASS)
+    m.add_worn(swept([pt(1.238, 0.215), pt(1.262, 0.215), pt(1.262, 0.275), pt(1.238, 0.275)], mids, outs, if m.near() { 0.006 } else { 0.0 }), flat)
+    for i in 0..2 {
+        // Brass posts finish the cut ends of the collar.
+        let g = from + span * i.to_f32() + mine_sg(i) * 0.020
+        m.ink(BRASS)
+        m.box_at(at(1.058 * cosf(g), 0.355, 1.058 * sinf(g)).yaw(0.0 - g), 0.43, 0.42, 0.055, 0.014)
+    }
+    if m.near() {
+        m.ink(BLUED)
+        for k in 0..60 {
+            let g = TAU * k.to_f32() / 60.0
+            if sinf(g) < -0.88 { continue }
+            let big = k % 5 == 0
+            m.mark(at(0.0, 0.540, 0.0).yaw(0.0 - g), if big { 1.005 } else { 0.992 }, 0.0, if big { 0.085 } else { 0.055 }, if big { 0.020 } else { 0.010 }, 0.0)
+        }
+        m.name_plate(south(0.0, 0.350, 1.236), 0.30, 0.105)
+    }
+    m.mine_trough(-0.80, 0.44, -1.415, 0.30, 0.72, 0.12, IRON, 17, 0.080)
+    // Pillars, and the motor as the fourth.
+    let k = 1.0 / std.f32.sqrt(2.0)
+    let top = 1.27f32
+    for q in [p2(-1.0, -1.0), p2(-1.0, 1.0), p2(1.0, 1.0)] {
+        m.mine_pillar(q.x * k, 0.54, q.y * k, 0.066, top - 0.54)
+        m.ink(STEEL)
+        m.screw(at(q.x * k, top + 0.052, q.y * k), 0.062, q.x + q.y * 0.4)
+    }
+    // Star bridge with the main bearing at its middle.
+    let star: Vec<bloodshot.Point2> = []
+    let cap = m.steps(5)
     for i in 0..4 {
+        let a = PI * 0.25 + PI * 0.5 * i.to_f32()
+        for j in 0..(cap + 1) { let b = a - PI * 0.5 + PI * j.to_f32() / cap.to_f32(); star.push(p2(cosf(a) + 0.115 * cosf(b), sinf(a) + 0.115 * sinf(b))) }
+        for j in 0..3 { let b = a + mine_deg(17.0 + 28.0 * j.to_f32()); let r: f32 = if j == 1 { 0.225 } else { 0.300 }; star.push(p2(r * cosf(b), r * sinf(b))) }
+    }
+    m.ink(BLUED)
+    m.plate(at(0.0, top, 0.0), star, NO_HOLES, 0.055, 0.012)
+    m.ink(BRASS)
+    m.turn_soft(at(0.0, top - 0.10, 0.0), [pt(0.09, 0.0), pt(0.15, 0.03), pt(0.15, 0.10)], 0.0)
+    m.turn_soft(at(0.0, top + 0.050, 0.0), [pt(0.17, 0.0), pt(0.17, 0.020), pt(0.13, 0.040)], 0.006)
+    // Motor.
+    let mx = k
+    let mz = 0.0 - k
+    m.ink(GUN)
+    m.turn_soft(at(mx, 0.54, mz), [pt(0.215, 0.0), pt(0.215, 0.035), pt(0.165, 0.06)], 0.008)
+    m.ink(RED)
+    if m.near() { m.turn_soft(at(mx, 0.60, mz), [pt(0.165, 0.0), pt(0.165, 0.05), pt(0.185, 0.06), pt(0.185, 0.10)], 0.006); m.fins(at(mx, 0.70, mz), 0.150, 0.187, 7, 0.048); m.turn_soft(at(mx, 1.03, mz), [pt(0.187, 0.0), pt(0.187, 0.08), pt(0.13, 0.16), pt(0.0, 0.16)], 0.010) }
+    else { m.turn_soft(at(mx, 0.60, mz), [pt(0.185, 0.0), pt(0.185, 0.52), pt(0.13, 0.60), pt(0.0, 0.60)], 0.0) }
+    m.ink(BRASS)
+    m.mine_hoop(at(mx, 1.055, mz), 0.186, 0.014, 0.034)
+    m.turn_soft(at(mx, 1.17, mz), [pt(0.10, 0.0), pt(0.10, 0.10)], 0.0)
+    if m.near() {
+        m.ink(IRON_HI)
+        m.studs(at(mx, 0.575, mz), 0.190, 6, 0.018)
+        m.ink(GUN)
+        m.box_at(at(mx + 0.145, 0.80, mz - 0.145).yaw(PI * 0.25), 0.11, 0.16, 0.15, 0.012)
+    }
+    // Switch cabinet in the north-east corner feeds it.
+    m.mine_cabinet(1.15, 0.155, -1.15, PI * 0.25, 0.36, 0.50, 0.22)
+    m.conduit([v(1.10, 0.66, -1.10), v(1.03, 0.86, -1.03), v(0.90, 0.86, -0.90)], 0.024, IRON_HI)
+    // Lamp to the south-east, gauge to the south-west, oil to the north-west.
+    m.ink(GUN)
+    m.turn_soft(at(1.09, 0.155, 1.09), [pt(0.15, 0.0), pt(0.15, 0.03), pt(0.085, 0.055), pt(0.075, 0.13), pt(0.10, 0.16)], 0.006)
+    m.mine_lens(at(1.09, 0.305, 1.09), 0.095, AMBER)
+    m.ink(GUN)
+    m.turn_soft(at(-1.08, 0.155, 1.08), [pt(0.13, 0.0), pt(0.13, 0.03), pt(0.050, 0.055), pt(0.045, 0.22)], 0.006)
+    m.gauge(at(-1.08, 0.36, 1.08).pitch(0.50), 0.145, turns(23.0))
+    m.ink(BRASS)
+    m.turn_soft(at(-1.13, 0.155, -1.13), [pt(0.14, 0.0), pt(0.14, 0.05), pt(0.11, 0.06)], 0.006)
+    m.ink(SEAGLASS)
+    m.turn_soft(at(-1.13, 0.21, -1.13), [pt(0.108, 0.0), pt(0.108, 0.19)], 0.0)
+    m.ink(BRASS)
+    m.turn_soft(at(-1.13, 0.395, -1.13), [pt(0.11, 0.0), pt(0.135, 0.01), pt(0.135, 0.045), pt(0.06, 0.09), pt(0.045, 0.15), pt(0.0, 0.15)], 0.006)
+    m.ink(COPPER)
+    m.tubing([v(-1.05, 0.44, -1.05), v(-0.88, 0.62, -0.88), v(-0.84, 1.22, -0.84), v(-0.86, 1.36, -0.60), v(-0.30, 1.345, -0.13), v(-0.13, 1.33, -0.06)], 0.022, 0.12)
+    // Governor on the west side of the collar, geared to the ring.
+    let ring: u64 = 48
+    let drive: u64 = 12
+    let small: u64 = 8
+    let rp = 0.80f32
+    let gy = 1.425f32
+    let gx = 0.0 - rp * (1.0 + small.to_f32() / ring.to_f32())
+    m.ink(BRASS)
+    m.turn_soft(at(gx, 0.54, 0.0), [pt(0.085, 0.0), pt(0.085, 0.03), pt(0.040, 0.06), pt(0.030, 0.12), pt(0.030, 0.76), pt(0.055, 0.80), pt(0.055, 0.83)], 0.0)
+    m.spin(gx, 0.0, 0.0, up, turns(-48.0))
+    m.ink(STEEL)
+    m.cog(at(gx, gy, 0.0), rp * small.to_f32() / ring.to_f32(), small, 0.10, 0, meshed(ring, 0.0, small, PI))
+    m.mine_flyballs(gx, gy + 0.05, 0.0, 0.34, 0.150)
+    // Ring gear and screw.
+    m.spin(0.0, 0.0, 0.0, up, turns(8.0))
+    m.ink(BRASS)
+    m.cog(at(0.0, gy, 0.0), rp, ring, 0.085, 6, 0.0)
+    m.ink(BLUED)
+    if m.near() { m.studs(at(0.0, gy + 0.042, 0.0), 0.705, 12, 0.021) }
+    m.ink(GUN)
+    m.turn_soft(at(0.0, top + 0.03, 0.0), [pt(0.12, 0.0), pt(0.12, 0.08)], 0.0)
+    m.ink(RED)
+    m.turn_soft(at(0.0, gy + 0.042, 0.0), [pt(0.155, 0.0), pt(0.155, 0.045), pt(0.115, 0.070), pt(0.0, 0.070)], 0.008)
+    m.mine_jewel(at(0.0, gy + 0.110, 0.0), 0.052)
+    m.ink(BLUED)
+    m.turn_soft(at(0.0, 0.0, 0.0), [pt(0.0, 0.04), pt(0.05, 0.12), pt(0.072, 0.22), pt(0.072, top - 0.09)], 0.0)
+    m.ink(MINE_BLADE)
+    m.mine_flight(0.0, 0.0, 0.09, 1.10, 0.068, 0.20, 0.58, 0.42, 2.5, 0.3, 0.034, 20)
+    if m.near() {
+        for i in 0..7 {
+            let u = 0.40 + 0.085 * i.to_f32()
+            let a = 0.3 + u * 2.5 * TAU
+            let r = 0.36 + 0.12 * chance(i, 71)
+            m.ink(if i % 3 == 0 { MINE_ROCK_RED } else { MINE_ROCK })
+            m.mine_chip(r * cosf(a), 0.09 + 1.01 * u + 0.042, r * sinf(a), 0.052, i + 31)
+        }
+    }
+    // Motor pinion with a finger-nut.
+    m.spin(mx, 0.0, mz, up, turns(-32.0))
+    m.ink(STEEL)
+    m.cog(at(mx, gy, mz), rp * drive.to_f32() / ring.to_f32(), drive, 0.10, 0, meshed(ring, 0.0, drive, PI * 0.25))
+    m.bar(v(mx, top - 0.02, mz), v(mx, gy, mz), 0.05)
+    m.ink(RED)
+    m.turn_soft(at(mx, gy + 0.048, mz), [pt(0.115, 0.0), pt(0.115, 0.022), pt(0.070, 0.045), pt(0.0, 0.045)], 0.006)
+    m.ink(STEEL)
+    m.hex(at(mx, gy + 0.090, mz), 0.040)
+    m.fixed()
+}
+/// Turning half of a flyball governor, drawn into the current part.
+priv fn Model.mine_flyballs(mut m: Model, x: f32, y: f32, z: f32, h: f32, r: f32) {
+    let f = at(x, y, z)
+    m.ink(STEEL)
+    m.bar(v(x, y, z), v(x, y + h, z), h * 0.040)
+    m.ink(BRASS)
+    m.disc(f.compose(at(0.0, h * 0.88, 0.0)), h * 0.12, h * 0.12)
+    m.disc(f.compose(at(0.0, h * 0.20, 0.0)), h * 0.12, h * 0.09)
+    for i in 0..2 {
+        let s = mine_sg(i)
+        let ball = v(s * r, h * 0.46, 0.0)
+        m.ink(STEEL)
+        m.bar(f.point(v(s * h * 0.06, h * 0.95, 0.0)), f.point(ball), h * 0.032)
+        m.bar(f.point(v(s * h * 0.07, h * 0.25, 0.0)), f.point(v(s * r * 0.60, h * 0.655, 0.0)), h * 0.026)
+        m.ink(GOLD)
+        m.hold(true)
+        m.orb(f.compose(bloodshot.Transform3D.at(ball)), h * 0.135)
+        m.hold(false)
+    }
+}
+
+// ---------------------------------------------------------------- deep drill
+
+/// Point on derrick leg `i` (0 NW, 1 SW, 2 NE, 3 SE) at height share `t`.
+priv fn mine_leg(i: u64, t: f32) -> bloodshot.V3 {
+    let r = 1.60 - 1.17 * t
+    v((if i < 2 { -1.0 } else { 1.0 }) * r, 0.80 + 2.50 * t, (if i % 2 == 0 { -1.0 } else { 1.0 }) * r)
+}
+
+/// A lattice derrick over a rotary table. Four corner engines turn the table through
+/// pinions; the screw hangs from a travelling block on ropes from the crown.
+pub fn deep_drill(mut m: Model) {
+    let near = m.near()
+    let up = v(0.0, 1.0, 0.0)
+    let right = v(1.0, 0.0, 0.0)
+    m.mine_bed(4.84, 4.84, 0.20, SLAB, BRASS, 0.0, 0.0, 1.26)
+    for i in 0..4 { m.mine_anchor(mine_sg(i) * 1.15, 0.20, (if i < 2 { -1.0 } else { 1.0 }) * 2.22, 0.048) }
+    m.mine_pit(0.0, 0.0, 1.20, 0.54, 0.40, 0.03, 5, 33)
+    // Octagonal enamel deck, cut to the north for the spoil.
+    let gap = 0.52f32
+    let ri = 1.17f32
+    let ro = 2.06f32
+    let out: Vec<bloodshot.Point2> = []
+    let fl = ro * cosf(PI / 8.0)
+    out.push(p2(gap, fl))
+    for i in 0..8 { let a = PI * (3.0 / 8.0) - PI * 0.25 * i.to_f32(); out.push(p2(ro * cosf(a), ro * sinf(a))) }
+    out.push(p2(0.0 - gap, fl))
+    let g0 = std.f32.asin(gap / ri)
+    let n: u64 = if near { 24 } else { 9 }
+    for i in 0..(n + 1) { let a = PI * 0.5 + g0 + (TAU - 2.0 * g0) * i.to_f32() / n.to_f32(); out.push(p2(ri * cosf(a), ri * sinf(a))) }
+    m.ink(ENAMEL)
+    m.plate(at(0.0, 0.19, 0.0), out, NO_HOLES, 0.39, 0.035)
+    m.ink(BRASS)
+    let mids: Vec<bloodshot.V3> = []
+    let outs: Vec<bloodshot.V3> = []
+    for i in 0..8 { let a = PI * (-3.0 / 8.0) + PI * 0.25 * i.to_f32(); mids.push(v(0.0, 0.0, 0.0)); outs.push(v(cosf(a), 0.0, sinf(a))) }
+    m.add_worn(swept([pt(2.055, 0.295), pt(2.085, 0.295), pt(2.085, 0.355), pt(2.055, 0.355)], mids, outs, 0.0), bloodshot.Transform3D {})
+    m.mine_trough(-1.02, 0.50, -2.385, 0.36, 1.0, 0.16, IRON, 17, 0.115)
+    // Corner engines: blued drums whose gear cases reach in under the derrick's feet.
+    let table: u64 = 60
+    let small: u64 = 12
+    let rp = 1.26f32
+    let pin = rp * (1.0 + small.to_f32() / table.to_f32()) / std.f32.sqrt(2.0)
+    let link = m.steps(3)
+    for i in 0..4 {
+        let sx: f32 = if i < 2 { -1.0 } else { 1.0 }
+        let sz: f32 = if i % 2 == 0 { -1.0 } else { 1.0 }
+        let e = at(2.02 * sx, 0.195, 2.02 * sz)
+        m.ink(GUN)
+        m.mine_turn(e, [pt(0.345, 0.0), pt(0.345, 0.05), pt(0.27, 0.075)], 14, 0.0)
+        m.ink(BLUED)
+        let barrel: Vec<bloodshot.Profile3D> = if near { [pt(0.268, 0.07), pt(0.300, 0.09), pt(0.300, 0.200), pt(0.265, 0.230), pt(0.300, 0.260), pt(0.300, 0.66), pt(0.245, 0.74), pt(0.0, 0.74)] } else { [pt(0.300, 0.07), pt(0.300, 0.66), pt(0.245, 0.74), pt(0.0, 0.74)] }
+        m.mine_turn(e, barrel, 14, 0.0)
+        m.ink(BRASS)
+        m.mine_turn(e.compose(at(0.0, 0.600, 0.0)), [pt(0.298, 0.0), pt(0.320, 0.0), pt(0.320, 0.045), pt(0.296, 0.045)], 14, 0.0)
+        m.mine_lens(e.compose(at(0.0, 0.735, 0.0)), 0.100, if i % 2 == 1 { AMBER } else { TEAL })
+        // Gear case and the cock that steadies the pinion.
+        m.ink(NAVY)
+        m.plate(at(0.0, 0.575, 0.0), link_pts(1.92 * sx, -1.92 * sz, 0.27, 1.50 * sx, -1.50 * sz, 0.20, link), NO_HOLES, 0.215, 0.018)
+        if near {
+            m.ink(BLUE_HI)
+            m.plate(at(0.0, 0.785, 0.0), link_pts(1.46 * sx, -1.46 * sz, 0.115, pin * sx, 0.0 - pin * sz, 0.075, link), NO_HOLES, 0.035, 0.008)
+            m.ink(STEEL)
+            m.screw(at(1.29 * sx, 0.819, 1.29 * sz), 0.034, i.to_f32())
+            m.mine_jewel(at(pin * sx, 0.819, pin * sz), 0.036)
+        }
+    }
+    // Derrick: angle-iron legs, girts and crossed flats, brass at the joints.
+    let marks = [0.0f32, 0.30f32, 0.56f32, 0.79f32, 1.0f32]
+    m.hold(true)
+    for i in 0..4 {
+        let a = mine_leg(i, 0.0)
+        let b = mine_leg(i, 1.0)
         let sx: f32 = if i < 2 { -1.0 } else { 1.0 }
         let sz: f32 = if i % 2 == 0 { -1.0 } else { 1.0 }
         m.ink(RED)
-        m.beam(v(1.36 * sx, 0.7, 1.36 * sz), v(0.42 * sx, 3.30, 0.42 * sz), 0.17, 0.17, 0.03)
+        if near { m.mine_section(a, b, v(sx, 0.0, 0.0), v(0.0, 0.0, sz), [p2(-0.012, 0.0), p2(-0.165, 0.0), p2(-0.165, -0.032), p2(-0.032, -0.032), p2(-0.032, -0.165), p2(0.0, -0.165), p2(0.0, -0.012)]) }
+        else { m.mine_section(a, b, v(sx, 0.0, 0.0), v(0.0, 0.0, sz), [p2(0.0, 0.0), p2(-0.16, 0.0), p2(-0.16, -0.16), p2(0.0, -0.16)]) }
         m.ink(BRASS)
-        m.box(1.36 * sx, 0.68, 1.36 * sz, 0.36, 0.14, 0.36, 0.04)
-    }
-    m.ink(IRON_HI)
-    for lvl in 0..2 {
-        let y = 1.50 + 0.86 * lvl.to_f32()
-        let r = 1.36 - 0.94 * (y - 0.7) / 2.6
-        for k in 0..4 {
-            let a = PI * 0.25 + PI * 0.5 * k.to_f32()
-            let b = a + PI * 0.5
-            let q = r * 1.4142
-            m.beam(v(q * cosf(a), y, q * sinf(a)), v(q * cosf(b), y, q * sinf(b)), 0.08, 0.08, 0.0)
+        m.mine_box(at(a.x - sx * 0.055, 0.812, a.z - sz * 0.055), 0.33, 0.050, 0.33, 0.012)
+        if near {
+            m.ink(STEEL)
+            m.hex(at(a.x + sx * 0.065, 0.837, a.z + sz * 0.065), 0.0230)
         }
     }
+    let round = [0u64, 1u64, 3u64, 2u64]
+    for f in 0..4 {
+        let p = round[f]
+        let q = round[(f + 1) % 4]
+        let mid = mine_leg(p, 0.0).add(mine_leg(q, 0.0))
+        let face = v(mid.x, 0.0, mid.z).unit()
+        let along = v(face.z, 0.0, 0.0 - face.x)
+        // The face leans in as it climbs.
+        let lean = face.mul(2.50).add(v(0.0, 1.17, 0.0)).unit()
+        for l in 0..4 {
+            let a0 = mine_leg(p, marks[l])
+            let a1 = mine_leg(p, marks[l + 1])
+            let b0 = mine_leg(q, marks[l])
+            let b1 = mine_leg(q, marks[l + 1])
+            m.ink(RED)
+            if l > 0 && (near || l == 2) { m.mine_section(a0, b0, lean.cross(along), lean, [p2(0.042, 0.004), p2(-0.042, 0.004), p2(-0.042, -0.030), p2(0.042, -0.030)]) }
+            m.ink(RED_LO)
+            if near {
+                m.mine_flat(a0.sub(lean.mul(0.034)), b1.sub(lean.mul(0.034)), lean, 0.042)
+                if l < 2 { m.mine_flat(b0.sub(lean.mul(0.052)), a1.sub(lean.mul(0.052)), lean, 0.042) }
+                m.ink(BRASS)
+                if l > 0 {
+                    for e in 0..2 {
+                        let c = if e == 0 { a0 } else { b0 }
+                        let s = if c.sub(a0.add(b0).mul(0.5)).dot(along) > 0.0 { -1.0f32 } else { 1.0f32 }
+                        let g = c.add(along.mul(s * 0.085)).add(lean.mul(0.010))
+                        m.box_at(bloodshot.Transform3D { x: along, y: lean.cross(along), z: lean, origin: g }, 0.165, 0.120, 0.012, 0.0)
+                    }
+                }
+            } else if l % 2 == 0 { m.mine_flat(if (l / 2 + f) % 2 == 0 { a0 } else { b0 }, if (l / 2 + f) % 2 == 0 { mine_leg(q, marks[l + 2]) } else { mine_leg(p, marks[l + 2]) }, lean, 0.06) }
+        }
+    }
+    m.hold(false)
+    // Crown: enamel platform with a rail, three grooved sheaves on one axle.
     m.ink(ENAMEL)
-    m.box(0.0, 3.24, 0.0, 1.12, 0.26, 1.12, 0.06)
+    if near {
+        m.plate(at(0.0, 3.275, 0.0), rect(1.14, 1.14, 0.05, 1), [rect(0.66, 0.66, 0.0, 1)], 0.10, 0.018)
+        m.ink(BRASS)
+        for i in 0..2 { m.box_at(at(0.0, 3.32, mine_sg(i) * 0.572), 1.17, 0.034, 0.022, 0.0); m.box_at(at(mine_sg(i) * 0.572, 3.32, 0.0), 0.022, 0.034, 1.17, 0.0) }
+    } else { m.box_at(at(0.0, 3.325, 0.0), 1.15, 0.10, 1.15, 0.0) }
+    m.ink(NAVY)
+    m.hold(true)
+    for i in 0..2 { m.mine_web(mine_sg(i) * 0.235, 0.0, PI * 0.5, 0.055, [p2(-0.40, 3.37), p2(-0.40, 3.42), p2(-0.08, 3.76), p2(0.08, 3.76), p2(0.40, 3.42), p2(0.40, 3.37)], NO_HOLES, 0.008) }
+    m.ink(IRON_HI)
+    if near {
+        for i in 0..3 { m.mine_turn(lay_x(-0.17 + 0.12 * i.to_f32(), 3.66, 0.0), [pt(0.05, 0.004), pt(0.285, 0.0), pt(0.258, 0.050), pt(0.285, 0.100), pt(0.05, 0.096)], 16, 0.0) }
+        m.ink(BRASS)
+        for i in 0..2 { m.mine_turn(if i == 0 { bloodshot.Transform3D.align_y(v(-0.255, 3.66, 0.0), v(-1.0, 0.0, 0.0)) } else { lay_x(0.255, 3.66, 0.0) }, [pt(0.065, 0.0), pt(0.065, 0.040), pt(0.0, 0.055)], 12, 0.0) }
+    } else { m.mine_turn(lay_x(-0.17, 3.66, 0.0), [pt(0.0, 0.0), pt(0.285, 0.0), pt(0.285, 0.34), pt(0.0, 0.34)], 16, 0.0) }
+    m.hold(false)
+    m.mine_rail([v(-0.52, 3.375, -0.52), v(0.52, 3.375, -0.52), v(0.52, 3.375, 0.52), v(-0.52, 3.375, 0.52), v(-0.52, 3.375, -0.52)], 0.24, IRON_HI)
+    m.ink(STEEL)
+    if near { for i in 0..6 { m.bar(v(-0.12 + 0.12 * (i / 2).to_f32(), 3.30, mine_sg(i) * 0.258), v(-0.12 + 0.12 * (i / 2).to_f32(), 3.66, mine_sg(i) * 0.258), 0.013) } }
+    // Drawworks on the east deck: rope drum between brass cheeks, its motor and the fast line.
+    let dx = 1.70f32
+    let dy = 0.93f32
+    m.ink(GUN)
+    m.mine_box(at(dx, 0.605, 0.0), 0.46, 0.06, 0.96, 0.012)
+    for i in 0..2 {
+        let z = mine_sg(i) * 0.33
+        m.ink(NAVY)
+        m.mine_web(dx, z, 0.0, 0.055, [p2(-0.21, 0.63), p2(0.21, 0.63), p2(0.12, 0.96), p2(0.06, 1.03), p2(-0.06, 1.03), p2(-0.12, 0.96)], NO_HOLES, 0.008)
+        m.ink(BRASS)
+        m.mine_turn(lay_z(dx, dy, z * 0.76 - 0.018), [pt(0.12, 0.0), pt(0.215, 0.0), pt(0.215, 0.036), pt(0.12, 0.036)], 14, 0.0)
+    }
+    m.ink(STEEL)
+    let coils: Vec<bloodshot.Profile3D> = []
+    for i in 0..(if near { 6u64 } else { 1u64 }) { coils.push(pt(0.136, 0.078 * i.to_f32())); coils.push(pt(0.162, 0.078 * i.to_f32() + 0.039)) }
+    coils.push(pt(0.140, 0.468))
+    m.mine_turn(lay_z(dx, dy, -0.234), coils, 12, 0.0)
+    m.hold(true)
+    m.bar(v(dx - 0.145, dy + 0.045, 0.02), v(0.272, 3.67, 0.02), 0.013)
+    m.hold(false)
+    m.mine_motor(lay_z(dx, dy, 0.365), 0.125, 0.20, 2, RED)
+    // Driller's cabin on the west side looks at the table.
+    m.ink(GUN)
+    m.mine_box(at(-1.98, 0.395, 0.0), 0.68, 0.40, 0.90, 0.012)
+    m.ink(ENAMEL)
+    m.mine_box(at(-1.96, 0.885, 0.0), 0.62, 0.60, 0.84, 0.020)
+    m.ink(NAVY)
+    m.mine_box(at(-1.96, 1.202, 0.0), 0.76, 0.055, 0.98, 0.014)
+    if near { m.mine_box(at(-1.96, 1.247, 0.0), 0.52, 0.045, 0.74, 0.014) }
+    if near {
+        for q in [(east(-1.65, 0.94, 0.0), 0.62f32), (south(-1.96, 0.94, 0.42), 0.40f32), (north(-1.96, 0.94, -0.42), 0.40f32)] {
+            let w = q.1
+            m.ink(SEAGLASS)
+            m.box_at(q.0.compose(at(0.0, 0.004, 0.0)), w, 0.012, 0.26, 0.0)
+            m.ink(BRASS)
+            for i in 0..2 {
+                m.box_at(q.0.compose(at(0.0, 0.010, mine_sg(i) * 0.140)), w + 0.05, 0.028, 0.024, 0.0)
+                m.box_at(q.0.compose(at(mine_sg(i) * (w * 0.5 + 0.012), 0.010, 0.0)), 0.024, 0.026, 0.26, 0.0)
+            }
+            m.box_at(q.0.compose(at(0.0, 0.010, 0.0)), 0.020, 0.018, 0.26, 0.0)
+        }
+        m.ink(BRASS)
+        m.mine_turn(at(-1.96, 1.265, 0.0), [pt(0.055, 0.0), pt(0.055, 0.07), pt(0.095, 0.085), pt(0.0, 0.13)], 12, 0.0)
+    }
+    // Depth clock on a lectern to the south, with steps up from the bed.
+    m.ink(NAVY)
+    m.mine_box(at(0.0, 0.670, 1.545), 0.30, 0.19, 0.18, 0.012)
+    let face = at(0.0, 0.80, 1.63).pitch(0.62)
+    m.clock(face, 0.215, ENAMEL)
+    m.ink(BLUED)
+    if near {
+        m.leaf(face.compose(at(0.0, 0.024, 0.0)), 0.125, 0.030, 0.9)
+        m.leaf(face.compose(at(0.0, 0.034, 0.0)), 0.185, 0.022, 3.6)
+        m.ink(IRON_HI)
+        for i in 0..2 { m.mine_box(at(0.0, 0.195 + 0.13 - 0.065 * i.to_f32(), 1.965 + 0.13 * i.to_f32()), 0.56, 0.26 - 0.13 * i.to_f32(), 0.135, 0.010) }
+    }
+    // Rotary table, kelly and screw turn as one.
+    let gy = 0.665f32
+    m.spin(0.0, 0.0, 0.0, up, turns(6.0))
     m.ink(BRASS)
-    m.box(0.0, 3.48, 0.0, 0.80, 0.08, 0.80, 0.02)
-    // Four corner engines feed the ring gear.
+    m.mine_cog(at(0.0, gy, 0.0), rp, table, 0.11, 6, 0.0)
+    if near { m.ink(BLUED); m.studs(at(0.0, gy + 0.055, 0.0), 1.125, 12, 0.0215) }
+    m.ink(RED)
+    m.mine_turn(at(0.0, gy + 0.05, 0.0), [pt(0.26, 0.0), pt(0.26, 0.06), pt(0.20, 0.10), pt(0.0, 0.10)], 16, 0.0)
+    m.ink(STEEL)
+    m.hold(true)
+    m.prism(at(0.0, 0.76, 0.0), [pt(0.085, 0.0), pt(0.085, 1.50)], 6)
+    m.hold(false)
+    m.ink(MINE_BLADE)
+    m.mine_flight(0.0, 0.0, 0.08, 0.57, 0.09, 0.28, 0.66, 0.85, 1.7, 0.4, 0.045, 20)
+    if near { m.mine_flight(0.0, 0.0, 0.80, 1.72, 0.08, 0.255, 0.255, 1.0, 2.6, 0.0, 0.026, 14) }
+    m.ink(BLUED)
+    m.mine_turn(at(0.0, 0.0, 0.0), [pt(0.0, 0.03), pt(0.07, 0.10), pt(0.10, 0.20), pt(0.10, gy)], 10, 0.0)
+    if near {
+        m.ink(GOLD)
+        for i in 0..4 {
+            let u = 0.06 + 0.23 * i.to_f32()
+            let a = 0.4 + u * 1.7 * TAU
+            let r = 0.28 + 0.38 * minf(1.0, u / 0.85)
+            m.mine_box(at(r * cosf(a), 0.08 + 0.49 * u, r * sinf(a)).yaw(0.0 - a), 0.085, 0.075, 0.055, 0.010)
+        }
+        for i in 0..5 {
+            let u = 0.40 + 0.12 * i.to_f32()
+            let a = 0.4 + u * 1.7 * TAU
+            let r = 0.34 + 0.16 * chance(i, 73)
+            m.ink(if i % 3 == 0 { MINE_ROCK_RED } else { MINE_ROCK })
+            m.mine_chip(r * cosf(a), 0.08 + 0.49 * u + 0.05, r * sinf(a), 0.062, i + 41)
+        }
+    }
     for i in 0..4 {
         let sx: f32 = if i < 2 { -1.0 } else { 1.0 }
         let sz: f32 = if i % 2 == 0 { -1.0 } else { 1.0 }
+        m.spin(pin * sx, 0.0, pin * sz, up, turns(-30.0))
+        m.ink(STEEL)
+        m.hold(true)
+        if near { m.mine_cog(at(pin * sx, gy, pin * sz), rp * small.to_f32() / table.to_f32(), small, 0.13, 0, meshed(table, 0.0, small, bearing_of(sx, sz))) }
+        else { m.mine_turn(at(pin * sx, gy - 0.06, pin * sz), [pt(0.25, 0.0), pt(0.25, 0.13), pt(0.0, 0.13)], 12, 0.0) }
+        m.hold(false)
         m.ink(BLUED)
-        m.drum(1.98 * sx, 0.18, 1.98 * sz, 0.32, 0.66, 14)
-        m.ink(BRASS)
-        m.band(at(1.98 * sx, 0.56, 1.98 * sz), 0.30, 0.36, 0.08, 14)
-        m.ink(if i % 2 == 1 { AMBER } else { TEAL })
-        m.dome(at(1.98 * sx, 0.84, 1.98 * sz), 0.13, 0.12, 8, 0.0)
+        if near { m.bar(v(pin * sx, 0.57, pin * sz), v(pin * sx, 0.79, pin * sz), 0.05) }
     }
-    m.chute(-2.22, 1.0, 0.44)
-    m.dial(lay_z(0.0, 0.52, 1.97), 0.20, ENAMEL, 14, 8)
-    m.spin(0.0, 0.0, 0.0, v(0.0, 1.0, 0.0), 0.8)
-    m.auger(0.0, 0.0, 0.22, 2.1, 1.06, 3.0)
-    m.ink(BLUED)
-    m.tube(v(0.0, 2.0, 0.0), v(0.0, 3.3, 0.0), 0.11, 0.11, 10, false)
+    // Travelling block: cheeks, sheaves, swivel, and the ropes that hold it.
+    let _ = m.moving(.Bob { axis: up, rate: turns(8.0), amp: 0.16 })
+    m.hold(true)
+    m.ink(ENAMEL)
+    for i in 0..2 { m.mine_web(mine_sg(i) * 0.215, 0.0, PI * 0.5, 0.050, link_pts(0.0, 2.56, 0.29, 0.0, 2.24, 0.17, link), NO_HOLES, 0.012) }
+    m.ink(IRON_HI)
+    if near { for i in 0..3 { m.mine_turn(lay_x(-0.17 + 0.12 * i.to_f32(), 2.56, 0.0), [pt(0.258, 0.0), pt(0.235, 0.050), pt(0.258, 0.100)], 14, 0.0) } }
     m.ink(BRASS)
-    m.gear(at(0.0, 3.62, 0.0), 0.60, 16, 0.12, 5)
+    if near { for i in 0..2 { m.mine_turn(if i == 0 { bloodshot.Transform3D.align_y(v(-0.238, 2.56, 0.0), v(-1.0, 0.0, 0.0)) } else { lay_x(0.238, 2.56, 0.0) }, [pt(0.075, 0.0), pt(0.075, 0.035), pt(0.0, 0.050)], 12, 0.0) } }
+    m.mine_box(at(0.0, 2.24, 0.0), 0.36, 0.16, 0.20, 0.014)
+    m.mine_turn(at(0.0, 1.97, 0.0), [pt(0.105, 0.0), pt(0.165, 0.03), pt(0.165, 0.14), pt(0.09, 0.20), pt(0.09, 0.28)], 14, 0.0)
     m.ink(RED)
-    m.boss(at(0.0, 3.70, 0.0), 0.14, 0.14)
-    let _ = m.moving(.Bob { axis: v(0.0, 1.0, 0.0), rate: 1.6, amp: 0.16 })
-    m.ink(BRASS)
-    m.puck(at(0.0, 2.36, 0.0), 0.36, 0.20, 14)
+    m.mine_turn(at(0.0, 2.025, 0.0), [pt(0.163, 0.0), pt(0.182, 0.0), pt(0.182, 0.055), pt(0.163, 0.055)], 14, 0.0)
     m.ink(STEEL)
-    m.rod(v(0.24, 2.4, 0.0), v(0.24, 3.05, 0.0), 0.05)
-    m.rod(v(-0.24, 2.4, 0.0), v(-0.24, 3.05, 0.0), 0.05)
+    if near { for i in 0..6 { m.bar(v(-0.12 + 0.12 * (i / 2).to_f32(), 2.56, mine_sg(i) * 0.258), v(-0.12 + 0.12 * (i / 2).to_f32(), 3.48, mine_sg(i) * 0.258), 0.013) } }
+    m.hold(false)
     m.fixed()
 }
 
+// ---------------------------------------------------------------- pumpjack
+
+priv const MINE_JACK_Y: f32 = 1.58
+/// Rope radius of the horse head: the rod hangs this far in front of the saddle.
+priv const MINE_JACK_REACH: f32 = 1.10
+priv const MINE_JACK_TAIL: f32 = 0.95
+priv const MINE_JACK_AMP: f32 = 0.24
+priv const MINE_PIPE: Ink = Ink { rgb: 0xB9C2BE, metal: 150u8, rough: 90u8, kind: METAL }
+
+/// Point on the Samson post's front or back leg at height share `t`.
+priv fn mine_post(sx: f32, t: f32, back: bool) -> bloodshot.V3 { v((0.40 - 0.265 * t) * sx, 0.255 + 1.185 * t, if back { 0.30 - 0.245 * t } else { -0.42 + 0.365 * t }) }
+/// Stations of an arc about the origin: outward directions.
+priv fn mine_arc(n: u64, a0: f32, a1: f32) -> Vec<bloodshot.V3> {
+    let out: Vec<bloodshot.V3> = []
+    for k in 0..(n + 1) { let a = a0 + (a1 - a0) * k.to_f32() / n.to_f32(); out.push(v(cosf(a), 0.0, sinf(a))) }
+    out
+}
+/// Disc bearing across X, centred on (x, y, z).
+priv fn Model.mine_bush(mut m: Model, x: f32, y: f32, z: f32, r: f32, w: f32) {
+    m.ink(BRASS)
+    m.mine_turn(lay_x(x - w * 0.5, y, z), [pt(0.0, 0.0), pt(r, 0.0), pt(r, w), pt(0.0, w)], if r > 0.07 { 18 } else { 12 }, 0.007)
+}
+
+/// Beam engine over a seep. The crank pin runs in a slotted yoke, so the pitman moves
+/// straight up and down and every joint of the walking beam stays true.
 pub fn pumpjack(mut m: Model) {
-    m.plinth(2.80, 2.86, 0.14, SLAB)
-    m.ink(CONCRETE)
-    m.box(0.0, 0.12, 0.30, 1.3, 0.12, 1.9, 0.03)
-    // Samson post.
-    m.ink(RED)
-    for i in 0..2 {
-        let sx: f32 = if i == 0 { -1.0 } else { 1.0 }
-        m.beam(v(0.46 * sx, 0.2, 0.42), v(0.15 * sx, 1.56, 0.0), 0.12, 0.12, 0.025)
-        m.beam(v(0.46 * sx, 0.2, -0.42), v(0.15 * sx, 1.56, 0.0), 0.12, 0.12, 0.025)
-        m.beam(v(0.33 * sx, 0.75, 0.25), v(0.33 * sx, 0.75, -0.25), 0.07, 0.07, 0.0)
+    let near = m.near()
+    let right = v(1.0, 0.0, 0.0)
+    let up = v(0.0, 1.0, 0.0)
+    let py = MINE_JACK_Y
+    let wz = 0.0 - MINE_JACK_REACH
+    let cy = 0.66f32
+    let cz = 0.94f32
+    let throw_ = MINE_JACK_TAIL * sinf(MINE_JACK_AMP)
+    let flat = bloodshot.Transform3D {}
+    // Bed with a cellar cut in for the well: black oil stands in it.
+    m.ink(DARK)
+    m.slab(at(0.0, 0.0, 0.0), 2.80, 2.86, 0.06, 0.10, 0.02)
+    m.ink(BLACK)
+    if near {
+        m.box_at(at(0.0, 0.070, 1.355), 2.70, 0.03, 0.06, 0.0)
+        for i in 0..2 { m.box_at(at(mine_sg(i) * 1.325, 0.070, 0.0), 0.06, 0.03, 2.76, 0.0); m.box_at(at(mine_sg(i) * 0.83, 0.070, -1.355), 1.04, 0.03, 0.06, 0.0) }
     }
-    m.ink(BRASS)
-    m.puck(lay_x(0.0, 1.58, 0.0), 0.14, 0.50, 12)
-    // Motor house at the tail.
-    m.ink(ENAMEL)
-    m.box(0.0, 0.22, 0.98, 0.62, 0.56, 0.62, 0.08)
-    m.ink(BRASS)
-    m.box(0.0, 0.50, 0.98, 0.66, 0.06, 0.66, 0.015)
-    // Wellhead under the horse.
-    m.ink(BLUED)
-    m.drum(0.0, 0.12, -1.12, 0.24, 0.24, 12)
-    m.ink(BRASS)
-    m.drum(0.0, 0.34, -1.12, 0.13, 0.14, 10)
-    m.ink(COPPER)
-    m.pipe([v(0.0, 0.26, -1.12), v(0.75, 0.26, -1.12), v(1.12, 0.26, -0.7), v(1.12, 0.26, 0.6)], 0.075, 0.2, 8)
-    m.wheel(at(0.62, 0.42, -1.12), 0.13, 0.4, RED)
-    let _ = m.moving(.Swing { pivot: v(0.0, 1.58, 0.0), axis: v(1.0, 0.0, 0.0), rate: 1.0, amp: 0.20 })
-    m.ink(ENAMEL)
-    m.box_at(at(0.0, 1.66, 0.02), 0.22, 0.22, 2.10, 0.04)
-    m.ink(BRASS)
-    m.box_at(at(0.0, 1.66, 0.55), 0.26, 0.26, 0.10, 0.02)
-    m.box_at(at(0.0, 1.66, -0.45), 0.26, 0.26, 0.10, 0.02)
-    // Horse head: an arc whose face stays above the well.
-    m.ink(RED)
-    let head: Vec<bloodshot.Point2> = [bloodshot.pt2(0.78, 0.24), bloodshot.pt2(1.02, 0.34)]
-    for i in 0..6 {
-        let a = 0.26 - 0.62 * i.to_f32() / 5.0
-        head.push(bloodshot.pt2(1.16 * cosf(a), 1.16 * sinf(a) + 0.02))
-    }
-    head.push(bloodshot.pt2(0.82, -0.12))
-    let none: Vec<Vec<bloodshot.Point2>> = []
-    let hq = bloodshot.Mesh3D.extrude_polygon(head, none, bloodshot.ExtrudeOptions { depth: 0.24, bevel: 0.03 })
-    m.add(hq, bloodshot.Transform3D { x: v(0.0, 0.0, -1.0), y: v(0.0, 1.0, 0.0), z: v(1.0, 0.0, 0.0), origin: v(0.0, 1.62, 0.0) })
-    let _ = m.moving(.Bob { axis: v(0.0, 1.0, 0.0), rate: 1.0, amp: 0.22 })
-    m.ink(STEEL)
-    m.rod(v(0.0, 0.62, -1.12), v(0.0, 1.34, -1.12), 0.028)
-    m.ink(BRASS)
-    m.box(0.0, 0.70, -1.12, 0.16, 0.05, 0.10, 0.01)
-    m.spin(0.0, 0.62, 0.98, v(1.0, 0.0, 0.0), 1.0)
-    m.ink(IRON)
-    for i in 0..2 {
-        let sx: f32 = if i == 0 { -0.40 } else { 0.40 }
-        m.box_at(at(sx, 0.62, 0.98), 0.09, 0.80, 0.18, 0.02)
+    let deck: Vec<bloodshot.Point2> = []
+    let c0 = rect(2.77, 2.83, 0.12, m.steps(4))
+    let half = 0.30f32
+    let n: u64 = if near { 10 } else { 5 }
+    for q in c0 { if q.y < 0.0 { deck.push(q) } }
+    for q in c0 { if q.y > 0.0 && q.x > 0.0 { deck.push(q) } }
+    deck.push(p2(half, 1.415))
+    for i in 0..(n + 1) { let a = PI * i.to_f32() / n.to_f32(); deck.push(p2(half * cosf(a), 0.0 - wz - 0.02 - half * sinf(a))) }
+    deck.push(p2(0.0 - half, 1.415))
+    for q in c0 { if q.y > 0.0 && q.x < 0.0 { deck.push(q) } }
+    m.ink(SLAB)
+    m.plate(at(0.0, 0.076, 0.0), deck, NO_HOLES, 0.064, 0.020)
+    m.ink(MINE_OIL)
+    m.box_at(at(0.0, 0.066, -1.09), half * 2.0 + 0.02, 0.016, 0.62, 0.0)
+    if near {
         m.ink(BRASS)
-        m.puck(lay_x(sx * 1.05, 0.92, 0.98), 0.20, 0.13, 10)
-        m.ink(IRON)
+        m.box_at(at(0.0, 0.139, 1.330), 2.62, 0.006, 0.020, 0.0)
+        for i in 0..2 {
+            m.box_at(at(mine_sg(i) * 1.300, 0.139, 0.0), 0.020, 0.006, 2.64, 0.0)
+            m.box_at(at(mine_sg(i) * 0.82, 0.139, -1.330), 0.98, 0.006, 0.020, 0.0)
+        }
+        // Coaming round the cellar.
+        let dirs = mine_arc(12, 0.0, PI)
+        let mids: Vec<bloodshot.V3> = []
+        for _ in 0..13 { mids.push(v(0.0, 0.0, wz + 0.02)) }
+        m.add_worn(swept([pt(half + 0.035, 0.138), pt(half + 0.035, 0.158), pt(half - 0.004, 0.158), pt(half - 0.004, 0.10)], mids, dirs, 0.0), flat)
+        for i in 0..2 { m.box_at(at(mine_sg(i) * (half + 0.015), 0.147, -1.240), 0.039, 0.022, 0.32, 0.0) }
+        // Seams between the deck plates.
+        m.ink(BLACK)
+        for i in 0..2 {
+            m.mark(flat.compose(at(0.0, 0.1385, 0.0)), mine_sg(i) * 0.92, 0.40, 0.76, 0.010, 0.0)
+            m.mark(flat.compose(at(0.0, 0.1385, 0.0)), mine_sg(i) * 0.92, -0.70, 0.76, 0.010, 0.0)
+        }
     }
+    for i in 0..4 { m.mine_anchor(mine_sg(i) * 1.19, 0.14, (if i < 2 { -1.0 } else { 1.0 }) * 1.22, 0.038) }
+    m.ink(CONCRETE)
+    m.slab(at(0.0, 0.13, 0.42), 1.02, 1.80, 0.11, 0.05, 0.022)
+    // Samson post: four splayed legs under a saddle.
+    m.hold(true)
+    for i in 0..4 {
+        let sx = mine_sg(i)
+        let foot = if i < 2 { -0.42f32 } else { 0.30f32 }
+        m.ink(BLUED)
+        let bar: Vec<bloodshot.Point2> = [p2(0.043, 0.043), p2(-0.043, 0.043), p2(-0.043, -0.043), p2(0.043, -0.043)]
+        m.mine_section(mine_post(sx, 0.0, i >= 2), mine_post(sx, 1.0, i >= 2), right, v(0.0, 0.0, 1.0), bar)
+        m.ink(IRON)
+        m.mine_box(at(0.40 * sx, 0.249, foot), 0.20, 0.035, 0.20, 0.008)
+        m.ink(STEEL)
+        for k in 0..2 { m.hex(at(0.40 * sx + 0.066 * sx, 0.266, foot + mine_sg(k) * 0.066), 0.0215) }
+    }
+    m.hold(false)
+    for i in 0..2 {
+        let sx = mine_sg(i)
+        let side = v(sx, 0.0, 0.0)
+        m.ink(BLUED)
+        for t in [0.34f32, 0.66f32] { m.mine_strut(mine_post(sx, t, false), mine_post(sx, t, true), up, 0.055, 0.030, 0.0) }
+        m.ink(IRON_HI)
+        if near {
+            for k in 0..2 {
+                let t0 = 0.02 + 0.32 * k.to_f32()
+                let t1 = 0.34 + 0.32 * k.to_f32()
+                m.mine_flat(mine_post(sx, t0, false), mine_post(sx, t1, true), side, 0.036)
+                m.mine_flat(mine_post(sx, t0, true).sub(side.mul(0.018)), mine_post(sx, t1, false).sub(side.mul(0.018)), side, 0.036)
+            }
+        }
+    }
+    m.ink(BLUED)
+    m.mine_strut(v(-0.31, 0.66, -0.30), v(0.31, 0.66, -0.30), up, 0.055, 0.030, 0.0)
+    m.mine_strut(v(-0.31, 0.66, 0.217), v(0.31, 0.66, 0.217), up, 0.055, 0.030, 0.0)
+    m.ink(IRON)
+    m.mine_box(at(0.0, 1.428, 0.0), 0.40, 0.045, 0.22, 0.010)
+    for i in 0..2 {
+        let x = mine_sg(i) * 0.135
+        m.ink(IRON)
+        m.mine_web(x, 0.0, PI * 0.5, 0.075, [p2(-0.095, 1.445), p2(0.095, 1.445), p2(0.080, py), p2(-0.080, py)], NO_HOLES, 0.0)
+        m.mine_bush(x, py, 0.0, 0.085, 0.096)
+        m.ink(STEEL)
+        m.hex(if i == 0 { west(x - 0.048, py, 0.0) } else { east(x + 0.048, py, 0.0) }, 0.040)
+    }
+    // Wellhead: casing head, tee to the north port, stuffing box.
+    m.ink(BLUED)
+    m.mine_turn(at(0.0, 0.055, wz), [pt(0.165, 0.0), pt(0.165, 0.03), pt(0.115, 0.05), pt(0.115, 0.29), pt(0.170, 0.30), pt(0.170, 0.385), pt(0.105, 0.395), pt(0.105, 0.44)], 14, 0.0)
+    m.ink(MINE_PIPE)
+    m.mine_turn(bloodshot.Transform3D.align_y(v(0.0, PIPE_Y, wz - 0.05), v(0.0, 0.0, -1.0)), [pt(PIPE_R * 0.92, 0.0), pt(PIPE_R * 0.92, 0.23)], 12, 0.0)
+    m.ink(BRASS)
+    m.mine_turn(bloodshot.Transform3D.align_y(v(0.0, PIPE_Y, -1.375), v(0.0, 0.0, -1.0)), [pt(PIPE_R * 0.9, 0.0), pt(PIPE_R + 0.052, 0.0), pt(PIPE_R + 0.052, 0.045), pt(PIPE_R * 0.72, 0.045), pt(PIPE_R * 0.72, 0.02)], 14, 0.0)
+    m.ink(MINE_OIL)
+    m.mine_turn(bloodshot.Transform3D.align_y(v(0.0, PIPE_Y, -1.375), v(0.0, 0.0, -1.0)), [pt(PIPE_R * 0.74, 0.022), pt(0.0, 0.022)], 12, 0.0)
+    if near {
+        m.ink(STEEL)
+        m.studs(at(0.0, 0.438, wz), 0.140, 6, 0.018)
+        m.studs(bloodshot.Transform3D.align_y(v(0.0, PIPE_Y, -1.420), v(0.0, 0.0, -1.0)), 0.168, 8, 0.014)
+    }
+    m.ink(BRASS)
+    m.mine_turn(at(0.0, 0.48, wz), [pt(0.098, 0.0), pt(0.098, 0.05), pt(0.062, 0.07), pt(0.062, 0.12), pt(0.080, 0.135), pt(0.080, 0.170), pt(0.030, 0.185)], 12, 0.0)
+    m.ink(IRON)
+    m.pin(v(0.09, 0.36, wz), v(0.30, 0.36, wz), 0.040)
+    m.ink(STEEL)
+    m.bar(v(0.28, 0.36, wz), v(0.42, 0.36, wz), 0.014)
+    if near { m.valve_rim(bloodshot.Transform3D.align_y(v(0.40, 0.36, wz), right), 0.115, RED) }
+    // Test line to a glass separator in the north-west corner: the oil shows in it.
+    m.ink(COPPER)
+    m.hold(true)
+    m.tubing([v(-0.10, 0.36, wz), v(-0.42, 0.36, wz), v(-0.42, 0.26, wz + 0.16), v(-0.86, 0.26, wz + 0.16)], 0.030, 0.09)
+    m.hold(false)
+    let tx: f32 = -0.98
+    let tz: f32 = -0.92
+    m.ink(BRASS)
+    m.mine_turn(at(tx, 0.135, tz), [pt(0.185, 0.0), pt(0.185, 0.035), pt(0.150, 0.06), pt(0.150, 0.13)], 14, 0.0)
+    m.ink(MINE_OIL)
+    m.mine_turn(at(tx, 0.26, tz), [pt(0.138, 0.0), pt(0.138, 0.19)], 12, 0.0)
+    m.ink(SEAGLASS)
+    m.mine_turn(at(tx, 0.45, tz), [pt(0.138, 0.0), pt(0.138, 0.15)], 12, 0.0)
+    m.ink(BRASS)
+    m.mine_turn(at(tx, 0.595, tz), [pt(0.150, 0.0), pt(0.165, 0.01), pt(0.165, 0.05), pt(0.10, 0.10), pt(0.045, 0.12), pt(0.045, 0.17), pt(0.0, 0.17)], 14, 0.0)
+    if near { for i in 0..4 { let a = PI * 0.25 + PI * 0.5 * i.to_f32(); m.bar(v(tx + 0.152 * cosf(a), 0.20, tz + 0.152 * sinf(a)), v(tx + 0.152 * cosf(a), 0.62, tz + 0.152 * sinf(a)), 0.012) } }
+    // Gear case: enamel cheeks with the bull wheel standing out between them.
+    let gz = 0.52f32
+    let gy = cy - 0.10
+    for i in 0..2 {
+        let x = mine_sg(i) * 0.118
+        let cheek: Vec<bloodshot.Point2> = [p2(0.40, 0.235), p2(1.36, 0.235), p2(1.36, 0.52), p2(1.30, 0.58)]
+        for k in 0..6 { let a = PI * k.to_f32() / 5.0; cheek.push(p2(cz + 0.155 * cosf(a), cy + 0.02 + 0.155 * sinf(a))) }
+        cheek.push(p2(0.70, 0.66))
+        for k in 0..4 { let a = PI * 0.45 + PI * 0.55 * k.to_f32() / 3.0; cheek.push(p2(gz + 0.12 * cosf(a), gy + 0.12 * sinf(a))) }
+        m.ink(ENAMEL)
+        m.mine_web(x, 0.0, PI * 0.5, 0.075, cheek, NO_HOLES, 0.012)
+        m.mine_bush(mine_sg(i) * 0.174, cy, cz, 0.105, 0.052)
+        m.mine_door(if i == 0 { west(-0.156, 0.38, 1.13) } else { east(0.156, 0.38, 1.13) }, 0.30, 0.17, ENAMEL_LO)
+    }
+    m.ink(ENAMEL_LO)
+    m.box_at(at(0.0, 0.405, 0.425), 0.17, 0.34, 0.05, 0.0)
+    m.box_at(at(0.0, 0.385, 1.335), 0.17, 0.30, 0.05, 0.0)
+    m.ink(BLACK)
+    m.box_at(at(0.0, 0.25, 0.88), 0.165, 0.03, 0.88, 0.0)
+    m.name_plate(south(0.0, 0.40, 1.360), 0.15, 0.09)
+    // Guide shoes on two blued bars keep the pitman upright.
+    for i in 0..2 {
+        let sx = mine_sg(i)
+        m.ink(BLUED)
+        m.hold(true)
+        m.mine_strut(v(0.200 * sx, 1.15, 0.115), v(0.385 * sx, 1.15, cz - 0.045), up, 0.070, 0.036, 0.0)
+        m.hold(false)
+        m.ink(BRASS)
+        for k in 0..2 { m.mine_box(at((0.385 + (if k == 0 { -0.045 } else { 0.045 })) * sx, 1.15, cz), 0.028, 0.110, 0.16, 0.007) }
+        if near { for k in 0..2 { m.box_at(at(0.385 * sx, 1.15, cz + mine_sg(k) * 0.064), 0.065, 0.100, 0.030, 0.0) } }
+    }
+    // Motor on the east side, belted to the flywheel.
+    let fx = 0.62f32
+    let mz: f32 = -0.45
+    let my = 0.40f32
+    m.ink(GUN)
+    m.mine_box(at(0.99, 0.165, mz), 0.50, 0.06, 0.42, 0.010)
+    m.mine_box(at(0.99, 0.23, mz), 0.32, 0.08, 0.26, 0.010)
+    m.mine_motor(lay_x(0.76, my, mz), 0.180, 0.47, 4, NAVY)
+    m.ink(BRASS)
+    m.mine_turn(lay_x(1.145, my, mz), [pt(0.176, 0.0), pt(0.194, 0.0), pt(0.194, 0.030), pt(0.176, 0.030)], 14, 0.0)
+    m.mine_turn(lay_x(fx - 0.055, my, mz), [pt(0.0, 0.0), pt(0.10, 0.0), pt(0.086, 0.014), pt(0.086, 0.096), pt(0.10, 0.110), pt(0.0, 0.110)], 12, 0.0)
+    m.ink(STEEL)
+    m.bar(v(fx, my, mz), v(0.78, my, mz), 0.028)
+    m.ink(GUN)
+    m.mine_box(at(1.00, my + 0.195, mz), 0.17, 0.07, 0.13, 0.010)
+    let k0 = m.parts[m.cur].inks.len()
+    m.drive_belt(lay_x(fx, 0.0, 0.0), p2(0.0 - my, mz), 0.088, p2(0.0 - gy, gz), 0.280, 0.078)
+    for i in k0..m.parts[m.cur].inks.len() { m.parts[m.cur].inks[i] = MINE_BELT }
+    m.ink(IRON)
+    m.mine_box(at(0.485, 0.385, gz), 0.060, 0.30, 0.13, 0.008)
+    m.mine_bush(0.485, gy, gz, 0.060, 0.070)
+    // Switch cabinet to the south-west, lamp to the south-east, a ladder up to the saddle.
+    m.mine_cabinet(-1.04, 0.135, 0.92, 0.0, 0.40, 0.46, 0.26)
+    m.ink(GUN)
+    m.mine_turn(at(1.02, 0.135, 0.98), [pt(0.12, 0.0), pt(0.12, 0.03), pt(0.050, 0.055), pt(0.042, 0.26), pt(0.095, 0.30)], 12, 0.0)
+    m.mine_lens(at(1.02, 0.430, 0.98), 0.075, AMBER)
+    m.conduit([v(-0.86, 0.17, 0.92), v(-0.70, 0.17, 0.92), v(-0.70, 0.17, -0.58), v(0.74, 0.17, -0.70), v(0.80, 0.19, -0.62)], 0.020, IRON_HI)
+    if near {
+        let a = v(-0.86, 0.14, 0.02)
+        let b = v(-0.22, 1.42, 0.02)
+        let d = b.sub(a).unit()
+        m.ladder(bloodshot.Transform3D { x: v(0.0, 0.0, 1.0), y: v(0.0 - d.y, d.x, 0.0), z: d.mul(-1.0), origin: a }, 0.22, b.sub(a).length(), 9)
+        // Rail round the sweep of the cranks.
+        m.mine_rail([v(-0.62, 0.14, 0.36), v(-0.62, 0.14, 0.86), v(-0.62, 0.14, 1.28), v(-0.30, 0.14, 1.28)], 0.34, RED)
+        m.mine_rail([v(0.30, 0.14, 1.28), v(0.78, 0.14, 1.28), v(0.78, 0.14, 0.92)], 0.34, RED)
+    }
+    m.gauge(at(-0.24, 0.52, wz + 0.02).pitch(0.55), 0.070, turns(21.0))
+    m.ink(COPPER)
+    if near { m.bar(v(-0.24, 0.37, wz), v(-0.24, 0.53, wz + 0.01), 0.016) }
+
+    // Walking beam with the horse head: one casting that rocks on the saddle.
+    let _ = m.moving(.Swing { pivot: v(0.0, py, 0.0), axis: v(-1.0, 0.0, 0.0), rate: turns(10.0), amp: MINE_JACK_AMP })
+    m.ink(ENAMEL)
+    let web = [p2(-0.92, py - 0.05), p2(-0.45, py - 0.105), p2(0.0, py - 0.130), p2(0.45, py - 0.105), p2(0.98, py - 0.060), p2(1.030, py - 0.020), p2(1.030, py + 0.050), p2(0.98, py + 0.095), p2(0.45, py + 0.150), p2(0.0, py + 0.180), p2(-0.45, py + 0.155), p2(-0.92, py + 0.110)]
+    let eyes: Vec<Vec<bloodshot.Point2>> = []
+    if near {
+        for q in [(-0.70f32, 0.10f32, 0.040f32), (-0.34f32, 0.12f32, 0.055f32), (0.34f32, 0.12f32, 0.055f32), (0.66f32, 0.09f32, 0.042f32)] {
+            eyes.push(link_pts(q.0 - q.1, py + 0.022, q.2 * 0.9, q.0 + q.1, py + 0.022, q.2, 3))
+        }
+    }
+    m.mine_web(0.0, 0.0, PI * 0.5, 0.115, web, eyes, 0.0)
+    let top = [v(0.0, py + 0.110, -0.90), v(0.0, py + 0.160, -0.45), v(0.0, py + 0.185, 0.0), v(0.0, py + 0.155, 0.45), v(0.0, py + 0.098, 0.985)]
+    let low = [v(0.0, py - 0.055, -0.90), v(0.0, py - 0.110, -0.45), v(0.0, py - 0.135, 0.0), v(0.0, py - 0.110, 0.45), v(0.0, py - 0.063, 0.985)]
+    for i in 0..4 {
+        m.ink(ENAMEL)
+        let lid = bloodshot.Transform3D { x: right, y: top[i + 1].sub(top[i]).unit().cross(right), z: top[i + 1].sub(top[i]).unit(), origin: top[i].add(top[i + 1]).mul(0.5) }
+        m.mine_box(lid, 0.205, 0.030, top[i + 1].sub(top[i]).length() + 0.004, 0.008)
+        if near { m.mine_strut(low[i], low[i + 1], right, 0.190, 0.026, 0.0) }
+        m.ink(BRASS)
+        for k in 0..2 { for s in 0..2 { m.rivet(lid.compose(at(mine_sg(s) * 0.078, 0.014, mine_sg(k) * 0.110)), 0.016) } }
+    }
+    m.ink(BRASS)
+    for z in [-0.60f32, 0.62f32] { m.mine_box(at(0.0, py + 0.022, z), 0.216, 0.275, 0.060, 0.008) }
+    m.mine_bush(0.0, py, 0.0, 0.095, 0.172)
+    m.mine_bush(0.0, py, MINE_JACK_TAIL, 0.082, 0.224)
+    // Horse head: its face is an arc about the saddle, so the rope always falls true.
+    let face: Vec<bloodshot.Point2> = []
+    let arc: u64 = if near { 8 } else { 4 }
+    let r0 = MINE_JACK_REACH - 0.020
+    for i in 0..(arc + 1) { let a = 0.37 - 0.77 * i.to_f32() / arc.to_f32(); face.push(p2(0.0 - r0 * cosf(a), py + r0 * sinf(a))) }
+    for q in [p2(-0.965, 1.135), p2(-0.920, 1.150), p2(-0.875, 1.290), p2(-0.800, 1.415), p2(-0.700, 1.500), p2(-0.700, 1.710), p2(-0.790, 1.750), p2(-0.870, 1.830), p2(-0.930, 1.955), p2(-0.975, 1.985)] { face.push(q) }
+    m.ink(RED)
+    m.hold(true)
+    let cut: Vec<Vec<bloodshot.Point2>> = if near { [link_pts(-0.935, 1.77, 0.036, -0.955, 1.52, 0.050, 3), link_pts(-0.955, 1.40, 0.038, -0.965, 1.27, 0.024, 3)] } else { [] }
+    m.mine_web(0.0, 0.0, PI * 0.5, 0.165, face, cut, 0.010)
+    m.hold(false)
+    if near {
+        m.ink(BRASS)
+        for i in 0..2 {
+            let lip: Vec<bloodshot.Point2> = []
+            let sx = mine_sg(i)
+            for k in 0..7 { let a = 0.37 - 0.77 * k.to_f32() / 6.0; lip.push(p2(sx * (MINE_JACK_REACH + 0.022) * cosf(a), py + (MINE_JACK_REACH + 0.022) * sinf(a))) }
+            for k in 0..7 { let a = -0.40 + 0.77 * k.to_f32() / 6.0; lip.push(p2(sx * (r0 - 0.035) * cosf(a), py + (r0 - 0.035) * sinf(a))) }
+            m.plate(if i == 0 { west(-0.067, 0.0, 0.0) } else { east(0.067, 0.0, 0.0) }, lip, NO_HOLES, 0.026, 0.004)
+        }
+        m.ink(STEEL)
+        for i in 0..2 {
+            let path: Vec<bloodshot.V3> = []
+            for k in 0..7 { let a = 0.37 - 0.77 * k.to_f32() / 6.0; path.push(v(mine_sg(i) * 0.030, py + MINE_JACK_REACH * sinf(a), 0.0 - MINE_JACK_REACH * cosf(a))) }
+            m.wire(path, 0.0115)
+        }
+    }
+    // Polished rod under its carrier bar.
+    let _ = m.moving(.Bob { axis: v(0.0, -1.0, 0.0), rate: turns(10.0), amp: MINE_JACK_REACH * MINE_JACK_AMP })
+    m.ink(STEEL)
+    m.hold(true)
+    m.bar(v(0.0, 0.32, wz), v(0.0, 1.07, wz), 0.022)
+    for i in 0..2 { m.bar(v(mine_sg(i) * 0.030, 0.99, wz), v(mine_sg(i) * 0.030, py - 0.02, wz), 0.0115) }
+    m.ink(BRASS)
+    m.mine_box(at(0.0, 0.985, wz), 0.145, 0.045, 0.080, 0.008)
+    m.hold(false)
+    m.mine_turn(at(0.0, 1.007, wz), [pt(0.040, 0.0), pt(0.040, 0.040), pt(0.0, 0.050)], 10, 0.0)
+    // Cranks, their red weights, and the bull wheel between.
+    m.spin(0.0, cy, cz, right, turns(10.0))
+    let bull: u64 = 50
+    let pinion: u64 = 10
+    let rb = 0.36f32
+    m.ink(BRASS)
+    m.mine_cog(lay_x(0.0, cy, cz), rb, bull, 0.105, 0, 0.0)
+    m.ink(STEEL)
+    m.bar(v(-0.225, cy, cz), v(0.225, cy, cz), 0.050)
+    m.hold(true)
+    for i in 0..2 {
+        let sx = mine_sg(i)
+        m.ink(GUN)
+        if near { m.mine_web(sx * 0.245, 0.0, PI * 0.5, 0.060, link_pts(cz, cy, 0.105, cz - 0.27, cy, 0.075, 5), NO_HOLES, 0.008) }
+        m.ink(RED)
+        let fan: Vec<bloodshot.Point2> = []
+        let k9: u64 = if near { 8 } else { 4 }
+        for k in 0..(k9 + 1) { let a = PI - 0.86 + 1.72 * k.to_f32() / k9.to_f32(); fan.push(p2(cz + 0.392 * cosf(a), cy + 0.392 * sinf(a))) }
+        for k in 0..4 { let a = PI + 0.72 - 1.44 * k.to_f32() / 3.0; fan.push(p2(cz + 0.165 * cosf(a), cy + 0.165 * sinf(a))) }
+        m.mine_web(sx * 0.285, 0.0, PI * 0.5, 0.080, fan, NO_HOLES, 0.014)
+        if !near { continue }
+        m.ink(BRASS)
+        m.pin(v(sx * 0.20, cy, cz), v(sx * 0.300, cy, cz), 0.062)
+        m.pin(v(sx * 0.32, cy, cz - throw_), v(sx * 0.344, cy, cz - throw_), 0.050)
+        m.ink(STEEL)
+        m.pin(v(sx * 0.33, cy, cz - throw_), v(sx * 0.425, cy, cz - throw_), 0.026)
+        for s in 0..2 { let a = PI + mine_sg(s) * 0.62; m.hex(if i == 0 { west(-0.325, cy + 0.31 * sinf(a), cz + 0.31 * cosf(a)) } else { east(0.325, cy + 0.31 * sinf(a), cz + 0.31 * cosf(a)) }, 0.026) }
+    }
+    // Pitman: two slotted yokes hung from the equaliser shaft.
+    let _ = m.moving(.Bob { axis: up, rate: turns(10.0), amp: throw_ })
+    for i in 0..2 {
+        let x = mine_sg(i) * 0.385
+        let slot: Vec<Vec<bloodshot.Point2>> = if near { [link_pts(cz - 0.232, cy, 0.029, cz + 0.232, cy, 0.029, 3)] } else { [] }
+        m.ink(IRON_HI)
+        m.mine_web(x, 0.0, PI * 0.5, 0.042, link_pts(cz - 0.262, cy, 0.062, cz + 0.262, cy, 0.062, if near { 4 } else { 1 }), slot, 0.006)
+        m.mine_box(at(x, (cy + 0.055 + py) * 0.5, cz), 0.040, py - cy - 0.055, 0.068, 0.007)
+        if near { m.mine_bush(x, py, cz, 0.068, 0.068) }
+    }
+    m.ink(STEEL)
+    m.bar(v(-0.40, py, cz), v(0.40, py, cz), 0.032)
+    // Flywheel and pinion.
+    m.spin(0.0, gy, gz, right, turns(-50.0))
+    m.ink(STEEL)
+    if near {
+        // On `lay_x` the frame's x is the world's -y.
+        m.mine_cog(lay_x(0.0, gy, gz), rb * pinion.to_f32() / bull.to_f32(), pinion, 0.12, 0, meshed(bull, 0.0, pinion, bearing_of(cy - gy, gz - cz)))
+        m.bar(v(0.0, gy, gz), v(fx + 0.06, gy, gz), 0.028)
+    }
+    m.ink(RED)
+    m.mine_turn(lay_x(fx - 0.050, gy, gz), [pt(0.226, 0.0), pt(0.268, 0.0), pt(0.268, 0.100), pt(0.226, 0.100), pt(0.226, 0.0)], 22, 0.0)
+    for i in 0..5 {
+        let a = TAU * i.to_f32() / 5.0
+        m.bar(v(fx, gy + 0.05 * sinf(a), gz + 0.05 * cosf(a)), v(fx, gy + 0.235 * sinf(a), gz + 0.235 * cosf(a)), 0.020)
+    }
+    m.hold(false)
+    m.mine_bush(fx, gy, gz, 0.060, 0.110)
     m.fixed()
 }

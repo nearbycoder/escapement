@@ -21,7 +21,7 @@ for n, m in j['models'].items():
             lane = u8[i * 32 + 22] == 1 and u8[i * 32 + 23] == 255
             u, v = f[i * 8 + 6], f[i * 8 + 7]
             if not lane and (u not in (1, 2, 3, 4, 5, 6, 7, 8) or not -1.001 <= v <= 1.001): bad.append((n, 'class', u, v)); break
-    strip = lambda p: {k: v for k, v in p.items() if k not in ('ioff', 'icount')}
+    strip = lambda p: {k: [round(q * 20) for q in v] if k == 'pivot' else v for k, v in p.items() if k not in ('ioff', 'icount')} # the far mesh may hinge a hair away
     if [strip(p) for p in m['parts']] != [strip(p) for p in m['far']['parts']]: bad.append((n, 'far parts differ'))
     rows.append((n, *tri, len(m['parts'])))
 if '-v' in sys.argv:

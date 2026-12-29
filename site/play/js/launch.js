@@ -3,9 +3,9 @@ import { ss, mix, ease, blend, towards, setView, playing, moonAt, moonMix, moonS
 import { roll, cut, veil, beat } from './cine.js';
 import { keepsake } from './ending.js';
 // ---- The Ark's own films: a section comes down and seats, and one day the whole of it goes up.
-const ARK = 52, TOPS = [0, 2.96, 5.56, 8.12, 10.62, 12.28, 16.1], TAU = Math.PI * 2; // model of section n is ARK + n
+const ARK = 52, TAU = Math.PI * 2, topOf = n => n ? G.r.models[ARK + n].height : 0; // model of section n is ARK + n
 export function cradleAt() { const id = G.hud.cradle; if (!id) return null; const e = G.e.json(2, id - 1); return e ? [e.x + 4.5, e.y + 4.5] : null; }
-const instances = (f, model, move) => { for (let o = f.table[model * 2], e = o + f.table[model * 2 + 1] * 12; o < e; o += 12) move(f.data, o); };
+const instances = (f, model, move) => { for (let o = f.table[model * 2], e = o + f.table[model * 2 + 1]; o < e; o += 12) move(f.data, o); };
 
 // Hoist lines, added to the wires the works drew.
 function cables(f, list) {
@@ -24,7 +24,7 @@ const NEARER = ['', 'The Moon is nearer than it was this morning.', 'The Moon fi
 
 // Six seconds for an hour's work. The section comes down on its hoist, seats, and the Moon behind it is nearer than before.
 function section(n) {
-  const at = cradleAt(); if (!at || G.cine || !G.playing) return; const [x, z] = at, s = G.d.stages[n - 1], from = playing(), far = Math.hypot(x - G.r.cam.x, z - G.r.cam.y) > 42, D = 10.6 + n * 1.9, a0 = stand(at, D), base = TOPS[n - 1], top = TOPS[n], R1 = moonSize() * 1.35, R0 = R1 * .86, SEAT = 1.62, tilt = .17 + n * .018; let hit = false, high = 4, loose = 0;
+  const at = cradleAt(); if (!at || G.cine || !G.playing) return; const [x, z] = at, s = G.d.stages[n - 1], from = playing(), far = Math.hypot(x - G.r.cam.x, z - G.r.cam.y) > 42, D = 10.6 + n * 1.9, a0 = stand(at, D), base = topOf(n - 1), top = topOf(n), R1 = moonSize() * 1.35, R0 = R1 * .86, SEAT = 1.62, tilt = .17 + n * .018; let hit = false, high = 4, loose = 0;
   const lines = [[1.75, `${s.name} ${/Tanks$/.test(s.name) ? 'are' : 'is'} finished.`], [3.55, NEARER[n] || ''], [5.75, '']];
   roll('stage', { len: 6.3, out: far ? 0 : 950, tap: true, wait: 1, lines, frame(T) {
     const e = far ? 1 : ss(0, 1.05, T), a = a0 + mix(-.13, .07, T / 6.3), d = D + mix(1.6, -1.6, ss(.2, 6.3, T)), eye = [x - Math.sin(a) * d, mix(1.9, 2.4, T / 6.3), z + Math.cos(a) * d], w = a + mix(.09, .13, T / 6.3), pitch = mix(Math.max(.10, Math.atan2(base + 1.5, d) - .03), tilt, ss(1.5, 4.2, T));
@@ -48,7 +48,7 @@ export function exhaust(x, z, up, T, dt, power = 1) {
   const r = G.r; if (T < 6.2) return; const y = .7 + up, on = ss(6.2, 6.6, T) * power, near = Math.max(0, 1 - up / 16); owed += dt * 60; const n = Math.min(3, Math.floor(owed)); owed -= n; const flick = .85 + .15 * Math.sin(T * 61) * Math.sin(T * 37);
   r.glow(x, Math.max(.6, y - 1.5), z, 20 + 8 * near, 1, .60, .26, 1.5 * on * flick); r.glow(x, y - .5, z, 4.5, 1, .86, .62, 1.6 * on * flick);
   for (let k = 0; k < n; k++) {
-    for (let i = 0; i < 9; i++) { const q = rnd(TAU), s = rnd(.95), c = 1 - s * .8, v = rnd(20, 11) * on; r.spark({ x: x + Math.cos(q) * s, y: Math.max(.25, y - rnd(.4)), z: z + Math.sin(q) * s, vx: Math.cos(q) * s * 1.4, vy: -v, vz: Math.sin(q) * s * 1.4, size: rnd(.62, .34), grow: 1.1, life: rnd(.40, .16) * (up > 6 ? 1.6 : 1), r: 1, g: .46 + .42 * c, b: .12 + .55 * c * c, a: .62, drag: .985, glow: 1 }); }
+    for (let i = 0; i < 9; i++) { const q = rnd(TAU), s = rnd(1.3), c = 1 - s * .6, v = rnd(20, 11) * on; r.spark({ x: x + Math.cos(q) * s, y: Math.max(.25, y - rnd(.4)), z: z + Math.sin(q) * s, vx: Math.cos(q) * s * 1.4, vy: -v, vz: Math.sin(q) * s * 1.4, size: rnd(.62, .34), grow: 1.1, life: rnd(.40, .16) * (up > 6 ? 1.6 : 1), r: 1, g: .46 + .42 * c, b: .12 + .55 * c * c, a: .62, drag: .985, glow: 1 }); }
     for (let i = 0; i < 2; i++) { const q = rnd(TAU); r.spark({ x: x + Math.cos(q) * .5, y: Math.max(.3, y - 1), z: z + Math.sin(q) * .5, vx: Math.cos(q) * rnd(3), vy: -rnd(16, 8), vz: Math.sin(q) * rnd(3), size: .05, life: rnd(.8, .3), r: 1, g: .72, b: .34, a: 1, drag: .98, glow: 1, shape: 2 }); }
     // It strikes the pad and rolls out in every direction, bright near the fire and grey beyond it.
     if (near > 0) for (let i = 0; i < 4; i++) { const q = rnd(TAU), v = rnd(17, 9) * near; r.spark({ x: x + Math.cos(q) * 1.6, y: rnd(.5, .15), z: z + Math.sin(q) * 1.6, vx: Math.cos(q) * v, vy: rnd(.9, .1), vz: Math.sin(q) * v, size: rnd(1.0, .5), grow: rnd(1.5, .8), life: rnd(3.6, 2), r: .95, g: .82, b: .70, a: .15 * near, drag: .957, drift: .12 }); }
@@ -72,6 +72,7 @@ function launch() {
     if (T < 4.4) wind(T); else if (T < 6.2) held(T); else if (T < 8) fire(T); else if (T < 13.2) lift(T); else if (T < 18.2) away(T, dt); else if (T < 24) moon(T, dt); else home(T, dt);
   }, props(f) {
     for (let i = 1; i <= 6; i++) instances(f, ARK + i, (d, o) => { d[o] = ark[0]; d[o + 1] = ark[1]; d[o + 2] = ark[2]; d[o + 7] = i <= lit ? 1 : 0; });
+    for (const m in G.r.models) if (m == 16 || m >= 100) instances(f, m, (d, o) => { if (d[o + 1] > 2.4) d[o + 10] = 0; }); // couriers and what they carry keep out of the picture
     for (let o = f.table[261 * 2], e = o + f.table[261 * 2 + 1]; o < e; o += 8) if (f.data[o + 3] === 22) f.data[o + 7] = 0; // our own fire lights the ground
     // Nothing grows on the pad, whatever the map says.
     for (const m in G.r.models) if (/^(tree|coral|kelp|bush|rock)/.test(G.r.models[m].name)) instances(f, m, (d, o) => { if (Math.abs(d[o] - x) < 5.2 && Math.abs(d[o + 2] - z) < 5.2) d[o + 10] = 0; });
@@ -98,7 +99,7 @@ function launch() {
     const e = ss(25.6, 30.5, T), k = (T - 24) / 10, Y = ABOVE, far_ = mix(0, 1, ss(24, 31, T)); ark = [mix(-9, -30, far_), Y + mix(2, 44, far_), mix(0, -70, far_)]; setView({ eye: [0, Y + 9, 42], yaw: mix(0, .02, e), pitch: mix(-.09, -.42, e), fov: mix(.80, .60, ss(26, 34, T)) });
     G.r.moon = moonAt(2.6, .3, .3, 1); G.r.space = { k: 1, earth: aim(0, mix(-1.06, -.90, e)), size: mix(.95, .80, e), sun: aim(mix(.36, .60, k), mix(-.118, .02, ss(24, 27, T))), shine: ss(24, 25.2, T), turn: .3, lights: ss(24.6, 26.6, T), at: [mix(.02, .0, e), mix(.36, .155, e)], town: mix(.18, .25, e) }; G.light = { sun: 0, day: .5 }; plume(dt, 1 - far_ * .5); veil(ss(31.6, 33.7, T));
   }
-  function plume(dt, a) { const [X, Y, Z] = ark; G.r.glow(X, Y - .6, Z, 5, .75, .86, 1, 1.1 * a); for (let i = 0; i < 5; i++) { const q = rnd(TAU), s = rnd(.7); G.r.spark({ x: X + Math.cos(q) * s, y: Y - .1, z: Z + Math.sin(q) * s, vx: Math.cos(q) * s * 2, vy: -rnd(26, 14), vz: Math.sin(q) * s * 2, size: rnd(.5, .28), grow: 1.6, life: rnd(.45, .2), r: .72, g: .84, b: 1, a: .5 * a, drag: 1, glow: 1 }); } }
+  function plume(dt, a) { const [X, Y, Z] = ark; G.r.glow(X, Y - .6, Z, 5, .75, .86, 1, 1.1 * a); for (let i = 0; i < 5; i++) { const q = rnd(TAU), s = rnd(1.2); G.r.spark({ x: X + Math.cos(q) * s, y: Y - .1, z: Z + Math.sin(q) * s, vx: Math.cos(q) * s * 2, vy: -rnd(26, 14), vz: Math.sin(q) * s * 2, size: rnd(.5, .28), grow: 1.6, life: rnd(.45, .2), r: .72, g: .84, b: 1, a: .5 * a, drag: 1, glow: 1 }); } }
 }
 function mist(v) { veil(v, 'radial-gradient(circle at 32% 38%, #b4b3c6, #8789a2 46%, #6d7190)'); }
 export function wireArk() { G.on('staged', e => section(e.a)); G.on('launch', () => { if (!G.hud.ships) launch(); }); }

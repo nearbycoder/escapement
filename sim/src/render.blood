@@ -236,7 +236,9 @@ fn draw_ent(mut v: View, g: Game, i: u64, q: Ask, night: f64) {
     }
     if k.class == C_ACCU { glow = e.aux }
     if k.class == C_LAMP { glow = if on { night } else { 0.0 } }
-    inst(mut v, model_of(e.kind), x, 0.0, z, yaw, tr, tg, tb, glow, e.phase, aux, 1.0, fl)
+    // The Cradle has no recipe to run: its lamps burn and its gears turn for as long as it stands.
+    if k.class == C_CRADLE { glow = 1.0 }
+    inst(mut v, model_of(e.kind), x, 0.0, z, yaw, tr, tg, tb, glow, if k.class == C_CRADLE { g.tick.to_f64() * 0.02 } else { e.phase }, aux, 1.0, fl)
     if on && night > 0.02 {
         if k.class == C_LAMP { eight(mut v, L_GLOW, [x, 1.2, z, 7.0, 1.0, 0.78, 0.45, night]) }
         else if k.class == C_CRAFT && (k.cats & R_FURN) != 0 { eight(mut v, L_GLOW, [x, 0.5, z, 3.2, 1.0, 0.5, 0.2, night * 0.8]) }

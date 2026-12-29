@@ -1,231 +1,1475 @@
 /// Chemistry: plant, refinery, liquefier, autoclave, tank.
 namespace bloodshot.escapement
 
-pub fn chem_plant(mut m: Model) {
-    m.plinth(2.86, 2.86, 0.16, SLAB)
-    m.ink(ENAMEL)
-    m.box(0.0, 0.14, -0.72, 2.5, 0.50, 1.10, 0.08)
-    // Two glass vessels with coloured charges.
-    for i in 0..2 {
-        let x: f32 = if i == 0 { -0.66 } else { 0.66 }
-        m.ink(BRASS)
-        m.lathe(at(x, 0.60, -0.70), [pt(0.52, 0.0), pt(0.52, 0.10), pt(0.44, 0.14)], 16)
-        m.ink(if i == 0 { SEAGLASS } else { ink(0xD9A441, 0u8, 40u8) })
-        m.lathe(at(x, 0.72, -0.70), [pt(0.44, 0.0), pt(0.48, 0.10), pt(0.48, 0.52)], 16)
-        m.ink(ink(0xD8EDE6, 0u8, 30u8))
-        m.lathe(at(x, 0.72, -0.70), [pt(0.48, 0.52), pt(0.46, 0.68), pt(0.32, 0.86), pt(0.14, 0.92)], 16)
-        m.ink(BRASS)
-        m.lathe(at(x, 1.60, -0.70), [pt(0.20, 0.0), pt(0.20, 0.08), pt(0.10, 0.12), pt(0.0, 0.12)], 12)
-        m.band(at(x, 1.18, -0.70), 0.47, 0.515, 0.06, 16)
+/// Clear glass, and the bare metal of the pipework.
+priv const CHEM_CLEAR: Ink = Ink { rgb: 0xCFE6DE, rough: 26u8, kind: GLASS }
+priv const CHEM_PIPE: Ink = Ink { rgb: 0xA9B2B0, metal: 165u8, rough: 88u8, kind: METAL }
+
+priv fn chem_side(i: u64) -> f32 { if i % 2 == 0 { -1.0 } else { 1.0 } }
+/// Point at bearing `a`, counter-clockwise from +X seen from above.
+priv fn chem_polar(x: f32, y: f32, z: f32, r: f32, a: f32) -> bloodshot.V3 { v(x + r * cosf(a), y, z - r * sinf(a)) }
+/// Points round a circle from bearing `a0` to `a1`.
+priv fn chem_round(x: f32, y: f32, z: f32, r: f32, a0: f32, a1: f32, n: u64) -> Vec<bloodshot.V3> {
+    let out: Vec<bloodshot.V3> = []
+    for i in 0..(n + 1) { out.push(chem_polar(x, y, z, r, a0 + (a1 - a0) * i.to_f32() / n.to_f32())) }
+    out
+}
+/// Ring sector outline between two bearings, for `plate`.
+priv fn chem_sector(r0: f32, r1: f32, a0: f32, a1: f32, n: u64) -> Vec<bloodshot.Point2> {
+    let out: Vec<bloodshot.Point2> = []
+    for i in 0..(n + 1) { let a = a0 + (a1 - a0) * i.to_f32() / n.to_f32(); out.push(p2(r1 * cosf(a), r1 * sinf(a))) }
+    for i in 0..(n + 1) { let a = a1 + (a0 - a1) * i.to_f32() / n.to_f32(); out.push(p2(r0 * cosf(a), r0 * sinf(a))) }
+    out
+}
+/// Frame on a round wall at bearing `a`: +Y leaves the wall, -Z climbs it.
+priv fn chem_wall(x: f32, y: f32, z: f32, r: f32, a: f32) -> bloodshot.Transform3D { wall(x + r * cosf(a), y, z - r * sinf(a), v(cosf(a), 0.0, -sinf(a))) }
+
+/// Turned part with its roundness spelled out: big vessels here are many, and each has a budget.
+priv fn Model.chem_turn(mut m: Model, xf: bloodshot.Transform3D, path: [bloodshot.Profile3D], segs: u64, bevel: f32) {
+    let n = if m.detail > 2 { segs * 2 } else if m.near() { segs } else { maxf(5.0, segs.to_f32() * 0.40).to_u64() }
+    m.add_worn(turned(path, n, if m.near() { bevel } else { 0.0 }), xf)
+}
+/// Round section along raw points with its sides spelled out, open at both ends.
+priv fn Model.chem_hose(mut m: Model, path: [bloodshot.V3], r: f32, sides: u64) {
+    let q = bloodshot.Mesh3D {}
+    let last = path.len - 1
+    let across = v(0.0, 0.0, 0.0)
+    for i in 0..path.len {
+        let d0 = if i > 0 { path[i].sub(path[i - 1]).unit() } else { path[1].sub(path[0]).unit() }
+        let d1 = if i < last { path[i + 1].sub(path[i]).unit() } else { d0 }
+        let t = d0.add(d1).unit()
+        if i == 0 { across = t.cross(if std.f32.abs(t.y) > 0.9 { v(1.0, 0.0, 0.0) } else { v(0.0, 1.0, 0.0) }).unit() }
+        across = across.sub(t.mul(across.dot(t))).unit()
+        let up = t.cross(across)
+        for j in 0..sides {
+            let a = j.to_f32() * TAU / sides.to_f32()
+            let d = across.mul(cosf(a)).add(up.mul(sinf(a)))
+            q.vertex(path[i].add(d.mul(r)), d, 0.0, 0.0)
+        }
+        if i > 0 {
+            let o = (i - 1) * sides
+            for j in 0..sides { let g = (j + 1) % sides; oriented(mut q, o + j, o + g, o + sides + j); oriented(mut q, o + g, o + sides + g, o + sides + j) }
+        }
     }
-    m.ink(COPPER)
-    m.pipe([v(-0.66, 1.70, -0.70), v(-0.66, 1.92, -0.70), v(0.66, 1.92, -0.70), v(0.66, 1.70, -0.70)], 0.07, 0.16, 8)
-    // Copper mixing kettle in front with an open agitator.
-    m.lathe(at(0.45, 0.14, 0.72), [pt(0.42, 0.0), pt(0.60, 0.16), pt(0.62, 0.50), pt(0.66, 0.56), pt(0.58, 0.56), pt(0.54, 0.44)], 18)
-    m.ink(ink(0x8FD3B8, 0u8, 50u8))
-    m.lathe(at(0.45, 0.14, 0.72), [pt(0.56, 0.44), pt(0.0, 0.44)], 16)
-    m.ink(IRON)
-    m.beam(v(-0.22, 0.80, 0.72), v(1.12, 0.80, 0.72), 0.12, 0.08, 0.015)
-    // Condenser coil in the west corner.
-    m.ink(COPPER)
-    m.coil(at(-0.80, 0.18, 0.72), 0.32, 0.06, 0.86, 4.0, 32)
-    m.ink(BLUED)
-    m.drum(-0.80, 0.14, 0.72, 0.20, 1.00, 12)
+    m.add(q, bloodshot.Transform3D {})
+}
+/// Hexagon nut head, and a ring of them: the cheapest fastener that still catches the light.
+priv fn Model.chem_nut(mut m: Model, xf: bloodshot.Transform3D, r: f32) {
+    if !m.near() { return }
+    let q = bloodshot.Mesh3D {}
+    let h = r * 0.72
+    let up = v(0.0, 1.0, 0.0)
+    for i in 0..6 { let a = TAU * i.to_f32() / 6.0; q.vertex(v(r * 0.94 * cosf(a), h, r * 0.94 * sinf(a)), up, 0.0, 0.0) }
+    for i in 1..5 { oriented(mut q, 0, i, i + 1) }
+    for i in 0..6 {
+        let a = TAU * i.to_f32() / 6.0
+        let c = TAU * (i + 1).to_f32() / 6.0
+        let out = v(cosf((a + c) * 0.5), 0.0, sinf((a + c) * 0.5))
+        let b = 6 + i * 4
+        q.vertex(v(r * cosf(a), 0.0, r * sinf(a)), out, 0.0, 0.0)
+        q.vertex(v(r * cosf(c), 0.0, r * sinf(c)), out, 0.0, 0.0)
+        q.vertex(v(r * 0.94 * cosf(a), h, r * 0.94 * sinf(a)), out, 0.0, 0.0)
+        q.vertex(v(r * 0.94 * cosf(c), h, r * 0.94 * sinf(c)), out, 0.0, 0.0)
+        oriented(mut q, b, b + 1, b + 2)
+        oriented(mut q, b + 1, b + 3, b + 2)
+    }
+    m.add(q, xf)
+}
+priv fn Model.chem_studs(mut m: Model, xf: bloodshot.Transform3D, ring: f32, n: u64, r: f32) {
+    for i in 0..n { let a = (i.to_f32() + 0.5) * TAU / n.to_f32(); m.chem_nut(xf.compose(at(ring * cosf(a), 0.0, ring * sinf(a))), r) }
+}
+/// Bare quad facing +Y (and -Y too if `both`), for the far meshes: a lit slot, a fan blade.
+priv fn Model.chem_pane(mut m: Model, xf: bloodshot.Transform3D, w: f32, l: f32, both: bool) {
+    let q = bloodshot.Mesh3D {}
+    let sides: u64 = if both { 2 } else { 1 }
+    for k in 0..sides {
+        let up = v(0.0, if k == 0 { 1.0 } else { -1.0 }, 0.0)
+        let b = k * 4
+        for i in 0..4 { q.vertex(v(chem_side(i) * w * 0.5, 0.0, (if i < 2 { -0.5 } else { 0.5 }) * l), up, 0.0, 0.0) }
+        oriented(mut q, b, b + 1, b + 2)
+        oriented(mut q, b + 1, b + 3, b + 2)
+    }
+    let was = m.held
+    m.hold(true)
+    m.add(q, xf)
+    m.hold(was)
+}
+/// Pressure gauge: brass case, white dial, a red needle that lives.
+priv fn Model.chem_dial(mut m: Model, xf: bloodshot.Transform3D, r: f32, rate: f32) {
+    if !m.near() {
+        let was = m.held
+        m.hold(true)
+        m.ink(BRASS)
+        m.chem_turn(xf, [pt(r * 1.18, r * 0.44), pt(0.0, r * 0.44)], 16, 0.0)
+        m.ink(WHITE)
+        m.chem_turn(xf, [pt(r * 0.95, r * 0.55), pt(0.0, r * 0.55)], 16, 0.0)
+        m.hold(was)
+        let _ = m.moving(.Swing { pivot: xf.origin, axis: xf.y, rate, amp: 0.22 })
+        m.ink(RED)
+        m.chem_pane(xf.compose(at(0.0, r * 0.62, -r * 0.35)), r * 0.16, r * 0.8, false)
+        m.fixed()
+        return
+    }
     m.ink(BRASS)
-    m.dome(at(-0.80, 1.14, 0.72), 0.24, 0.16, 12, 0.0)
-    m.spin(0.45, 0.0, 0.72, v(0.0, 1.0, 0.0), 1.4)
-    m.ink(BRASS)
-    m.gear(at(0.45, 0.90, 0.72), 0.26, 10, 0.06, 4)
-    m.ink(STEEL)
-    m.tube(v(0.45, 0.4, 0.72), v(0.45, 0.98, 0.72), 0.045, 0.045, 6, true)
-    m.box_at(at(0.45, 0.62, 0.72), 0.94, 0.07, 0.08, 0.0)
-    m.box_at(at(0.45, 0.62, 0.72), 0.08, 0.07, 0.94, 0.0)
+    m.chem_turn(xf, [pt(r * 1.02, 0.0), pt(r * 1.18, r * 0.30), pt(r * 1.18, r * 0.46), pt(r * 1.0, r * 0.50), pt(r * 0.97, r * 0.37)], 18, 0.0)
+    m.ink(WHITE)
+    m.chem_turn(xf, [pt(r, r * 0.38), pt(0.0, r * 0.38)], 18, 0.0)
+    let top = xf.compose(at(0.0, r * 0.38, 0.0))
+    for i in 0..13 {
+        m.ink(if i > 9 { RED } else { BLACK })
+        m.mark(top.compose(bloodshot.Transform3D {}.yaw(2.36 - 4.72 * i.to_f32() / 12.0)), 0.0, -r * 0.80, r * (if i % 3 == 0 { 0.075 } else { 0.045 }), r * (if i % 3 == 0 { 0.26 } else { 0.15 }), 0.0)
+    }
+    let _ = m.moving(.Swing { pivot: xf.origin, axis: xf.y, rate, amp: 0.22 })
+    m.ink(RED)
+    m.leaf(top.compose(at(0.0, 0.006, 0.0)), r * 0.78, r * 0.18, 0.7)
+    if m.near() { m.ink(BRASS); m.chem_turn(top, [pt(r * 0.13, 0.004), pt(r * 0.10, r * 0.12), pt(0.0, r * 0.14)], 7, 0.0) }
     m.fixed()
 }
-
-priv fn Model.column(mut m: Model, x: f32, z: f32, r: f32, h: f32, rings: u64, body: Ink) {
-    m.ink(CONCRETE)
-    m.lathe(at(x, 0.12, z), [pt(r + 0.16, 0.0), pt(r + 0.16, 0.12), pt(r + 0.06, 0.18)], 16)
-    m.ink(body)
-    m.lathe(at(x, 0.24, z), [pt(r, 0.0), pt(r, h - r * 0.7), pt(r * 0.82, h - r * 0.28), pt(r * 0.4, h), pt(0.0, h)], 16)
-    for i in 0..rings {
-        m.ink(BRASS)
-        m.band(at(x, 0.24 + (h - r * 0.7) * (i.to_f32() + 0.6) / rings.to_f32(), z), r - 0.01, r + 0.055, 0.075, 16)
+/// Elbowed pipe through the points: `steps` per bend, `sides` round.
+priv fn Model.chem_bend(mut m: Model, pts: [bloodshot.V3], r: f32, bend: f32, steps: u64, sides: u64) {
+    let path: Vec<bloodshot.V3> = [pts[0]]
+    let n = if m.near() { steps } else { 1 }
+    for i in 1..(pts.len - 1) {
+        let p = pts[i]
+        let a = pts[i - 1].sub(p)
+        let c = pts[i + 1].sub(p)
+        let k = minf(bend, 0.49 * minf(a.length(), c.length()))
+        let s = p.add(a.unit().mul(k))
+        let e = p.add(c.unit().mul(k))
+        for j in 0..(n + 1) { let t = j.to_f32() / n.to_f32(); path.push(s.lerp(p, t).lerp(p.lerp(e, t), t)) }
     }
+    path.push(pts[pts.len - 1])
+    m.chem_hose(path, r, if m.near() { sides } else { 4 })
+}
+/// Plain collar round a pipe along `d`.
+priv fn Model.chem_collar(mut m: Model, p: bloodshot.V3, d: bloodshot.V3, r: f32, wide: f32, color: Ink) {
+    m.ink(color)
+    m.chem_turn(bloodshot.Transform3D.align_y(p, d.unit()), [pt(r * 1.0, -0.036), pt(wide, -0.024), pt(wide, 0.024), pt(r * 1.0, 0.036)], if wide < 0.09 { 9 } else { 12 }, 0.0)
+}
+/// Machine bed: dark footing, shadow gap, painted deck with an inlaid brass line, holding-down bolts.
+priv fn Model.chem_bed(mut m: Model, w: f32, d: f32, h: f32) {
+    m.ink(DARK)
+    m.plate(at(0.0, 0.0, 0.0), rect(w, d, 0.10, if m.near() { 3 } else { 1 }), NO_HOLES, h * 0.44, 0.008)
+    if m.near() { m.ink(BLACK); m.box(0.0, h * 0.40, 0.0, w - 0.10, h * 0.18, d - 0.10, 0.0) }
+    m.ink(SLAB)
+    m.plate(at(0.0, h * 0.54, 0.0), rect(w - 0.03, d - 0.03, 0.12, if m.near() { 3 } else { 1 }), NO_HOLES, h * 0.46, 0.018)
+    if !m.near() { return }
+    m.ink(BRASS)
+    m.add_worn(plate_mesh(rect(w - 0.17, d - 0.17, 0.10, 2), [rect(w - 0.215, d - 0.215, 0.085, 2)], 0.006, 0.0, true, 1), at(0.0, h - 0.002, 0.0))
+    m.ink(STEEL)
+    for i in 0..4 { m.chem_nut(at(chem_side(i) * (w * 0.5 - 0.20), h, (if i < 2 { -1.0 } else { 1.0 }) * (d * 0.5 - 0.20)), 0.052) }
+}
+/// Fluid nozzle on the edge of the footprint: the pipes' own bore and height, a bolted brass
+/// flange looking along `d`, a stub running `back` into the machine.
+priv fn Model.chem_port(mut m: Model, x: f32, z: f32, d: bloodshot.V3, back: f32) {
+    let xf = bloodshot.Transform3D.align_y(v(x, PIPE_Y, z).sub(d.mul(0.012)), d)
+    m.hold(true)
+    m.ink(CHEM_PIPE)
+    m.chem_turn(xf, [pt(PIPE_R, -back), pt(PIPE_R, -0.10)], 16, 0.0)
+    m.ink(BRASS)
+    if m.near() { m.chem_turn(xf, [pt(PIPE_R, -0.110), pt(0.198, -0.050), pt(0.198, -0.006), pt(0.192, 0.0), pt(0.108, 0.0)], 16, 0.0) }
+    else { m.chem_turn(xf, [pt(0.185, -0.09), pt(0.198, 0.0), pt(0.108, 0.0)], 16, 0.0) }
+    m.ink(BLACK)
+    m.chem_turn(xf, [pt(0.110, 0.001), pt(0.0, -0.03)], 10, 0.0)
+    m.hold(false)
+    if !m.near() { return }
+    m.ink(IRON_HI)
+    for i in 0..6 {
+        let a = TAU * (i.to_f32() + 0.5) / 6.0
+        let p = xf.point(v(0.156 * cosf(a), -0.001, 0.156 * sinf(a)))
+        if p.y > PIPE_Y - 0.01 { m.chem_nut(bloodshot.Transform3D.align_y(p, d), 0.018) }
+    }
+}
+/// Upright electric motor: finned case, brass bonnet, lifting eye.
+priv fn Model.chem_motor(mut m: Model, xf: bloodshot.Transform3D, r: f32, h: f32, body: Ink) {
+    let segs: u64 = if r < 0.135 { 12 } else { 16 }
+    if !m.near() {
+        if r < 0.135 { return }
+        m.hold(true)
+        m.ink(body)
+        m.chem_turn(xf, [pt(r, 0.0), pt(r, h - 0.06)], segs, 0.0)
+        m.ink(BRASS)
+        m.chem_turn(xf, [pt(r, h - 0.06), pt(r * 0.8, h), pt(0.0, h + 0.014)], segs, 0.0)
+        m.hold(false)
+        return
+    }
+    m.ink(GUN)
+    m.chem_turn(xf, [pt(r * 1.22, 0.0), pt(r * 1.22, 0.028), pt(r * 0.90, 0.034)], segs, 0.0)
+    m.ink(body)
+    let path: Vec<bloodshot.Profile3D> = []
+    let n: u64 = if m.near() { 3 } else { 0 }
+    let hb = h - 0.062
+    path.push(pt(r * 0.90, 0.03))
+    for i in 0..n {
+        let y = 0.045 + (hb - 0.045) * i.to_f32() / n.to_f32()
+        let p = (hb - 0.045) / n.to_f32()
+        path.push(pt(r, y + p * 0.10)); path.push(pt(r, y + p * 0.60)); path.push(pt(r * 0.86, y + p * 0.80))
+    }
+    path.push(pt(r * 0.96, hb))
+    m.chem_turn(xf, path, segs, 0.0)
+    m.ink(BRASS)
+    m.chem_turn(xf, [pt(r * 0.98, hb), pt(r * 0.98, h - 0.028), pt(r * 0.90, h - 0.008), pt(r * 0.70, h), pt(0.0, h + 0.014)], segs, 0.0)
+    if !m.near() { return }
+    m.ink(IRON_HI)
+    m.chem_studs(xf.compose(at(0.0, 0.027, 0.0)), r * 1.09, 6, 0.013)
+    if segs < 16 { return }
+    m.ink(STEEL)
+    m.torus(xf.compose(at(0.0, h + 0.030, 0.0)).pitch(PI * 0.5), 0.026, 0.007)
+}
+
+// ---------------------------------------------------------------- chemical plant
+
+/// Stirred surface: level at the wall, a dimple round the shaft.
+priv fn chem_funnel(q: f32, r: f32, level: f32, dip: f32) -> f32 { let k = maxf(0.0, 1.0 - q / r); level - dip * k * k }
+
+/// The charge of a glass vessel, drawn to the current (turning) part: the liquid seen through the
+/// wall, a vortex on top with foam drawn into it, and the blades that make it.
+priv fn Model.chem_liquor(mut m: Model, x: f32, z: f32, r: f32, foot: f32, level: f32, dip: f32, body: Ink, side: Ink, foam: Ink) {
+    let o = at(x, 0.0, z)
+    m.hold(true)
+    m.ink(side)
+    m.chem_turn(o, [pt(r, foot), pt(r, level - 0.004)], 24, 0.0)
+    let path: Vec<bloodshot.Profile3D> = []
+    let n: u64 = if m.near() { 6 } else { 1 }
+    for i in 0..(n + 1) { let q = r * (1.0 - i.to_f32() / n.to_f32()); path.push(pt(q, chem_funnel(q, r, level, dip))) }
+    // The surface carries a little light of its own while the plant runs.
+    m.ink(Ink { glow: 62u8, ..body })
+    m.chem_turn(o, path, 24, 0.0)
+    let steps: u64 = if m.near() { 18 } else { 5 }
+    m.ink(Ink { glow: 62u8, ..foam })
+    for k in 0..3 {
+        let g = bloodshot.Mesh3D {}
+        for i in 0..(steps + 1) {
+            let t = i.to_f32() / steps.to_f32()
+            let q = r * (0.93 - 0.78 * t)
+            let a = TAU * k.to_f32() / 3.0 + 4.0 * t * (0.6 + 0.4 * t)
+            let w = r * 0.13 * std.f32.sqrt(maxf(0.0, sinf(PI * (0.03 + 0.92 * t)))) * (1.0 - 0.4 * t)
+            for e in 0..2 {
+                let qe = q + chem_side(e) * w * 0.5
+                let p = chem_polar(x, chem_funnel(qe, r, level, dip) + 0.008, z, qe, a)
+                g.vertex(p, v((x - p.x) * dip, 1.0, (z - p.z) * dip).unit(), 0.0, 0.0)
+            }
+            if i > 0 { let b = i * 2; oriented(mut g, b - 2, b - 1, b); oriented(mut g, b - 1, b + 1, b) }
+        }
+        m.add(g, bloodshot.Transform3D {})
+    }
+    m.hold(false)
+    if !m.near() { return }
+    // Gate stirrer: two crossed bars with fingers in the liquid.
+    m.ink(BRASS)
+    for k in 0..4 {
+        let w = at(x, level + 0.030, z).yaw(PI * 0.5 * k.to_f32() + 0.4)
+        m.box_at(w.compose(at(0.200, 0.0, 0.0)), 0.36, 0.030, 0.034, 0.0)
+        m.box_at(w.compose(at(0.345, -0.045, 0.0)), 0.024, 0.09, 0.075, 0.0)
+        m.box_at(w.compose(at(0.205, -0.055, 0.0)), 0.024, 0.09, 0.060, 0.0)
+    }
+    // Beads rising on the glass.
+    m.ink(foam.of(GLASS))
+    for k in 0..7 { m.rivet(chem_wall(x, foot + (level - foot) * (0.12 + 0.76 * chance(k, 5)), z, r - 0.003, TAU * (k.to_f32() + 0.4 * chance(k, 2)) / 7.0), 0.013 + 0.011 * chance(k, 9)) }
+}
+/// Heated glass vessel: enamel mantle with fire behind its slots, clear wall above the charge,
+/// bolted brass lid ring on stays.
+priv fn Model.chem_vessel(mut m: Model, x: f32, z: f32, r: f32, foot: f32, level: f32, lid: f32) {
+    let o = at(x, 0.0, z)
+    m.ink(GUN)
+    if m.near() { m.chem_turn(o, [pt(r + 0.105, 0.14), pt(r + 0.105, 0.170), pt(r + 0.06, 0.176)], 24, 0.008) }
+    m.ink(ENAMEL)
+    m.chem_turn(o, [pt(r + 0.062, 0.170), pt(r + 0.062, foot - 0.10), pt(r + 0.030, foot - 0.035), pt(r + 0.030, foot - 0.02)], 24, 0.008)
+    m.ink(BRASS)
+    if m.near() { m.chem_turn(o, [pt(r + 0.046, foot - 0.03), pt(r + 0.046, foot + 0.006), pt(r + 0.004, foot + 0.022)], 24, 0.008) }
+    if m.near() {
+        for i in 0..7 {
+            let w = chem_wall(x, 0.265, z, r + 0.061, TAU * (i.to_f32() + 0.25) / 7.0)
+            m.ink(BLACK)
+            m.slab(w, 0.170, 0.056, 0.004, 0.0, 0.0)
+            m.ink(FIRE)
+            m.box_at(w.compose(at(0.0, 0.003, 0.004)), 0.140, 0.008, 0.024, 0.0)
+        }
+    }
+    else { m.ink(FIRE); for i in 0..7 { m.chem_pane(chem_wall(x, 0.265, z, r + 0.064, TAU * (i.to_f32() + 0.25) / 7.0), 0.150, 0.034, false) } }
+    m.ink(CHEM_CLEAR)
+    m.chem_turn(o, [pt(r + 0.010, level - 0.03), pt(r + 0.010, lid - 0.01)], 24, 0.0)
+    if m.near() { m.chem_turn(o, [pt(r - 0.012, lid), pt(r - 0.012, level - 0.02)], 24, 0.0) }
+    m.ink(BRASS)
+    m.hold(true)
+    m.chem_turn(o, [pt(r + 0.060, lid - 0.03), pt(r + 0.060, lid + 0.028), pt(r + 0.004, lid + 0.036), pt(r, lid + 0.062), pt(r - 0.042, lid + 0.062), pt(r - 0.042, lid)], 24, 0.008)
+    m.hold(false)
+    if !m.near() { return }
+    for i in 0..6 {
+        let p = chem_polar(x, foot, z, r + 0.032, TAU * (i.to_f32() + 0.5) / 6.0)
+        m.ink(BRASS)
+        m.chem_hose([p, v(p.x, lid - 0.02, p.z)], 0.014, 5)
+        m.ink(STEEL)
+        m.hex(at(p.x, lid + 0.030, p.z), 0.021)
+    }
+}
+/// Water-cooled condenser: copper worm round a clear jacket in a brass cage, copper vapour head.
+priv fn Model.chem_condenser(mut m: Model, x: f32, z: f32, r: f32, y0: f32, y1: f32, wraps: f32) {
+    let o = at(x, 0.0, z)
+    m.ink(GUN)
+    m.chem_turn(o, [pt(r + 0.12, y0 - 0.16), pt(r + 0.12, y0 - 0.12), pt(r + 0.09, y0 - 0.03), pt(0.0, y0 - 0.03)], 24, 0.008)
+    m.ink(CHEM_CLEAR)
+    m.hold(true)
+    m.chem_turn(o, [pt(r * 0.66, y0 - 0.06), pt(r * 0.66, y1 + 0.02)], 16, 0.0)
+    m.ink(COPPER)
+    if m.near() {
+        let path: Vec<bloodshot.V3> = []
+        let n = (wraps * 12.0).to_u64()
+        for i in 0..(n + 1) { let t = i.to_f32() / n.to_f32(); path.push(chem_polar(x, y0 + 0.02 + (y1 - y0 - 0.06) * t, z, r, 0.6 + t * wraps * TAU)) }
+        m.chem_hose(path, 0.056, 6)
+    } else {
+        let path: Vec<bloodshot.Profile3D> = []
+        for i in 0..4 { let y = y0 + (y1 - y0) * i.to_f32() / 4.0; path.push(pt(r * 0.88, y)); path.push(pt(r * 1.14, y + (y1 - y0) * 0.125)) }
+        path.push(pt(r * 0.88, y1))
+        m.add_worn(turned(path, 7, 0.0), o)
+    }
+    m.hold(false)
+    m.ink(BRASS)
+    for i in 0..4 {
+        let p = chem_polar(x, y0 - 0.02, z, r + 0.078, PI * (0.25 + 0.5 * i.to_f32()))
+        m.bar(p, v(p.x, y1 + 0.02, p.z), 0.0215)
+    }
+    m.chem_turn(o, [pt(r + 0.112, y1), pt(r + 0.112, y1 + 0.042), pt(r + 0.015, y1 + 0.050)], 28, 0.008)
+    m.ink(COPPER)
+    m.hold(true)
+    m.chem_turn(o, [pt(r + 0.015, y1 + 0.045), pt(r + 0.015, y1 + 0.13), pt(r * 0.93, y1 + 0.205), pt(r * 0.76, y1 + 0.265), pt(r * 0.50, y1 + 0.312), pt(0.10, y1 + 0.335)], 28, 0.0)
+    m.hold(false)
+    m.ink(BRASS)
+    m.chem_turn(o, [pt(0.115, y1 + 0.325), pt(0.115, y1 + 0.355), pt(0.048, y1 + 0.370), pt(0.064, y1 + 0.420), pt(0.040, y1 + 0.450), pt(0.0, y1 + 0.46)], 10, 0.0)
+    if m.near() {
+        m.ink(IRON_HI)
+        m.chem_studs(at(x, y1 + 0.040, z), r + 0.068, 8, 0.018)
+        m.ink(BRASS)
+        m.chem_turn(o, [pt(r + 0.014, y1 + 0.078), pt(r + 0.030, y1 + 0.090), pt(r + 0.030, y1 + 0.108), pt(r + 0.014, y1 + 0.118)], 28, 0.0)
+    }
+}
+/// Small receiver bottle over an outlet.
+priv fn Model.chem_receiver(mut m: Model, x: f32, z: f32, r: f32, h: f32, body: Ink) {
+    let o = at(x, 0.14, z)
+    m.ink(GUN)
+    if m.near() { m.chem_turn(o, [pt(r + 0.045, 0.0), pt(r + 0.045, 0.03), pt(r + 0.018, 0.036), pt(r + 0.018, 0.08), pt(r, 0.09)], 16, 0.0) }
+    m.hold(true)
+    m.ink(body)
+    m.chem_turn(o, [pt(r, 0.06), pt(r, h * 0.60)], 16, 0.0)
+    m.ink(CHEM_CLEAR)
+    m.chem_turn(o, [pt(r + 0.001, h * 0.60), pt(r + 0.001, h * 0.82)], 16, 0.0)
+    m.ink(BRASS)
+    m.chem_turn(o, [pt(r + 0.018, h * 0.78), pt(r + 0.018, h * 0.78 + 0.035), pt(r * 0.86, h * 0.78 + 0.06), pt(r * 0.60, h * 0.78 + 0.110), pt(r * 0.28, h * 0.78 + 0.13), pt(r * 0.26, h * 0.78 + 0.175), pt(0.0, h * 0.78 + 0.18)], 16, 0.007)
+    m.hold(false)
+    if !m.near() { return }
+    m.chem_turn(o, [pt(r, h * 0.36), pt(r + 0.013, h * 0.36 + 0.004), pt(r + 0.013, h * 0.36 + 0.026), pt(r, h * 0.36 + 0.030)], 16, 0.0)
+}
+
+pub fn chem_plant(mut m: Model) {
+    let green = ink(0x86C9B4, 0u8, 40u8)
+    let amber = ink(0xE6A736, 0u8, 40u8)
+    m.chem_bed(2.86, 2.70, 0.14)
+    for i in 0..2 {
+        m.chem_port(chem_side(i), 1.43, v(0.0, 0.0, 1.0), 0.48)
+        m.chem_port(chem_side(i), -1.43, v(0.0, 0.0, -1.0), 0.36)
+    }
+    let cx = 0.675f32
+    let cz = 0.43f32
+    let r = 0.535f32
+    let foot = 0.45f32
+    let level = 1.01f32
+    let lid = 1.10f32
+    for i in 0..2 { m.chem_vessel(chem_side(i) * cx, cz, r, foot, level, lid) }
+    let tz = -0.74f32
+    m.chem_condenser(0.0, tz, 0.35, 0.30, 1.50, 5.75)
+    // Swan necks carry the vapour over; the condensate runs down into the receivers.
+    for i in 0..2 {
+        let s = chem_side(i)
+        let nz = cz - r + 0.010
+        m.ink(COPPER)
+        m.hold(true)
+        m.chem_bend([v(s * 0.60, lid + 0.02, nz), v(s * 0.60, 1.74, nz), v(s * 0.52, 1.74, tz + 0.10), v(s * 0.24, 1.63, tz)], if m.near() { 0.066 } else { 0.085 }, 0.24, 4, 10)
+        m.hold(false)
+        m.chem_collar(v(s * 0.60, lid + 0.090, nz), v(0.0, 1.0, 0.0), 0.066, 0.108, BRASS)
+        if m.near() {
+            m.chem_collar(v(s * 0.60, 1.42, nz), v(0.0, 1.0, 0.0), 0.066, 0.086, BRASS)
+            m.ink(COPPER)
+            m.chem_bend([v(s * 0.30, 0.27, tz - 0.12), v(s * 0.62, 0.27, tz - 0.12), v(s * 0.80, 0.27, -0.86)], 0.042, 0.08, 3, 6)
+        }
+        m.chem_receiver(s * 0.99, -0.86, 0.235, 0.78, ink(if i == 0 { 0x258A70 } else { 0xAE5A06 }, 0u8, 40u8).of(PAINT))
+    }
+    // The movement: a great wheel on the motor's arbor drives both stirrers under one bridge.
+    let gy = 1.335f32
+    let great = 40u64
+    let small = 20u64
+    let k = -8.0f32
+    m.spin(0.0, 0.0, cz, v(0.0, 1.0, 0.0), turns(k))
+    m.ink(BRASS)
+    m.cog(at(0.0, gy, cz), cx * 2.0 / 3.0, great, 0.044, 5, 0.0)
+    if m.near() { m.ink(STEEL); m.bar(v(0.0, 1.12, cz), v(0.0, 1.46, cz), 0.032); m.ink(BLUED); for i in 0..5 { let p = chem_polar(0.0, gy + 0.021, cz, 0.378, TAU * i.to_f32() / 5.0); m.screw(at(p.x, p.y, p.z), 0.018, 0.8 * i.to_f32()) } }
+    for i in 0..2 {
+        let s = chem_side(i)
+        let dir = if i == 0 { PI } else { 0.0 }
+        m.spin(s * cx, 0.0, cz, v(0.0, 1.0, 0.0), turns(-2.0 * k))
+        if i == 0 { m.chem_liquor(s * cx, cz, r, foot, level, 0.17, green, ink(0x258A70, 0u8, 40u8).of(PAINT), ink(0xE6F7EC, 0u8, 60u8)) }
+        else { m.chem_liquor(s * cx, cz, r, foot, level, 0.17, amber, ink(0xAE5A06, 0u8, 40u8).of(PAINT), ink(0xFBE7AE, 0u8, 60u8)) }
+        m.ink(STEEL)
+        m.hold(true)
+        m.bar(v(s * cx, 0.80, cz), v(s * cx, 1.46, cz), 0.030)
+        m.hold(false)
+        m.ink(BRASS)
+        if m.near() { m.chem_turn(at(s * cx, level - 0.03, cz), [pt(0.066, 0.0), pt(0.060, 0.09), pt(0.032, 0.11)], 10, 0.0) }
+        m.ink(STEEL)
+        m.cog(at(s * cx, gy, cz), cx / 3.0, small, 0.054, 3, meshed(great, 0.0, small, dir))
+        if m.near() { m.ink(BRASS); m.chem_turn(at(s * cx, 1.20, cz), [pt(0.032, 0.0), pt(0.052, 0.004), pt(0.052, 0.05), pt(0.032, 0.054)], 12, 0.0) }
+    }
+    m.fixed()
+    // Bridge plate, its two pillars, and the third foot on the condenser cage.
+    let by = 1.410f32
+    m.ink(NAVY)
+    m.hold(true)
+    let shape = [p2(-1.385, -0.055), p2(-0.80, -0.055), p2(-0.675, -0.105), p2(-0.55, -0.055), p2(-0.24, -0.055), p2(0.0, -0.20), p2(0.24, -0.055), p2(0.55, -0.055), p2(0.675, -0.105), p2(0.80, -0.055), p2(1.385, -0.055), p2(1.385, 0.055), p2(0.80, 0.055), p2(0.675, 0.105), p2(0.55, 0.055), p2(0.24, 0.055), p2(0.060, 0.20), p2(0.060, 0.80), p2(-0.060, 0.80), p2(-0.060, 0.20), p2(-0.24, 0.055), p2(-0.55, 0.055), p2(-0.675, 0.105), p2(-0.80, 0.055), p2(-1.385, 0.055)]
+    m.plate(at(0.0, by, cz), if m.near() { eased(shape, 0.07, 1) } else { eased(shape, 0.0, 1) }, NO_HOLES, 0.050, 0.008)
+    m.hold(false)
+    for i in 0..2 {
+        let s = chem_side(i)
+        m.ink(BRASS)
+        m.chem_turn(at(s * 1.325, 0.14, cz), [pt(0.080, 0.0), pt(0.080, 0.03), pt(0.042, 0.07), pt(0.036, 0.62), pt(0.050, 0.64), pt(0.050, 0.69), pt(0.034, 0.71), pt(0.030, 1.27)], 8, 0.0)
+        m.ink(STEEL)
+        m.bolt(at(s * 1.325, by + 0.050, cz), 0.028)
+        if !m.near() { continue }
+        m.ruby_set(at(s * cx, by + 0.048, cz), 0.040)
+        m.ink(BRASS)
+        for j in 0..2 { m.screw(at(s * (cx + 0.125 * chem_side(j)), by + 0.049, cz), 0.018, 0.6 + 1.1 * j.to_f32()) }
+    }
+    m.chem_motor(at(0.0, by + 0.048, cz), 0.150, 0.29, BLUED)
+    if m.near() {
+        m.ink(STEEL)
+        m.bolt(at(0.0, by + 0.050, cz - 0.75), 0.024)
+        m.ink(BRASS)
+        m.bar(v(0.0, by - 0.10, cz - 0.755), v(0.0, by, cz - 0.755), 0.026)
+    }
+    // West: pressure gauge on its post. East: feed valve.
+    m.ink(BRASS)
+    m.chem_turn(at(-1.18, 0.14, -0.33), [pt(0.085, 0.0), pt(0.085, 0.022), pt(0.034, 0.05), pt(0.028, 0.55)], 10, 0.0)
+    m.chem_dial(at(-1.18, 0.68, -0.33).pitch(0.55), 0.115, turns(13.0))
+    m.ink(CHEM_PIPE)
+    m.chem_turn(at(1.18, 0.14, -0.33), [pt(0.085, 0.0), pt(0.085, 0.022), pt(0.050, 0.05), pt(0.050, 0.20), pt(0.078, 0.23), pt(0.078, 0.32), pt(0.035, 0.36), pt(0.020, 0.46)], 9, 0.0)
+    m.valve(at(1.18, 0.62, -0.33), 0.125, turns(3.0), RED)
+}
+
+// ---------------------------------------------------------------- refinery
+
+/// Curved gallery on brackets: grating, posts, a brass top rail. Bearings run a0 to a1.
+priv fn Model.chem_gallery(mut m: Model, x: f32, y: f32, z: f32, r0: f32, r1: f32, a0: f32, a1: f32, rail: f32, posts: u64) {
+    let span = a1 - a0
+    let n: u64 = if m.near() { maxf(6.0, span * std.f32.sqrt(r1) * (if r1 > 1.0 { 5.2 } else { 3.6 }) + 0.5).to_u64() } else { maxf(4.0, span * (if r1 > 1.0 { 1.75 } else { 1.2 })).to_u64() }
+    let edge = r1 - 0.022
+    m.hold(true)
+    m.ink(IRON)
+    m.plate(at(x, y, z), chem_sector(r0, r1, a0, a1, n), NO_HOLES, 0.030, 0.0)
+    m.ink(BRASS)
+    m.chem_hose(chem_round(x, y + rail, z, edge, a0, a1, n), if m.near() { 0.017 } else { 0.026 }, if m.near() { 3 } else { 2 })
+    m.hold(false)
+    if !m.near() { return }
+    m.chem_hose(chem_round(x, y + rail * 0.54, z, edge, a0, a1, n), 0.011, 3)
+    m.ink(IRON_HI)
+    for i in 0..(posts + 1) { let p = chem_polar(x, y + 0.02, z, edge, a0 + span * i.to_f32() / posts.to_f32()); m.chem_hose([p, v(p.x, y + rail, p.z)], 0.013, 3) }
+    m.ink(BLACK)
+    let bars = (span * r1 / 0.18).to_u64()
+    for i in 0..bars { m.mark(at(x, y + 0.029, z).yaw(a0 + span * (i.to_f32() + 0.5) / bars.to_f32()), (r0 + r1) * 0.5, 0.0, (r1 - r0) * 0.74, 0.030, 0.0) }
+    m.ink(GUN)
+    let arms = (posts + 1) / 2
+    for i in 0..arms {
+        let a = a0 + span * (i.to_f32() + 0.5) / arms.to_f32()
+        m.beam(chem_polar(x, y - (r1 - r0) * 0.75, z, r0 - 0.02, a), chem_polar(x, y + 0.002, z, r1 - 0.05, a), 0.026, 0.034, 0.0)
+    }
+}
+/// Ladder standing off a wall frame, climbing `h`.
+priv fn Model.chem_ladder(mut m: Model, w: bloodshot.Transform3D, wide: f32, h: f32) {
+    if !m.near() { m.ink(IRON_HI); m.slab(w.compose(at(0.0, 0.07, -h * 0.5)), wide, h, 0.01, 0.0, 0.0); return }
+    m.ink(IRON_HI)
+    for i in 0..2 { let x = chem_side(i) * wide * 0.5; m.chem_hose([w.point(v(x, 0.075, 0.0)), w.point(v(x, 0.075, -h))], 0.017, 3) }
+    let n = (h / 0.155).to_u64()
+    for i in 0..n { let q = -h * (i.to_f32() + 0.5) / n.to_f32(); m.chem_hose([w.point(v(-wide * 0.5, 0.075, q)), w.point(v(wide * 0.5, 0.075, q))], 0.012, 3) }
+}
+/// Profile going straight from (r0, y0) to (r1, y1) in `n` steps, then on through `top`. The
+/// exporter halves any edge over a third of a metre until it fits; even thirds cost less.
+priv fn chem_rise(r0: f32, r1: f32, y0: f32, y1: f32, n: u64, top: [bloodshot.Profile3D]) -> Vec<bloodshot.Profile3D> {
+    let out: Vec<bloodshot.Profile3D> = []
+    for i in 0..(n + 1) { let t = i.to_f32() / n.to_f32(); out.push(pt(r0 + (r1 - r0) * t, y0 + (y1 - y0) * t)) }
+    for q in top { out.push(q) }
+    out
+}
+/// Foot of a column: grouted ring, flared skirt.
+priv fn Model.chem_skirt(mut m: Model, x: f32, z: f32, r: f32, y: f32, segs: u64) {
+    m.ink(CONCRETE)
+    if m.near() { m.chem_turn(at(x, 0.0, z), [pt(r + 0.150, 0.14), pt(r + 0.030, 0.215)], segs, 0.0) }
+    m.ink(GUN)
+    m.chem_turn(at(x, 0.0, z), [pt(r + 0.055, 0.14), pt(r + 0.004, y)], segs, 0.0)
+}
+/// Band round an upright vessel, open underneath where nobody looks.
+priv fn Model.chem_strap(mut m: Model, o: bloodshot.Transform3D, y: f32, r: f32, segs: u64) {
+    if !m.near() { return }
+    m.chem_turn(o, [pt(r + 0.022, y - 0.026), pt(r + 0.022, y + 0.018), pt(r - 0.004, y + 0.027)], segs, 0.0)
+}
+/// Band round a lying vessel, finished on both sides.
+priv fn Model.chem_hoop(mut m: Model, o: bloodshot.Transform3D, y: f32, r: f32, half: f32, proud: f32, segs: u64) {
+    m.chem_turn(o, [pt(r - 0.003, y - half - 0.006), pt(r + proud, y - half), pt(r + proud, y + half), pt(r - 0.003, y + half + 0.006)], segs, 0.0)
+}
+/// Forced-draught cooler over the pipe rack: tube bank, bell, five-bladed fan on its own part.
+priv fn Model.chem_fan(mut m: Model, x: f32, y: f32, z: f32, k: f32) {
+    m.ink(GUN)
+    m.box(x, y, z, 1.12, 0.10, 0.70, 0.0)
+    if m.near() { m.ink(STEEL); for i in 0..10 { let q = (i.to_f32() - 4.5) * 0.066; let e = std.f32.sqrt(0.335 * 0.335 - q * q); for k in 0..2 { m.mark(at(x, y + 0.100, z), chem_side(k) * (0.53 + e) * 0.5, q, 0.53 - e, 0.034, 0.0) } } }
+    m.ink(ENAMEL)
+    m.hold(true)
+    if m.near() { m.chem_turn(at(x, y + 0.10, z), [pt(0.345, 0.0), pt(0.335, 0.13), pt(0.362, 0.178), pt(0.312, 0.165), pt(0.312, 0.02)], 18, 0.0) }
+    else { m.chem_turn(at(x, y + 0.10, z), [pt(0.345, 0.0), pt(0.362, 0.178), pt(0.300, 0.165)], 20, 0.0) }
+    m.ink(BLACK)
+    m.chem_turn(at(x, y + 0.10, z), [pt(0.318, 0.024), pt(0.0, 0.024)], 12, 0.0)
+    m.hold(false)
+    m.spin(x, 0.0, z, v(0.0, 1.0, 0.0), turns(k))
+    m.ink(BRASS)
+    m.hold(true)
+    for i in 0..5 {
+        let w = at(x, y + 0.215, z).yaw(TAU * i.to_f32() / 5.0)
+        let b = w.compose(at(0.180, 0.0, 0.0)).pitch(if k > 0.0 { -0.45 } else { 0.45 })
+        if m.near() { m.box_at(b, 0.235, 0.012, 0.120, 0.0) } else { m.chem_pane(b, 0.250, 0.130, false) }
+    }
+    m.ink(RED)
+    m.chem_turn(at(x, y + 0.165, z), [pt(0.080, 0.0), pt(0.080, 0.065), pt(0.045, 0.090), pt(0.0, 0.096)], 10, 0.0)
+    m.hold(false)
+    m.fixed()
 }
 
 pub fn refinery(mut m: Model) {
-    m.plinth(4.86, 4.86, 0.14, SLAB)
-    m.ink(CONCRETE)
-    m.box(0.0, 0.12, 0.0, 4.3, 0.06, 4.3, 0.02)
-    m.column(-1.25, -1.15, 0.68, 3.05, 4, ENAMEL)
-    m.column(0.35, -1.35, 0.52, 2.45, 3, ENAMEL)
-    m.column(1.60, -1.25, 0.42, 1.85, 2, BLUED)
-    // Catwalk round the tall column.
-    m.ink(IRON)
-    m.band(at(-1.25, 1.98, -1.15), 0.66, 0.98, 0.05, 16)
-    m.ink(RED)
-    m.hoop(at(-1.25, 2.26, -1.15), 0.95, 0.022, 16, 3)
-    for i in 0..8 {
-        let a = TAU * i.to_f32() / 8.0
-        m.rod(v(-1.25 + 0.95 * cosf(a), 2.02, -1.15 + 0.95 * sinf(a)), v(-1.25 + 0.95 * cosf(a), 2.26, -1.15 + 0.95 * sinf(a)), 0.014)
-    }
-    // Overhead vapour lines.
-    m.ink(COPPER)
-    m.pipe([v(-1.25, 3.2, -1.15), v(-1.25, 3.42, -1.15), v(0.35, 3.42, -1.35), v(0.35, 2.6, -1.35)], 0.10, 0.25, 8)
-    m.pipe([v(0.35, 2.05, -0.86), v(0.35, 2.05, -0.55), v(1.60, 2.05, -0.60), v(1.60, 1.8, -1.0)], 0.08, 0.2, 8)
-    m.pipe([v(-1.9, 0.6, -0.8), v(-2.1, 0.6, -0.4), v(-2.1, 0.6, 1.2), v(-1.5, 0.6, 1.2)], 0.09, 0.2, 8)
-    m.pipe([v(1.6, 0.5, -0.8), v(1.6, 0.5, 0.4)], 0.09, 0.2, 8)
-    // Horizontal separator drum in front.
+    m.chem_bed(4.86, 4.70, 0.14)
+    for i in 0..2 { m.chem_port(chem_side(i), 2.43, v(0.0, 0.0, 1.0), 0.62) }
+    for i in 0..3 { m.chem_port((i.to_f32() - 1.0) * 2.0, -2.43, v(0.0, 0.0, -1.0), 0.52) }
+
+    // ---- The great tower: cream, strapped, two galleries, its vapour main coming down the front.
+    let ax = -1.36f32
+    let az = -1.08f32
+    let ar = 0.55f32
+    let a = at(ax, 0.0, az)
+    m.hold(true)
+    m.chem_skirt(ax, az, ar, 0.52, 20)
     m.ink(ENAMEL)
-    m.lathe(bloodshot.Transform3D.align_y(v(-1.55, 0.78, 1.25), v(1.0, 0.0, 0.0)), [pt(0.0, -0.14), pt(0.32, -0.06), pt(0.46, 0.10), pt(0.46, 1.60), pt(0.32, 1.76), pt(0.0, 1.84)], 16)
-    m.ink(RED)
-    m.puck(lay_x(-1.12, 0.78, 1.25), 0.50, 0.10, 16)
-    m.puck(lay_x(-0.10, 0.78, 1.25), 0.50, 0.10, 16)
-    m.ink(IRON)
-    m.box(-1.12, 0.14, 1.25, 0.18, 0.4, 0.70, 0.02)
-    m.box(-0.10, 0.14, 1.25, 0.18, 0.4, 0.70, 0.02)
-    m.dial(at(-0.6, 1.23, 1.25), 0.17, ENAMEL, 12, 6)
-    // Fired heater with a glowing slot and the flare stack beside it.
+    m.chem_turn(a, chem_rise(ar, ar, 0.53, 2.90, if m.near() { 7 } else { 1 }, [pt(ar * 0.94, 3.04), pt(ar * 0.76, 3.13), pt(ar * 0.46, 3.195), pt(0.12, 3.215)]), 22, 0.0)
+    m.hold(false)
+    m.ink(BRASS)
+    for i in 0..3 { m.chem_strap(a, [0.53f32, 2.02, 2.91][i], ar, 20) }
+    m.chem_gallery(ax, 1.42, az, ar + 0.01, ar + 0.27, 2.0, 6.05, 0.21, 7)
+    m.chem_gallery(ax, 2.46, az, ar + 0.01, ar + 0.27, -1.18, 4.30, 0.21, 9)
+    m.chem_ladder(chem_wall(ax, 0.16, az, ar, 4.10), 0.17, 1.42)
+    m.chem_ladder(chem_wall(ax, 1.45, az, ar, 5.62), 0.17, 1.18)
+    m.ink(COPPER)
+    m.hold(true)
+    m.chem_bend([v(ax, 3.19, az), v(ax, 3.46, az), v(ax, 3.46, az + ar + 0.17), v(ax, 1.62, az + ar + 0.17), v(ax, 1.62, 0.72)], 0.088, 0.24, 3, 8)
+    m.hold(false)
+    m.chem_collar(v(ax, 3.25, az), v(0.0, 1.0, 0.0), 0.088, 0.145, BRASS)
+    if m.near() {
+        m.chem_collar(v(ax, 2.18, az + ar + 0.17), v(0.0, 1.0, 0.0), 0.088, 0.118, BRASS)
+        for i in 0..2 {
+            let w = chem_wall(ax, 0.86 + 1.88 * i.to_f32(), az, ar - 0.006, 5.35 - 0.35 * i.to_f32())
+            m.ink(GUN)
+            m.chem_turn(w, [pt(0.125, 0.0), pt(0.125, 0.045), pt(0.0, 0.055)], 12, 0.0)
+            m.ink(BRASS)
+            m.chem_studs(w.compose(at(0.0, 0.050, 0.0)), 0.092, 5, 0.018)
+        }
+    }
+
+    // ---- Vacuum tower: navy, broad below and slim above.
+    let bx = 0.42f32
+    let bz = -1.52f32
+    let b = at(bx, 0.0, bz)
+    m.hold(true)
+    m.chem_skirt(bx, bz, 0.42, 0.64, 18)
+    m.ink(NAVY)
+    if m.near() { m.chem_turn(b, chem_rise(0.45, 0.45, 0.63, 1.64, 3, [pt(0.30, 1.92), pt(0.30, 2.21), pt(0.30, 2.50), pt(0.265, 2.60), pt(0.16, 2.665), pt(0.0, 2.69)]), 18, 0.0) }
+    else { m.chem_turn(b, [pt(0.45, 0.55), pt(0.45, 1.70), pt(0.30, 1.92), pt(0.30, 2.50), pt(0.20, 2.64), pt(0.0, 2.69)], 18, 0.0) }
+    m.hold(false)
+    m.ink(BRASS)
+    for i in 0..3 { m.chem_strap(b, [0.65f32, 1.17, 1.67][i], 0.45, 18) }
+    m.chem_strap(b, 2.46, 0.30, 16)
+    m.chem_gallery(bx, 1.93, bz, 0.31, 0.60, 2.9, 7.6, 0.20, 7)
+    m.chem_ladder(chem_wall(bx, 0.16, bz, 0.45, 5.35), 0.16, 1.92)
+    m.ink(CHEM_PIPE)
+    m.hold(true)
+    m.chem_bend([v(bx, 2.66, bz), v(bx, 2.90, bz), v(1.02, 2.90, -1.40), v(1.02, 0.62, -1.40), v(1.38, 0.62, -1.28)], 0.062, 0.16, 3, 7)
+    m.hold(false)
+    m.chem_collar(v(bx, 2.74, bz), v(0.0, 1.0, 0.0), 0.062, 0.105, BRASS)
+
+    // ---- Spirit still: a small copper column flanged at every tray, with glasses between.
+    let qx = 1.62f32
+    let qz = -1.20f32
+    let q = at(qx, 0.0, qz)
+    m.hold(true)
+    m.chem_skirt(qx, qz, 0.24, 0.46, 16)
+    m.ink(COPPER)
+    let still: Vec<bloodshot.Profile3D> = [pt(0.27, 0.45), pt(0.27, 1.90), pt(0.33, 2.00), pt(0.31, 2.12), pt(0.20, 2.23), pt(0.085, 2.30)]
+    m.chem_turn(q, still, 16, 0.0)
+    m.chem_bend([v(qx, 2.26, qz), v(qx, 2.52, qz), v(2.10, 2.52, qz), v(2.10, 0.14, qz)], 0.058, 0.16, 3, 7)
+    m.hold(false)
+    m.ink(BRASS)
+    if m.near() { for i in 0..5 { let y = 0.48 + 0.355 * i.to_f32(); m.chem_turn(q, [pt(0.325, y - 0.032), pt(0.325, y + 0.024), pt(0.262, y + 0.034)], 16, 0.0) } }
+    else { for i in 0..2 { let y = 0.84 + 0.70 * i.to_f32(); m.chem_turn(q, [pt(0.335, y - 0.05), pt(0.335, y + 0.05), pt(0.262, y + 0.06)], 14, 0.0) } }
+    if m.near() {
+        for i in 0..4 {
+            let w = chem_wall(qx, 0.658 + 0.355 * i.to_f32(), qz, 0.262, 4.71)
+            m.ink(BRASS)
+            m.chem_turn(w, [pt(0.082, 0.0), pt(0.082, 0.028), pt(0.060, 0.030)], 9, 0.0)
+            m.ink(SEAGLASS)
+            m.chem_turn(w, [pt(0.062, 0.022), pt(0.030, 0.036), pt(0.0, 0.040)], 9, 0.0)
+        }
+    }
+
+    // ---- Fired heater in the middle: a hooped brick kiln, fire behind every slot, and the stack
+    // that makes it the tallest thing on the site.
+    let o = at(0.0, 0.0, 0.0)
+    m.ink(GUN)
+    m.chem_turn(o, [pt(0.65, 0.14), pt(0.54, 0.225)], 20, 0.0)
     m.ink(BRICK)
-    m.box(1.45, 0.14, 1.20, 1.20, 0.96, 1.20, 0.08)
+    m.hold(true)
+    m.chem_turn(o, chem_rise(0.555, 0.300, 0.56, 1.32, if m.near() { 3 } else { 1 }, []), 20, 0.0)
+    m.chem_turn(o, [pt(0.555, 0.22), pt(0.555, 0.56)], 20, 0.0)
+    m.ink(GUN)
+    m.chem_turn(o, [pt(0.345, 1.285), pt(0.345, 1.345), pt(0.215, 1.440), pt(0.195, 1.560)], 16, 0.0)
+    m.ink(ENAMEL)
+    m.chem_turn(o, chem_rise(0.180, 0.158, 1.55, 2.82, if m.near() { 4 } else { 1 }, []), 14, 0.0)
+    m.ink(RED)
+    m.chem_turn(o, [pt(0.160, 2.80), pt(0.158, 3.10)], 14, 0.0)
+    m.ink(GUN)
+    if m.near() { m.chem_turn(o, [pt(0.150, 3.09), pt(0.205, 3.28), pt(0.205, 3.40), pt(0.160, 3.40), pt(0.130, 3.28)], 14, 0.0) } else { m.chem_turn(o, [pt(0.150, 3.09), pt(0.205, 3.40), pt(0.150, 3.40)], 14, 0.0) }
+    m.ink(BLACK)
+    m.chem_turn(o, [pt(0.140, 3.30), pt(0.0, 3.26)], 8, 0.0)
+    m.hold(false)
     m.ink(IRON)
-    m.box(1.45, 1.08, 1.20, 1.28, 0.10, 1.28, 0.03)
-    m.ink(FIRE)
-    m.box_at(at(1.45, 0.44, 1.812), 0.72, 0.16, 0.02, 0.0)
-    m.box_at(at(1.45, 0.70, 1.812), 0.72, 0.08, 0.02, 0.0)
-    m.stack(1.45, 1.16, 1.20, 0.24, 0.95, IRON)
-    m.ink(IRON)
-    m.tube(v(2.12, 0.14, -2.05), v(2.12, 2.75, -2.05), 0.07, 0.05, 8, false)
+    m.chem_strap(o, 0.555, 0.555, 20)
     m.ink(BRASS)
-    m.lathe(at(2.12, 2.72, -2.05), [pt(0.05, 0.0), pt(0.14, 0.14), pt(0.10, 0.14)], 10)
-    let _ = m.moving(.Bob { axis: v(0.0, 1.0, 0.0), rate: 3.0, amp: 0.035 })
-    m.ink(FIRE)
-    m.lathe(at(2.12, 2.84, -2.05), [pt(0.04, 0.0), pt(0.12, 0.12), pt(0.07, 0.30), pt(0.0, 0.50)], 8)
-    m.wheel(at(0.72, 1.0, 1.25).pitch(PI * 0.5), 0.20, 0.6, RED)
-    m.spin(0.35, 0.0, 0.35, v(0.0, 1.0, 0.0), 1.0)
-    m.ink(BRASS)
-    m.gear(at(0.35, 0.62, 0.35), 0.44, 14, 0.09, 5)
-    m.fixed()
+    m.chem_strap(o, 1.58, 0.182, 14)
+    m.chem_strap(o, 2.79, 0.160, 14)
+    let slots: u64 = 10
+    for i in 0..slots {
+        // Every other facet of the cone carries a fire slot in an iron frame.
+        let g = TAU * (i.to_f32() * 2.0 + 0.5) / 20.0
+        let w = chem_wall(0.0, 0.90, 0.0, 0.434, g).pitch(-0.324)
+        if !m.near() { m.ink(FIRE); m.chem_pane(w.compose(at(0.0, 0.030, 0.0)), 0.080, 0.36, false); continue }
+        m.ink(IRON)
+        m.slab(w, 0.126, 0.46, 0.026, 0.0, 0.0)
+        m.ink(FIRE)
+        for k in 0..3 { m.mark(w.compose(at(0.0, 0.026, 0.0)), 0.0, (k.to_f32() - 1.0) * 0.132, 0.074, 0.108, 0.0) }
+    }
+
+    // ---- Pipe rack across the site with two fan coolers on top.
+    let rz = 0.98f32
+    let ry = 1.16f32
     m.ink(BLUED)
-    m.drum(0.35, 0.16, 0.35, 0.30, 0.40, 12)
+    m.hold(true)
+    let cuts: u64 = if m.near() { 3 } else { 1 }
+    for i in 0..4 {
+        let x = [-2.16f32, -0.70, 0.70, 2.16][i]
+        for k in 0..2 { if !m.near() && k == 0 { continue }; for j in 0..cuts { m.box(x, 0.135 + 0.338 * j.to_f32(), rz + chem_side(k) * 0.27, 0.080, if m.near() { 0.338 } else { ry - 0.135 }, 0.080, 0.0) } }
+        if m.near() { m.chem_hose([v(x, ry - 0.045, rz - 0.31), v(x, ry - 0.045, rz + 0.31)], 0.052, 4) }
+    }
+    for k in 0..2 {
+        if m.near() { for j in 0..13 { m.box((j.to_f32() - 6.0) * 0.337, ry - 0.08, rz + chem_side(k) * 0.27, 0.337, 0.08, 0.055, 0.0) } }
+        else { m.box(0.0, ry - 0.08, rz + chem_side(k) * 0.27, 4.38, 0.08, 0.055, 0.0) }
+    }
+    m.hold(false)
+    if m.near() { for i in 0..2 { let s = chem_side(i); m.beam(v(s * 2.12, 0.62, rz + 0.27), v(s * 1.68, ry - 0.06, rz + 0.27), 0.040, 0.040, 0.0); m.beam(v(s * 0.74, 0.62, rz + 0.27), v(s * 1.18, ry - 0.06, rz + 0.27), 0.040, 0.040, 0.0) } }
+    let runs = [COPPER, BRASS, CHEM_PIPE, COPPER]
+    for i in 0..4 {
+        m.ink(runs[i])
+        let z = rz - 0.195 + 0.13 * i.to_f32()
+        let e = wall(0.0, ry + 0.045, z, v(1.0, 0.0, 0.0))
+        if !m.near() { m.hold(true); m.box(0.0, ry + 0.010, z, 4.50, 0.080, 0.095, 0.0); m.hold(false); continue }
+        m.chem_turn(e, [pt(0.0, -2.25), pt(0.062, -2.24), pt(0.046, -2.19), pt(0.046, 2.19), pt(0.062, 2.24), pt(0.0, 2.25)], 7, 0.0)
+    }
+    m.chem_fan(ax, ry + 0.10, rz, 40.0)
+    m.chem_fan(-ax, ry + 0.10, rz, -40.0)
+    // Down-comers tie the rack to heater, towers and front row.
+    if m.near() {
+        m.ink(CHEM_PIPE)
+        m.chem_bend([v(0.30, ry + 0.045, rz - 0.195), v(0.30, 0.42, rz - 0.195), v(0.30, 0.42, 0.44)], 0.050, 0.12, 2, 7)
+        m.ink(COPPER)
+        m.chem_bend([v(-0.30, ry + 0.045, rz - 0.065), v(-0.30, 0.42, rz - 0.065), v(-0.30, 0.42, 0.44)], 0.050, 0.12, 2, 7)
+    }
+    if m.near() {
+    m.ink(COPPER)
+    m.chem_bend([v(-0.52, ry + 0.045, rz - 0.195), v(-0.52, ry + 0.26, rz - 0.195), v(-0.52, ry + 0.26, -0.30), v(-0.36, ry + 0.26, -1.25), v(0.02, ry + 0.26, -1.42)], 0.050, 0.14, 2, 7)
+    m.ink(BRASS)
+    m.chem_bend([v(0.48, ry + 0.045, rz + 0.065), v(0.48, ry + 0.045, 1.52), v(0.48, 0.80, 1.52), v(0.48, 0.80, 1.86), v(0.72, 0.80, 1.86)], 0.045, 0.09, 2, 6)
+    }
+
+    // ---- Front west: reflux drum on saddles.
+    let dz = 1.86f32
+    let dy = 0.80f32
+    let d = bloodshot.Transform3D { x: v(0.0, 0.0, -1.0), y: v(1.0, 0.0, 0.0), z: v(0.0, -1.0, 0.0), origin: v(-1.42, dy, dz) }
+    m.ink(ENAMEL)
+    m.hold(true)
+    if m.near() { m.chem_turn(d, [pt(0.0, -0.775), pt(0.18, -0.755), pt(0.29, -0.690), pt(0.33, -0.58), pt(0.33, 0.58), pt(0.29, 0.690), pt(0.18, 0.755), pt(0.0, 0.775)], 18, 0.0) }
+    else { m.chem_turn(d, [pt(0.0, -0.775), pt(0.23, -0.72), pt(0.33, -0.56), pt(0.33, 0.56), pt(0.23, 0.72), pt(0.0, 0.775)], 18, 0.0) }
+    m.hold(false)
+    m.ink(BRASS)
+    for i in 0..2 { if m.near() { m.chem_hoop(d, chem_side(i) * 0.50, 0.33, 0.030, 0.026, 18) } else { m.hold(true); m.chem_turn(d, [pt(0.362, chem_side(i) * 0.5 - 0.04), pt(0.362, chem_side(i) * 0.5 + 0.04)], 18, 0.0); m.hold(false) } }
+    m.ink(BLUED)
+    for i in 0..2 { m.box(-1.42 + chem_side(i) * 0.50, 0.135, dz, 0.16, 0.44, 0.54, 0.0) }
+    m.ink(CHEM_PIPE)
+    m.chem_hose([v(-1.0, 0.18, dz), v(-1.0, 0.52, dz)], 0.105, if m.near() { 12 } else { 5 })
+    m.chem_dial(at(-1.72, dy + 0.355, dz).pitch(0.55), 0.125, turns(13.0))
+    m.ink(BRASS)
+    if m.near() {
+        m.chem_turn(at(-1.72, dy + 0.30, dz), [pt(0.070, 0.0), pt(0.060, 0.04), pt(0.040, 0.05)], 8, 0.0)
+        m.chem_turn(at(-1.36, dy + 0.315, dz), [pt(0.150, 0.0), pt(0.150, 0.040), pt(0.110, 0.055), pt(0.0, 0.065)], 12, 0.0)
+        m.ink(IRON_HI)
+        m.chem_studs(at(-1.36, dy + 0.352, dz), 0.128, 5, 0.018)
+        // Level glass on the front.
+        let w = south(-1.42, dy, dz + 0.322)
+        m.ink(BRASS)
+        m.slab(w, 0.075, 0.34, 0.030, 0.0, 0.0)
+        m.ink(SEAGLASS)
+        m.slab(w, 0.036, 0.26, 0.042, 0.0, 0.0)
+        m.ink(COPPER)
+        m.chem_bend([v(-1.06, dy + 0.31, dz), v(-1.06, 1.32, dz), v(-1.06, 1.32, rz + 0.36)], 0.050, 0.12, 2, 7)
+        m.chem_collar(v(-1.06, dy + 0.345, dz), v(0.0, 1.0, 0.0), 0.050, 0.085, BRASS)
+    }
+
+    // ---- Front east: the great heat exchanger, copper shell between red channel heads.
+    let e = bloodshot.Transform3D { x: v(0.0, 0.0, -1.0), y: v(1.0, 0.0, 0.0), z: v(0.0, -1.0, 0.0), origin: v(1.44, dy, dz) }
+    m.ink(COPPER)
+    m.hold(true)
+    m.chem_turn(e, chem_rise(0.285, 0.285, -0.50, 0.50, if m.near() { 3 } else { 1 }, []), 18, 0.0)
+    m.ink(RED)
+    if m.near() {
+        m.chem_turn(e, [pt(0.285, 0.530), pt(0.285, 0.640), pt(0.225, 0.720), pt(0.0, 0.755)], 18, 0.0)
+        m.chem_turn(e, [pt(0.0, -0.755), pt(0.225, -0.720), pt(0.285, -0.640), pt(0.285, -0.530)], 18, 0.0)
+    } else {
+        m.chem_turn(e, [pt(0.285, 0.50), pt(0.270, 0.66), pt(0.0, 0.755)], 18, 0.0)
+        m.chem_turn(e, [pt(0.0, -0.755), pt(0.270, -0.66), pt(0.285, -0.50)], 18, 0.0)
+    }
+    m.hold(false)
+    for k in 0..2 {
+        let s = chem_side(k)
+        m.ink(BRASS)
+        if m.near() { m.chem_hoop(e, s * 0.500, 0.283, 0.044, 0.066, 18) } else { m.chem_turn(e, [pt(0.345, s * 0.5 - 0.05), pt(0.345, s * 0.5 + 0.05)], 20, 0.0) }
+        if m.near() {
+            if k == 0 { m.chem_hoop(e, 0.0, 0.285, 0.030, 0.024, 18) }
+            // Tie bolts across the flange, the ones on top where they show.
+            m.ink(STEEL)
+            for i in 0..4 { let g = PI * (i.to_f32() + 0.5) / 4.0; m.chem_hose([v(1.44 + s * 0.500 - 0.075, dy + 0.322 * sinf(g), dz + 0.322 * cosf(g)), v(1.44 + s * 0.500 + 0.075, dy + 0.322 * sinf(g), dz + 0.322 * cosf(g))], 0.020, 4) }
+        }
+        m.ink(BLUED)
+        m.box(1.44 + s * 0.30, 0.135, dz, 0.14, 0.44, 0.46, 0.0)
+    }
+    m.ink(CHEM_PIPE)
+    m.chem_hose([v(1.0, 0.18, dz), v(1.0, 0.56, dz)], 0.105, if m.near() { 12 } else { 5 })
+    if m.near() {
+        m.chem_bend([v(1.66, dy + 0.27, dz), v(1.66, 1.30, dz), v(1.66, 1.30, rz + 0.34)], 0.055, 0.10, 2, 7)
+        m.chem_collar(v(1.66, dy + 0.305, dz), v(0.0, 1.0, 0.0), 0.055, 0.095, BRASS)
+    }
+
+    // ---- Charge pump between them: glass volute, great wheel, pinion on an upright motor.
+    let pz = 1.80f32
+    m.ink(GUN)
+    if m.near() { m.box(0.03, 0.135, pz, 0.92, 0.035, 0.66, 0.0) }
+    m.ink(SEAGLASS)
+    m.chem_turn(at(-0.13, 0.165, pz), [pt(0.265, 0.03), pt(0.272, 0.110), pt(0.200, 0.190), pt(0.0, 0.205)], 16, 0.0)
+    m.ink(BRASS)
+    if m.near() { m.chem_turn(at(-0.13, 0.165, pz), [pt(0.300, 0.0), pt(0.300, 0.034), pt(0.255, 0.040)], 16, 0.0); m.chem_turn(at(-0.13, 0.355, pz), [pt(0.120, 0.0), pt(0.055, 0.045), pt(0.050, 0.09)], 10, 0.0) }
+    let gw: u64 = 27
+    let gn: u64 = 9
+    m.spin(-0.13, 0.0, pz, v(0.0, 1.0, 0.0), turns(9.0))
+    m.ink(BRASS)
+    m.hold(true)
+    m.cog(at(-0.13, 0.475, pz), 0.264, gw, 0.045, 5, 0.0)
+    m.hold(false)
+    if m.near() { m.chem_turn(at(-0.13, 0.500, pz), [pt(0.058, 0.0), pt(0.058, 0.022), pt(0.036, 0.026)], 10, 0.0); m.ink(RUBY); m.chem_turn(at(-0.13, 0.500, pz), [pt(0.040, 0.018), pt(0.022, 0.034), pt(0.0, 0.038)], 8, 0.0) }
+    m.fixed()
+    m.chem_motor(at(0.222, 0.165, pz), 0.120, 0.250, BLUED)
+    m.spin(0.222, 0.0, pz, v(0.0, 1.0, 0.0), turns(-27.0))
+    m.ink(STEEL)
+    m.cog(at(0.222, 0.475, pz), 0.088, gn, 0.060, 0, meshed(gw, 0.0, gn, 0.0))
+    if m.near() { m.pin(v(0.222, 0.41, pz), v(0.222, 0.53, pz), 0.022) }
+    m.fixed()
+
+    // ---- Flare on a lattice mast by the east edge.
+    let fx = 2.16f32
+    let fz = -0.12f32
+    m.ink(IRON)
+    m.hold(true)
+    let feet: Vec<bloodshot.V3> = []
+    for i in 0..3 { let g = TAU * i.to_f32() / 3.0; feet.push(v(0.16 * cosf(g), 0.0, 0.16 * sinf(g))) }
+    for i in 0..3 { m.chem_hose([v(fx + feet[i].x, 0.13, fz + feet[i].z), v(fx + feet[i].x * 0.42, 2.78, fz + feet[i].z * 0.42)], if m.near() { 0.022 } else { 0.028 }, 3) }
+    m.hold(false)
+    if m.near() {
+        for j in 0..6 {
+            let y0 = 0.30 + 0.41 * j.to_f32()
+            let k0 = 1.0 - 0.58 * (y0 - 0.13) / 2.65
+            let k1 = 1.0 - 0.58 * (y0 + 0.28) / 2.65
+            for i in 0..3 {
+                let p = feet[i].mul(k0)
+                let g = feet[(i + 1) % 3].mul(k1)
+                m.chem_hose([v(fx + p.x, y0, fz + p.z), v(fx + g.x, y0 + 0.41, fz + g.z)], 0.011, 3)
+            }
+        }
+        m.ink(GUN)
+        m.box(fx, 0.135, fz, 0.40, 0.03, 0.40, 0.0)
+    }
+    m.ink(CHEM_PIPE)
+    m.hold(true)
+    m.chem_hose([v(fx, 0.14, fz), v(fx, 2.96, fz)], if m.near() { 0.034 } else { 0.045 }, if m.near() { 6 } else { 3 })
+    m.ink(BRASS)
+    if m.near() { m.chem_turn(at(fx, 2.90, fz), [pt(0.045, 0.0), pt(0.080, 0.05), pt(0.112, 0.16), pt(0.096, 0.165), pt(0.040, 0.06)], 9, 0.0) } else { m.chem_turn(at(fx, 2.90, fz), [pt(0.045, 0.0), pt(0.112, 0.16)], 9, 0.0) }
+    let _ = m.moving(.Bob { axis: v(0.0, 1.0, 0.0), rate: turns(31.0), amp: 0.030 })
+    m.ink(FIRE)
+    m.chem_turn(at(fx, 3.02, fz), [pt(0.040, 0.0), pt(0.096, 0.09), pt(0.082, 0.20), pt(0.036, 0.34), pt(0.0, 0.46)], 8, 0.0)
+    m.hold(false)
+    m.fixed()
+}
+
+// ---------------------------------------------------------------- liquefier
+
+/// Hoar frost: white, dull, lit from within like ice. And copper on its way there.
+priv const CHEM_FROST: Ink = Ink { rgb: 0xE6F1F4, rough: 118u8, kind: GLASS }
+priv const CHEM_RIME: Ink = Ink { rgb: 0xD9C3B8, metal: 40u8, rough: 125u8, kind: PAINT }
+
+/// Cold painted steel, and the rust line of its welded seams.
+priv const CHEM_SHELL: Ink = Ink { rgb: 0x9CC3D2, rough: 70u8, kind: PAINT }
+priv const CHEM_SEAM: Ink = Ink { rgb: 0x6F98AB, rough: 110u8, kind: PAINT }
+
+/// How far down from the pole the snow reaches at step `i`: eleven rounded runs of unlike length.
+priv fn chem_thaw(i: u64) -> f32 {
+    let k = i / 4
+    let run = 0.10 + 0.30 * chance(k, 21)
+    [0.80f32, 0.80 + run * 0.62, 0.80 + run, 0.80 + run * 0.62][i % 4]
+}
+/// Snow lying on a ball of radius `r`, and the plate seams showing below it.
+priv fn Model.chem_snow(mut m: Model, o: bloodshot.Transform3D, r: f32) {
+    let segs: u64 = if m.near() { 44 } else { 11 }
+    let rows: u64 = if m.near() { 5 } else { 2 }
+    let q = bloodshot.Mesh3D {}
+    for j in 0..(rows + 1) {
+        for i in 0..segs {
+            let a = TAU * i.to_f32() / segs.to_f32()
+            let t = j.to_f32() / rows.to_f32()
+            let e = (if m.near() { chem_thaw(i) } else { 0.92 }) * t
+            // Full depth over most of the cap, rounding off to the shell at the edge.
+            let lip = t * t * t * t * t * t
+            let q0 = r + (if m.near() { 0.040 } else { 0.012 }) * (1.0 - lip) - 0.004 * lip
+            let d = chem_polar(0.0, cosf(e), 0.0, sinf(e), a)
+            let out = chem_polar(0.0, cosf(e) * (1.0 - 0.7 * lip), 0.0, sinf(e) + lip, a).unit()
+            q.vertex(d.mul(q0), out, 0.0, 0.0)
+        }
+        if j == 0 { continue }
+        let b = (j - 1) * segs
+        for i in 0..segs { let g = (i + 1) % segs; if j > 1 { oriented(mut q, b + i, b + g, b + segs + i) }; oriented(mut q, b + g, b + segs + g, b + segs + i) }
+    }
+    m.add(q, o)
+    if !m.near() { return }
+    m.ink(CHEM_SEAM)
+    let s = bloodshot.Mesh3D {}
+    for k in 0..10 {
+        let a = TAU * (k.to_f32() + 0.5) / 10.0
+        let base = k * 10
+        for j in 0..5 {
+            let e = 0.70 + (0.5 * PI - 0.70) * j.to_f32() / 4.0
+            let d = chem_polar(0.0, cosf(e), 0.0, sinf(e), a)
+            for w in 0..2 { let side = v(-sinf(a), 0.0, -cosf(a)).mul(chem_side(w) * 0.008); s.vertex(d.mul(r + 0.004).add(side), d, 0.0, 0.0) }
+            if j > 0 { let b = base + j * 2; oriented(mut s, b - 2, b - 1, b); oriented(mut s, b - 1, b + 1, b) }
+        }
+    }
+    m.add(s, o)
+}
+/// Helix of `wraps` turns from bearing `a0`; returns where the bearing ended.
+priv fn Model.chem_helix(mut m: Model, x: f32, z: f32, r: f32, y0: f32, y1: f32, wraps: f32, a0: f32, wire: f32) -> f32 {
+    let path: Vec<bloodshot.V3> = []
+    let n = (wraps * (if m.near() { 13.0 } else { 6.0 })).to_u64()
+    for i in 0..(n + 1) { let t = i.to_f32() / n.to_f32(); path.push(chem_polar(x, y0 + (y1 - y0) * t, z, r, a0 + t * wraps * TAU)) }
+    m.chem_hose(path, wire, if m.near() { 6 } else { 3 })
+    a0 + wraps * TAU
+}
+/// One side of the boxer compressor, looking out along `s` X: gland, bolted head, fins, red cover.
+priv fn Model.chem_cylinder(mut m: Model, s: f32, y: f32, z: f32) {
+    let o = wall(0.0, y, z, v(s, 0.0, 0.0))
+    m.ink(BRASS)
+    m.chem_turn(o, [pt(0.082, 0.425), pt(0.070, 0.500)], 12, 0.0)
+    m.chem_turn(o, [pt(0.082, 0.425), pt(0.036, 0.420)], 12, 0.0)
+    m.ink(GUN)
+    m.hold(true)
+    m.chem_turn(o, [pt(0.036, 0.495), pt(0.255, 0.500), pt(0.255, 0.545), pt(0.18, 0.550)], 20, 0.0)
+    m.ink(if m.near() { STEEL } else { IRON_HI })
+    let path: Vec<bloodshot.Profile3D> = []
+    if m.near() {
+        for i in 0..6 { let q = 0.568 + 0.074 * i.to_f32(); path.push(pt(0.175, q - 0.012)); path.push(pt(0.248, q)); path.push(pt(0.248, q + 0.030)); path.push(pt(0.175, q + 0.042)) }
+    } else { path.push(pt(0.235, 0.55)); path.push(pt(0.235, 1.01)) }
+    m.chem_turn(o, path, 20, 0.0)
+    m.ink(RED)
+    m.chem_turn(o, [pt(0.255, 1.005), pt(0.255, 1.055), pt(0.205, 1.070), pt(0.185, 1.115), pt(0.120, 1.155), pt(0.0, 1.165)], 20, 0.008)
+    m.hold(false)
+    m.ink(NAVY)
+    m.box(s * 0.785, 0.135, z, 0.44, y - 0.36, 0.27, if m.near() { 0.018 } else { 0.0 })
+    m.ink(BRASS)
+    // Valve chest on the crown.
+    m.box_at(at(s * 0.785, y + 0.262, z), 0.24, 0.085, 0.20, if m.near() { 0.016 } else { 0.0 })
+    if !m.near() { return }
+    m.ink(STEEL)
+    m.chem_studs(o.compose(at(0.0, 1.054, 0.0)), 0.228, 8, 0.018)
+    for i in 0..4 { m.hex(at(s * 0.785 + chem_side(i) * 0.090, y + 0.304, z + (if i < 2 { -0.070 } else { 0.070 })), 0.016) }
+    m.ink(BRASS)
+    m.chem_turn(o, [pt(0.042, 1.155), pt(0.036, 1.200), pt(0.0, 1.206)], 8, 0.0)
 }
 
 pub fn liquefier(mut m: Model) {
-    let frost = ink(0xE4F1F2, 0u8, 70u8)
-    m.plinth(2.86, 2.86, 0.16, SLAB)
-    // Frosted sphere tank and slim cold box.
-    m.ink(IRON)
-    for i in 0..4 {
-        let a = PI * 0.25 + PI * 0.5 * i.to_f32()
-        m.beam(v(-0.55 + 0.62 * cosf(a), 0.14, -0.5 + 0.62 * sinf(a)), v(-0.55 + 0.56 * cosf(a), 0.95, -0.5 + 0.56 * sinf(a)), 0.09, 0.09, 0.0)
-    }
-    m.ink(frost)
-    m.ball(at(-0.55, 0.98, -0.5), 0.76, 20)
-    m.ink(BLUED)
-    m.puck(at(-0.55, 0.98, -0.5), 0.80, 0.10, 20)
-    m.ink(BRASS)
-    m.drum(-0.55, 1.68, -0.5, 0.20, 0.16, 12)
+    m.chem_bed(2.86, 2.70, 0.14)
+    for i in 0..2 { m.chem_port(chem_side(i), 1.43, v(0.0, 0.0, 1.0), 0.50) }
+    m.chem_port(1.0, -1.43, v(0.0, 0.0, -1.0), 0.44)
+    m.chem_port(-1.0, -1.43, v(0.0, 0.0, -1.0), 0.70)
+
+    // ---- Warm end: an opposed-piston compressor worked by a scotch yoke, open to view.
+    let cz = 0.60f32
+    let cy = 0.68f32
+    let stroke = 0.15f32
+    m.ink(NAVY)
+    m.box(0.0, 0.135, cz, 1.02, 0.360, 0.70, if m.near() { 0.040 } else { 0.0 })
     m.ink(ENAMEL)
-    m.box(0.86, 0.14, -0.62, 0.86, 1.46, 0.96, 0.08)
-    m.ink(TEAL)
-    for i in 0..3 { m.box_at(at(0.86, 0.60 + 0.30 * i.to_f32(), -0.132), 0.50, 0.08, 0.02, 0.0) }
+    m.chem_turn(at(0.0, 0.485, cz), [pt(0.445, 0.0), pt(0.445, 0.030), pt(0.420, 0.045), pt(0.0, 0.045)], 28, 0.0)
     m.ink(BRASS)
-    m.box(0.86, 1.56, -0.62, 0.92, 0.08, 1.02, 0.02)
-    m.ink(COPPER)
-    m.pipe([v(-0.55, 1.78, -0.5), v(-0.55, 1.98, -0.5), v(0.86, 1.98, -0.62), v(0.86, 1.6, -0.62)], 0.075, 0.2, 8)
-    // Compressor with a horizontal cooling coil.
-    m.ink(BLUED)
-    m.lathe(bloodshot.Transform3D.align_y(v(-1.1, 0.52, 0.86), v(1.0, 0.0, 0.0)), [pt(0.0, 0.0), pt(0.30, 0.0), pt(0.34, 0.06), pt(0.34, 0.92), pt(0.30, 0.98), pt(0.0, 0.98)], 14)
-    m.ink(COPPER)
-    m.coil(bloodshot.Transform3D.align_y(v(-1.0, 0.52, 0.86), v(1.0, 0.0, 0.0)), 0.39, 0.045, 0.78, 5.0, 40)
-    m.ink(IRON)
-    m.box(-0.6, 0.14, 0.86, 1.0, 0.16, 0.44, 0.02)
-    m.lathe(lay_z(0.62, 0.70, 0.80), [pt(0.56, 0.0), pt(0.60, 0.06), pt(0.60, 0.40), pt(0.54, 0.42), pt(0.50, 0.34), pt(0.0, 0.10)], 20)
+    m.chem_turn(at(0.0, 0.525, cz), [pt(0.445, -0.012), pt(0.445, 0.014), pt(0.415, 0.014), pt(0.415, 0.0)], 28, 0.0)
+    for i in 0..2 { m.chem_cylinder(chem_side(i), cy, cz) }
+    m.ink(GUN)
+    for i in 0..4 { m.box(chem_side(i) * 0.465, 0.48, cz + (if i < 2 { -0.215 } else { 0.215 }), 0.13, cy - 0.40, 0.085, 0.0) }
+    // Crank wheel with its pin and red counterweight.
+    let big: u64 = 36
+    let small: u64 = 9
+    let rp = 0.360f32
+    let k = 20.0f32
+    m.spin(0.0, 0.0, cz, v(0.0, 1.0, 0.0), turns(k))
     m.ink(BRASS)
-    m.hoop(lay_z(0.62, 0.70, 1.22), 0.57, 0.035, 20, 4)
-    m.spin(0.62, 0.70, 1.1, v(0.0, 0.0, 1.0), 3.0)
-    m.ink(BRASS)
-    for i in 0..5 {
-        let a = TAU * i.to_f32() / 5.0
-        let q = bloodshot.Transform3D.compose(at(0.62, 0.70, 1.12), bloodshot.Transform3D {}.rotated_about(v(0.0, 0.0, 1.0), a)).compose(at(0.29, 0.0, 0.0).pitch(0.55))
-        m.box_at(q, 0.44, 0.20, 0.02, 0.0)
-    }
-    m.ink(RED)
-    m.puck(lay_z(0.62, 0.70, 1.15), 0.11, 0.14, 10)
+    m.cog(at(0.0, 0.600, cz), rp, big, 0.046, 5, 0.31)
+    m.ink(STEEL)
+    m.bar(v(0.0, 0.52, cz), v(0.0, 0.62, cz), 0.055)
+    if m.near() { m.ink(RED); m.plate(at(0.0, 0.622, cz), chem_sector(0.10, 0.285, 0.75, 2.39, 7), NO_HOLES, 0.026, 0.006) }
+    m.ink(STEEL)
+    m.pin(v(0.0, 0.615, cz + stroke), v(0.0, 0.728, cz + stroke), 0.035)
+    if m.near() { m.ruby_set(at(0.0, 0.727, cz + stroke), 0.020) }
+    // Yoke and both piston rods.
+    let _ = m.moving(.Bob { axis: v(1.0, 0.0, 0.0), rate: turns(k), amp: stroke })
+    m.ink(STEEL)
+    m.hold(true)
+    let slot: Vec<Vec<bloodshot.Point2>> = [rect(0.074, 0.375, 0.034, 3)]
+    m.plate(at(0.0, 0.656, cz), rect(0.178, 0.490, 0.050, m.steps(3)), slot, 0.048, 0.008)
+    for i in 0..2 { let s = chem_side(i); m.bar(v(s * 0.075, cy, cz), v(s * 0.700, cy, cz), 0.031) }
+    m.hold(false)
+    if m.near() { for i in 0..2 { let s = chem_side(i); m.ink(BRASS); m.chem_turn(wall(s * 0.080, cy, cz, v(s, 0.0, 0.0)), [pt(0.050, 0.0), pt(0.050, 0.035), pt(0.032, 0.045)], 10, 0.0) } }
     m.fixed()
+    // Motor at the front edge, its pinion under the wheel's rim.
+    let mz = cz + rp * 1.25
+    m.chem_motor(at(0.0, 0.14, mz), 0.128, 0.385, BLUED)
+    m.spin(0.0, 0.0, mz, v(0.0, 1.0, 0.0), turns(-4.0 * k))
+    m.ink(STEEL)
+    m.cog(at(0.0, 0.600, mz), rp * 0.25, small, 0.060, 0, meshed(big, 0.31, small, -0.5 * PI))
+    m.pin(v(0.0, 0.52, mz), v(0.0, 0.660, mz), 0.026)
+    m.fixed()
+
+    // ---- Cold end: the gas climbs a coil that freezes as it goes.
+    let hx = 0.80f32
+    let hz = -0.55f32
+    let o = at(hx, 0.0, hz)
+    m.ink(GUN)
+    m.chem_turn(o, [pt(0.480, 0.14), pt(0.480, 0.175), pt(0.440, 0.185), pt(0.440, 0.250), pt(0.0, 0.250)], 24, 0.0)
+    m.ink(ENAMEL)
+    m.hold(true)
+    m.chem_turn(o, [pt(0.265, 0.24), pt(0.265, 1.40)], 14, 0.0)
+    m.ink(COPPER)
+    let a1 = m.chem_helix(hx, hz, 0.350, 0.300, 0.700, 3.0, 1.2, 0.050)
+    m.ink(CHEM_RIME)
+    let _ = m.chem_helix(hx, hz, 0.352, 0.700, 0.985, 2.4, a1, 0.058)
+    // Above that the wraps have frozen into one lumpy sleeve.
+    m.ink(CHEM_FROST)
+    let ice: Vec<bloodshot.Profile3D> = [pt(0.36, 0.935)]
+    let lumps: u64 = if m.near() { 3 } else { 1 }
+    for i in 0..lumps { let y = 0.965 + 0.140 * i.to_f32(); ice.push(pt(0.418, y)); ice.push(pt(0.438, y + 0.050)); ice.push(pt(0.414, y + 0.105)); ice.push(pt(0.392, y + 0.125)) }
+    ice.push(pt(0.40, 1.385))
+    m.chem_turn(o, ice, 18, 0.0)
+    // Head with lit windows, the only thing you see of the cold inside.
+    m.ink(NAVY)
+    m.chem_turn(o, [pt(0.40, 1.375), pt(0.445, 1.385), pt(0.445, 1.560), pt(0.0, 1.560)], 24, 0.0)
+    m.ink(CHEM_FROST)
+    m.chem_turn(o, [pt(0.462, 1.548), pt(0.462, 1.590), pt(0.430, 1.622), pt(0.300, 1.650), pt(0.0, 1.662)], 24, 0.0)
+    m.hold(false)
+    for i in 0..8 {
+        let w = chem_wall(hx, 1.467, hz, 0.440, TAU * (i.to_f32() + 0.5) / 8.0)
+        m.ink(TEAL)
+        if m.near() { m.box_at(w.compose(at(0.0, 0.006, 0.0)), 0.165, 0.012, 0.075, 0.0) } else { m.chem_pane(w.compose(at(0.0, 0.010, 0.0)), 0.170, 0.085, false) }
+        if m.near() { m.ink(BRASS); m.plate(w, rect(0.215, 0.125, 0.0, 1), [rect(0.165, 0.075, 0.0, 1)], 0.018, 0.0) }
+    }
+    if m.near() {
+        for i in 0..4 { let p = chem_polar(hx, 0.24, hz, 0.440, PI * (0.25 + 0.5 * i.to_f32())); m.ink(BRASS); m.chem_hose([p, v(p.x, 1.39, p.z)], 0.018, 6) }
+        m.ink(CHEM_CLEAR)
+        for i in 0..11 { let a = TAU * (i.to_f32() + 0.35 * chance(i, 3)) / 11.0; let p = chem_polar(hx, 1.380, hz, 0.425, a); m.add_worn(turned([pt(0.0, -0.07 - 0.13 * chance(i, 8)), pt(0.020, 0.0)], 5, 0.0), at(p.x, p.y, p.z)) }
+    }
+    // Expansion turbine, spinning in an open bell.
+    let tx = hx + 0.10
+    m.ink(BRASS)
+    m.chem_turn(at(tx, 1.640, hz), [pt(0.215, 0.0), pt(0.215, 0.040), pt(0.195, 0.120), pt(0.165, 0.120), pt(0.155, 0.045)], 20, 0.0)
+    m.ink(BLACK)
+    m.chem_turn(at(tx, 1.640, hz), [pt(0.165, 0.040), pt(0.0, 0.040)], 12, 0.0)
+    m.spin(tx, 0.0, hz, v(0.0, 1.0, 0.0), turns(64.0))
+    m.ink(GOLD)
+    for i in 0..9 { if m.near() || i % 3 == 0 { m.box_at(at(tx, 1.715, hz).yaw(TAU * i.to_f32() / 9.0).compose(at(0.090, 0.0, 0.0)).pitch(0.75), 0.120, 0.009, 0.075, 0.0) } }
+    m.ink(STEEL)
+    m.chem_turn(at(tx, 1.675, hz), [pt(0.050, 0.0), pt(0.044, 0.060), pt(0.0, 0.090)], 10, 0.0)
+    m.fixed()
+
+    // The dewar: a frosted sphere on eight legs with a bolted belt, icicles under it.
+    let sx = -0.60f32
+    let sz = -0.55f32
+    let sy = 0.93f32
+    let r = 0.675f32
+    m.ink(CHEM_SHELL)
+    m.hold(true)
+    let ball: Vec<bloodshot.Profile3D> = []
+    let bands: u64 = if m.near() { 11 } else { 6 }
+    for i in 0..(bands + 1) { let a = -1.35 + (0.5 * PI + 1.35) * i.to_f32() / bands.to_f32(); ball.push(pt(if i == bands { 0.0 } else { r * cosf(a) }, r * sinf(a))) }
+    m.add(bloodshot.Mesh3D.lathe_profile(ball, bloodshot.LatheOptions { segments: if m.near() { 28u32 } else { 12u32 }, crease_deg: 180.0 }), at(sx, sy, sz))
+    m.ink(CHEM_FROST)
+    m.chem_snow(at(sx, sy, sz), r)
+    m.ink(BLUED)
+    m.chem_turn(at(sx, sy, sz), [pt(r - 0.01, -0.050), pt(r + 0.062, -0.045), pt(r + 0.062, 0.045), pt(r - 0.01, 0.050)], 30, 0.008)
+    m.hold(false)
+    for i in 0..8 {
+        let a = TAU * (i.to_f32() + 0.5) / 8.0
+        let p = chem_polar(sx, 0.14, sz, r + 0.012, a)
+        m.ink(IRON)
+        m.bar(p, v(p.x, sy - 0.04, p.z), 0.034)
+        if !m.near() { continue }
+        m.ink(BRASS)
+        m.chem_turn(at(p.x, 0.14, p.z), [pt(0.066, 0.0), pt(0.066, 0.022), pt(0.036, 0.048)], 8, 0.0)
+        let q = chem_polar(sx, 0.14, sz, r + 0.012, a + TAU / 8.0)
+        m.ink(IRON_HI)
+        m.chem_hose([v(p.x, 0.26, p.z), v(q.x, sy - 0.18, q.z)], 0.010, 4)
+    }
+    if m.near() {
+        m.ink(IRON_HI)
+        m.chem_studs(at(sx, sy + 0.044, sz), r + 0.032, 16, 0.019)
+        m.ink(CHEM_CLEAR)
+        for i in 0..22 { let a = TAU * (i.to_f32() + 0.6 * chance(i, 1)) / 22.0; let p = chem_polar(sx, sy - 0.046, sz, r + 0.040 * chance(i, 2) + 0.012, a); m.add_worn(turned([pt(0.0, -0.05 - 0.17 * chance(i, 4) * chance(i, 5)), pt(0.022, 0.0)], 5, 0.0), at(p.x, p.y, p.z)) }
+    }
+    // Neck, relief valve and the frosted transfer line between the two.
+    m.ink(BRASS)
+    m.chem_turn(at(sx, sy + r - 0.045, sz), [pt(0.200, 0.0), pt(0.200, 0.040), pt(0.130, 0.055), pt(0.118, 0.100), pt(0.0, 0.110)], 18, 0.0)
+    m.ink(IRON_HI)
+    if m.near() { m.chem_studs(at(sx, sy + r - 0.006, sz), 0.168, 8, 0.016) }
+    m.ink(CHEM_FROST)
+    m.hold(true)
+    m.chem_bend([v(sx, sy + r + 0.03, sz), v(sx, 1.900, sz), v(0.500, 1.900, hz), v(0.500, 1.600, hz)], 0.066, 0.19, 4, 8)
+    m.hold(false)
+    if m.near() { for i in 0..3 { m.chem_collar(v(-0.33 + 0.29 * i.to_f32(), 1.900, sz), v(1.0, 0.0, 0.0), 0.066, 0.092, CHEM_FROST) } }
+    m.chem_collar(v(sx, 1.725, sz), v(0.0, 1.0, 0.0), 0.066, 0.105, BRASS)
+    m.chem_collar(v(0.500, 1.690, hz), v(0.0, 1.0, 0.0), 0.066, 0.105, BRASS)
+    // Suction from the dewar, delivery to the foot of the coil, liquid out to the north-west port.
+    let top = cy + 0.30
+    m.ink(COPPER)
+    m.chem_bend([v(-0.785, top, cz), v(-0.785, 1.130, cz), v(-0.785, 1.130, 0.215)], 0.052, 0.12, 4, 8)
+    m.ink(CHEM_FROST)
+    m.chem_hose([v(-0.785, 1.130, 0.225), v(-0.785, 1.130, 0.02)], 0.060, 8)
+    m.chem_collar(v(-0.785, 1.130, 0.225), v(0.0, 0.0, 1.0), 0.056, 0.082, BRASS)
+    m.ink(COPPER)
+    m.chem_bend([v(0.785, top, cz), v(0.785, 1.130, cz), v(0.785, 1.130, 0.110), v(0.785, 0.330, 0.110), v(0.785, 0.330, -0.20)], 0.052, 0.12, 4, 8)
+    m.chem_collar(v(0.785, 0.70, 0.110), v(0.0, 1.0, 0.0), 0.052, 0.074, BRASS)
+    m.ink(CHEM_FROST)
+    if m.near() { m.chem_bend([v(-1.0, PIPE_Y, -0.80), v(-1.0, PIPE_Y, -0.62), v(-0.92, 0.52, -0.62)], 0.10, 0.10, 3, 8) }
+    // Front edge: pressure gauge to the west of the motor, sight-feed oiler to the east.
+    m.ink(BRASS)
+    m.chem_turn(at(-0.42, 0.14, 1.12), [pt(0.075, 0.0), pt(0.075, 0.020), pt(0.032, 0.045), pt(0.026, 0.300)], 9, 0.0)
+    m.chem_dial(at(-0.42, 0.420, 1.12).pitch(0.60), 0.115, turns(17.0))
+    m.ink(BRASS)
+    m.chem_turn(at(0.42, 0.14, 1.12), [pt(0.090, 0.0), pt(0.090, 0.030), pt(0.070, 0.040)], 12, 0.0)
+    m.ink(SEAGLASS)
+    m.chem_turn(at(0.42, 0.14, 1.12), [pt(0.068, 0.030), pt(0.068, 0.230)], 12, 0.0)
+    m.ink(BRASS)
+    m.chem_turn(at(0.42, 0.14, 1.12), [pt(0.078, 0.215), pt(0.078, 0.245), pt(0.030, 0.275), pt(0.022, 0.330), pt(0.0, 0.335)], 12, 0.0)
+    if m.near() { m.chem_bend([v(0.42, 0.44, 1.12), v(0.42, 0.52, 1.12), v(0.42, 0.52, 0.93)], 0.013, 0.05, 2, 5) }
+}
+
+// ---------------------------------------------------------------- autoclave
+
+priv const CHEM_SAPPHIRE: Ink = Ink { rgb: 0x2456C8, rough: 22u8, kind: GLASS }
+priv const CHEM_EMERALD: Ink = Ink { rgb: 0x1F9A58, rough: 22u8, kind: GLASS }
+
+/// Frame standing on the skin of a barrel that lies along `b`'s +Y: `y` along it, `r` out, `a`
+/// round from the crown towards +X. Local +Z runs along the barrel.
+priv fn chem_on(b: bloodshot.Transform3D, y: f32, r: f32, a: f32) -> bloodshot.Transform3D {
+    b.compose(bloodshot.Transform3D { x: v(cosf(a), 0.0, sinf(a)), y: v(sinf(a), 0.0, -cosf(a)), z: v(0.0, 1.0, 0.0), origin: v(r * sinf(a), y, -r * cosf(a)) })
 }
 
 pub fn autoclave(mut m: Model) {
-    m.plinth(2.80, 2.86, 0.14, SLAB)
-    m.ink(CONCRETE)
-    m.box(0.0, 0.12, -0.75, 1.9, 0.44, 0.34, 0.05)
-    m.box(0.0, 0.12, 0.55, 1.9, 0.44, 0.34, 0.05)
-    // Vessel along Z, door to the south.
-    let body = bloodshot.Transform3D.align_y(v(0.0, 0.98, -1.28), v(0.0, 0.0, 1.0))
-    m.ink(ENAMEL)
-    m.lathe(body, [pt(0.0, 0.0), pt(0.46, 0.06), pt(0.74, 0.24), pt(0.82, 0.46), pt(0.82, 2.10)], 22)
-    m.ink(BLUED)
-    m.band(bloodshot.Transform3D.compose(body, at(0.0, 0.52, 0.0)), 0.80, 0.88, 0.12, 22)
-    m.band(bloodshot.Transform3D.compose(body, at(0.0, 1.24, 0.0)), 0.80, 0.88, 0.12, 22)
-    m.ink(BRASS)
-    m.band(bloodshot.Transform3D.compose(body, at(0.0, 1.98, 0.0)), 0.80, 0.98, 0.20, 22)
-    m.ink(RED)
-    m.lathe(bloodshot.Transform3D.compose(body, at(0.0, 2.18, 0.0)), [pt(0.86, 0.0), pt(0.86, 0.06), pt(0.66, 0.15), pt(0.0, 0.22)], 22)
-    m.ink(IRON_HI)
-    m.bolts(bloodshot.Transform3D.compose(body, at(0.0, 2.17, 0.0)), 0.90, 12, 0.055)
-    // Saddle top: relief valve and gauge.
-    m.ink(BRASS)
-    m.drum(0.0, 1.76, -0.62, 0.15, 0.20, 10)
-    m.ink(BRASS)
-    m.box_at(at(-0.32, 1.76, 0.16), 0.20, 0.20, 0.20, 0.03)
-    m.dial(at(-0.32, 1.86, 0.20).pitch(0.45), 0.20, ENAMEL, 14, 8)
-    m.ink(COPPER)
-    m.pipe([v(0.0, 1.90, -0.62), v(0.0, 2.08, -0.62), v(0.98, 2.08, -0.62), v(1.12, 0.14, -0.62)], 0.075, 0.2, 8)
-    m.ink(AMBER)
-    m.dome(at(0.34, 1.72, 0.22), 0.10, 0.14, 8, 0.0)
-    m.spin(0.0, 0.98, 1.2, v(0.0, 0.0, 1.0), 0.5)
-    let w = lay_z(0.0, 0.98, 1.26)
-    m.ink(BRASS)
-    m.hoop(w, 0.44, 0.05, 20, 4)
-    for i in 0..3 {
-        let a = PI * i.to_f32() / 3.0
-        m.beam(w.point(v(0.44 * cosf(a), 0.0, 0.44 * sinf(a))), w.point(v(-0.44 * cosf(a), 0.0, -0.44 * sinf(a))), 0.05, 0.05, 0.0)
+    m.chem_bed(2.80, 2.80, 0.14)
+    // A gun-built barrel leaning back in its trunnions, breech to the south.
+    let t = 0.28f32
+    let zc = -0.10f32
+    let body = bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, sinf(t), cosf(t)), z: v(0.0, -cosf(t), sinf(t)), origin: v(0.0, 1.10, zc) }
+    let frame: Vec<bloodshot.Point2> = [p2(-0.74, 0.17), p2(0.74, 0.17), p2(0.74, 0.27), p2(0.62, 0.32)]
+    let n = m.steps(4)
+    for i in 0..(n + 1) { let a = 0.30 + (PI - 0.60) * i.to_f32() / n.to_f32(); frame.push(p2(0.265 * cosf(a), 1.10 + 0.265 * sinf(a))) }
+    frame.push(p2(-0.62, 0.32))
+    frame.push(p2(-0.74, 0.27))
+    for i in 0..2 {
+        let s = chem_side(i)
+        m.ink(GUN)
+        m.box(s * 0.86, 0.135, zc, 0.27, 0.040, 1.60, if m.near() { 0.012 } else { 0.0 })
+        m.ink(NAVY)
+        m.hold(true)
+        let hole: Vec<Vec<bloodshot.Point2>> = [eased([p2(-0.47, 0.30), p2(0.47, 0.30), p2(0.19, 0.82), p2(-0.19, 0.82)], if m.near() { 0.07 } else { 0.0 }, if m.near() { 3 } else { 1 })]
+        m.plate(east(s * 0.86 - 0.06, 0.0, zc), frame, hole, 0.12, 0.014)
+        m.hold(false)
+        let d = v(s, 0.0, 0.0)
+        m.ink(GUN)
+        m.chem_turn(wall(s * 0.64, 1.10, zc, d), [pt(0.25, 0.0), pt(0.23, 0.165)], 18, 0.0)
+        m.ink(BRASS)
+        m.chem_turn(wall(s * 0.918, 1.10, zc, d), [pt(0.215, 0.0), pt(0.215, 0.030), pt(0.150, 0.042), pt(0.150, 0.082), pt(0.0, 0.090)], 20, 0.008)
+        m.ink(IRON_HI)
+        if m.near() {
+            m.chem_studs(wall(s * 0.946, 1.10, zc, d), 0.183, 8, 0.017)
+            for k in 0..4 { m.hex(at(s * 0.945, 0.174, zc + (if k < 2 { -1.0 } else { 1.0 }) * (0.30 + 0.40 * (k % 2).to_f32())), 0.026) }
+        }
     }
-    m.puck(w, 0.13, 0.16, 10)
-    let _ = m.moving(.Bob { axis: v(0.0, 1.0, 0.0), rate: 2.0, amp: 0.04 })
-    m.ink(RED)
-    m.puck(at(0.0, 2.0, -0.40), 0.10, 0.05, 8)
+    // Cross ties between the frames.
+    m.ink(IRON)
+    m.bar(v(-0.80, 0.24, zc - 0.62), v(0.80, 0.24, zc - 0.62), 0.032)
+    m.bar(v(-0.80, 0.24, zc + 0.62), v(0.80, 0.24, zc + 0.62), 0.032)
+
+    // Barrel: rear cover, flange, lagged jacket, chase, breech ring.
+    m.hold(true)
+    m.ink(GUN)
+    m.chem_turn(body, [pt(0.0, -1.10), pt(0.30, -1.095), pt(0.42, -1.05), pt(0.46, -0.97), pt(0.46, -0.80), pt(0.64, -0.77), pt(0.68, -0.68)], 28, 0.0)
+    m.chem_turn(body, [pt(0.68, -0.69), pt(0.775, -0.685), pt(0.775, -0.595), pt(0.70, -0.585)], 30, 0.008)
+    m.ink(ENAMEL)
+    m.chem_turn(body, [pt(0.716, -0.590), pt(0.716, 0.60)], 30, 0.0)
+    m.ink(GUN)
+    m.chem_turn(body, [pt(0.70, 0.585), pt(0.765, 0.590), pt(0.765, 0.680), pt(0.810, 0.740), pt(0.810, 0.80)], 30, 0.0)
     m.ink(STEEL)
-    m.tube(v(0.0, 1.74, -0.40), v(0.0, 2.0, -0.40), 0.035, 0.035, 6, false)
+    if !m.near() { m.chem_turn(body, [pt(0.80, 0.790), pt(0.905, 0.800), pt(0.905, 1.140), pt(0.680, 1.140)], 32, 0.0) }
+    else { m.chem_turn(body, [pt(0.80, 0.790), pt(0.905, 0.800), pt(0.905, 0.930), pt(0.875, 0.945), pt(0.875, 0.995), pt(0.905, 1.010), pt(0.905, 1.140), pt(0.690, 1.140), pt(0.690, 1.08)], 32, 0.010) }
+    m.ink(RED)
+    m.chem_turn(body, [pt(0.690, 1.085), pt(0.672, 1.125), pt(0.60, 1.158), pt(0.42, 1.200), pt(0.20, 1.225), pt(0.0, 1.230)], 32, 0.0)
+    m.hold(false)
+    m.ink(BRASS)
+    for i in 0..2 { let y = -0.40 + 0.76 * i.to_f32(); m.chem_turn(body, [pt(0.714, y), pt(0.733, y + 0.006), pt(0.733, y + 0.050), pt(0.714, y + 0.056)], 30, 0.0) }
+    if m.near() {
+        // Lagging staves, and the studs of the rear flange.
+        m.ink(ink(0xA99C82, 0u8, 130u8).of(PAINT))
+        for i in 0..20 { let a = (i.to_f32() - 9.5) * 0.205; m.mark(chem_on(body, 0.0, 0.7155, a), 0.0, 0.0, 0.009, 1.17, 0.0) }
+        m.ink(IRON_HI)
+        let back = body.compose(bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, -1.0, 0.0), z: v(0.0, 0.0, -1.0), origin: v(0.0, -0.686, 0.0) })
+        for i in 0..14 { let a = PI * (i.to_f32() - 0.5) / 12.0; m.hex(back.compose(at(0.725 * cosf(a), 0.0, 0.725 * sinf(a))), 0.024) }
+    }
+    // Twelve clamps grip the door; six bolts shoot out from the hub into the ring.
+    for i in 0..12 {
+        let a = TAU * (i.to_f32() + 0.5) / 12.0
+        let c = body.compose(at(0.765 * cosf(a), 1.140, 0.765 * sinf(a)).yaw(-a))
+        m.ink(BLUED)
+        if m.near() { m.add(chamfer_box(v(0.225, 0.080, 0.125), 0.014), c.compose(at(-0.020, 0.038, 0.0))) } else { m.hold(true); m.box_at(c.compose(at(-0.02, 0.038, 0.0)), 0.225, 0.080, 0.125, 0.0); m.hold(false); m.ink(BRASS); m.chem_pane(c.compose(at(0.030, 0.090, 0.0)), 0.075, 0.075, false) }
+        m.ink(BRASS)
+        m.hex(c.compose(at(0.030, 0.077, 0.0)), 0.040)
+    }
+    for i in 0..6 {
+        let a = TAU * (i.to_f32() + 0.5) / 6.0
+        let d = v(cosf(a), 0.0, sinf(a))
+        m.ink(STEEL)
+        m.bar(body.point(d.mul(0.10).add(v(0.0, 1.268, 0.0))), body.point(d.mul(0.665).add(v(0.0, 1.158, 0.0))), 0.024)
+        m.ink(BRASS)
+        if m.near() { m.block(body.compose(at(0.47 * cosf(a), 1.205, 0.47 * sinf(a)).yaw(-a)), 0.070, 0.062, 0.090) }
+    }
+    // Hinge on the west side: knuckles on the ring, a davit arm across to the hub.
+    m.ink(GUN)
+    for i in 0..2 { m.box_at(body.compose(at(-0.965, 1.120, chem_side(i) * 0.200)), 0.20, 0.330, 0.095, if m.near() { 0.014 } else { 0.0 }) }
+    m.ink(STEEL)
+    m.pin(body.point(v(-1.005, 1.245, 0.285)), body.point(v(-1.005, 1.245, -0.285)), 0.042)
+    m.ink(NAVY)
+    m.hold(true)
+    m.plate(body.compose(at(0.0, 1.250, 0.0)), link_pts(-1.005, 0.0, 0.105, 0.0, 0.0, 0.185, m.steps(5)), NO_HOLES, 0.056, 0.012)
+    m.hold(false)
+    m.ink(BRASS)
+    m.chem_turn(body, [pt(0.140, 1.300), pt(0.140, 1.328), pt(0.078, 1.345), pt(0.070, 1.40)], 14, 0.006)
+    m.ink(IRON_HI)
+    if m.near() { m.chem_studs(body.compose(at(0.0, 1.327, 0.0)), 0.112, 6, 0.015); for i in 0..2 { m.hex(body.compose(at(-0.42 - 0.26 * i.to_f32(), 1.304, 0.0)), 0.026) } }
+    // The locking wheel.
+    let hub = body.compose(at(0.0, 1.425, 0.0))
+    let _ = m.moving(.Spin { pivot: hub.origin, axis: hub.y, rate: turns(4.0) })
+    m.ink(BRASS)
+    m.hold(true)
+    m.torus(hub, 0.355, if m.near() { 0.028 } else { 0.036 })
+    for i in 0..6 {
+        let a = TAU * i.to_f32() / 6.0
+        let d = v(cosf(a), 0.0, sinf(a))
+        if m.near() { m.bar(hub.point(d.mul(0.05).add(v(0.0, -0.012, 0.0))), hub.point(d.mul(0.345)), 0.019) } else if i < 3 { m.box_at(hub.compose(bloodshot.Transform3D {}.yaw(a)), 0.70, 0.035, 0.045, 0.0) }
+        if m.near() {
+            m.bar(hub.point(d.mul(0.375)), hub.point(d.mul(0.445)), 0.014)
+            m.ink(RED)
+            m.chem_turn(bloodshot.Transform3D.align_y(hub.point(d.mul(0.395)), hub.vector(d)), [pt(0.014, 0.0), pt(0.024, 0.020), pt(0.022, 0.066), pt(0.0, 0.078)], 7, 0.0)
+            m.ink(BRASS)
+        }
+    }
+    m.chem_turn(hub, [pt(0.085, -0.035), pt(0.085, 0.030), pt(0.050, 0.048), pt(0.0, 0.052)], 12, 0.008)
+    m.hold(false)
     m.fixed()
+
+    // Stirring drive on the rear cover: great wheel on the paddle shaft, pinion on the motor.
+    let wide: u64 = 46
+    let fine: u64 = 12
+    let drive = body.compose(at(0.0, -1.130, 0.0))
+    let _ = m.moving(.Spin { pivot: drive.origin, axis: drive.y, rate: turns(6.0) })
+    m.ink(BRASS)
+    m.hold(true)
+    m.cog(drive, 0.46, wide, 0.042, 5, 0.0)
+    m.hold(false)
+    m.ink(STEEL)
+    m.pin(body.point(v(0.0, -1.178, 0.0)), body.point(v(0.0, -1.08, 0.0)), 0.050)
+    let up = body.compose(at(0.0, -1.130, -0.58))
+    let _ = m.moving(.Spin { pivot: up.origin, axis: up.y, rate: turns(-23.0) })
+    m.ink(STEEL)
+    m.cog(up, 0.12, fine, 0.056, 0, meshed(wide, 0.0, fine, PI * 0.5))
+    m.pin(body.point(v(0.0, -1.172, -0.58)), body.point(v(0.0, -1.02, -0.58)), 0.028)
+    m.fixed()
+    m.chem_motor(body.compose(at(0.0, -1.050, -0.58)), 0.122, 0.325, BLUED)
+    m.ink(GUN)
+    m.box_at(body.compose(at(0.0, -0.90, -0.45)), 0.17, 0.20, 0.12, 0.0)
+
+    // Along the crown: dead-weight safety valve, two sight ports, the pressure gauge.
+    let sv = chem_on(body, -0.16, 0.714, 0.0)
+    m.ink(BRASS)
+    m.chem_turn(sv, [pt(0.125, -0.02), pt(0.125, 0.028), pt(0.072, 0.040), pt(0.060, 0.120), pt(0.088, 0.145), pt(0.088, 0.185), pt(0.045, 0.200), pt(0.034, 0.262), pt(0.0, 0.266)], 14, 0.0)
+    m.ink(IRON_HI)
+    if m.near() { m.chem_studs(sv.compose(at(0.0, 0.027, 0.0)), 0.100, 6, 0.014) }
+    let _ = m.moving(.Swing { pivot: sv.point(v(0.0, 0.275, 0.09)), axis: sv.x, rate: turns(22.0), amp: 0.035 })
+    m.ink(STEEL)
+    m.box_at(sv.compose(at(0.0, 0.278, -0.115)), 0.026, 0.034, 0.46, 0.0)
+    m.ink(RED)
+    m.chem_turn(sv.compose(at(0.0, 0.215, -0.300)), [pt(0.0, 0.0), pt(0.066, 0.004), pt(0.066, 0.120), pt(0.030, 0.135), pt(0.0, 0.135)], 12, 0.008)
+    m.fixed()
+    if m.near() { m.ink(BRASS); for i in 0..2 { m.box_at(sv.compose(at(chem_side(i) * 0.024, 0.250, 0.09)), 0.012, 0.13, 0.05, 0.0) } }
+    for i in 0..2 { let w = chem_on(body, 0.08 + 0.26 * i.to_f32(), 0.712, 0.50); if m.near() { m.lens(w, 0.070, AMBER) } else { m.ink(AMBER); m.chem_pane(w.compose(at(0.0, 0.060, 0.0)), 0.125, 0.125, false) } }
+    let gf = chem_on(body, 0.22, 0.712, -0.46)
+    m.ink(BRASS)
+    m.chem_turn(gf, [pt(0.075, 0.0), pt(0.075, 0.018), pt(0.036, 0.034), pt(0.030, 0.10)], 10, 0.0)
+    m.chem_dial(gf.compose(at(0.0, 0.095, 0.0)).pitch(0.30), 0.130, turns(13.0))
+    m.name_plate(chem_on(body, -0.16, 0.716, -0.62), 0.26, 0.15)
+
+    // Steam main down to the accumulator in the north-east corner.
+    let sm = chem_on(body, -0.50, 0.712, 0.62)
+    m.ink(COPPER)
+    let hi = sm.point(v(0.0, 0.24, 0.0))
+    m.hold(true)
+    m.chem_bend([sm.point(v(0.0, -0.02, 0.0)), hi, v(1.15, hi.y, -0.86), v(1.15, 0.60, -0.86)], if m.near() { 0.060 } else { 0.075 }, 0.17, 4, 10)
+    m.hold(false)
+    m.chem_collar(sm.point(v(0.0, 0.035, 0.0)), sm.y, 0.060, 0.105, BRASS)
+    m.chem_collar(v(1.15, 1.10, -0.86), v(0.0, 1.0, 0.0), 0.060, 0.082, BRASS)
+    m.ink(GUN)
+    m.chem_turn(at(1.15, 0.14, -0.86), [pt(0.215, 0.0), pt(0.215, 0.028), pt(0.18, 0.036)], 16, 0.0)
+    m.ink(ENAMEL)
+    m.chem_turn(at(1.15, 0.14, -0.86), [pt(0.180, 0.030), pt(0.180, 0.40), pt(0.150, 0.46), pt(0.080, 0.49)], 16, 0.0)
+    m.chem_collar(v(1.15, 0.25, -0.86), v(0.0, 1.0, 0.0), 0.178, 0.196, BRASS)
+    m.chem_collar(v(1.15, 0.50, -0.86), v(0.0, 1.0, 0.0), 0.178, 0.196, BRASS)
+
+    // South-east: the operator's post. South-west: what the last three runs grew.
+    m.ink(GUN)
+    m.box(1.13, 0.14, 0.94, 0.30, 0.030, 0.30, 0.0)
+    m.ink(NAVY)
+    m.box(1.13, 0.165, 0.94, 0.22, 0.40, 0.22, if m.near() { 0.020 } else { 0.0 })
+    let desk = at(1.13, 0.590, 0.94).pitch(0.42)
+    m.ink(ENAMEL)
+    m.box_at(desk, 0.30, 0.050, 0.30, if m.near() { 0.012 } else { 0.0 })
+    if m.near() {
+        m.lens(desk.compose(at(-0.080, 0.024, -0.075)), 0.024, AMBER)
+        m.lens(desk.compose(at(0.0, 0.024, -0.075)), 0.024, TEAL)
+        m.ink(BLACK)
+        m.box_at(desk.compose(at(0.085, 0.025, 0.0)), 0.026, 0.004, 0.20, 0.0)
+        m.ink(STEEL)
+        m.bar(desk.point(v(0.085, 0.02, 0.02)), desk.point(v(0.085, 0.13, -0.03)), 0.010)
+        m.ink(RED)
+        m.orb(desk.compose(at(0.085, 0.14, -0.034)), 0.026)
+        m.ink(BRASS)
+        for i in 0..2 { m.screw(desk.compose(at(-0.085 + 0.06 * i.to_f32(), 0.024, 0.06)), 0.018, 0.5 + i.to_f32()) }
+        m.ink(BRASS)
+        m.box(-1.13, 0.138, 1.00, 0.24, 0.045, 0.62, 0.012)
+        for i in 0..3 {
+            let z = 0.81 + 0.19 * i.to_f32()
+            m.ink(BRASS)
+            m.chem_turn(at(-1.13, 0.18, z), [pt(0.070, 0.0), pt(0.070, 0.020), pt(0.040, 0.034)], 10, 0.0)
+            m.ink(if i == 0 { RUBY } else if i == 1 { CHEM_SAPPHIRE } else { CHEM_EMERALD })
+            m.prism(at(-1.13, 0.20, z), [pt(0.022, 0.0), pt(0.056, 0.055), pt(0.056, 0.135), pt(0.030, 0.185), pt(0.0, 0.205)], 7)
+        }
+    }
 }
 
+// ---------------------------------------------------------------- tank
+
 pub fn tank(mut m: Model) {
-    m.plinth(2.86, 2.86, 0.12, SLAB)
-    m.ink(ENAMEL)
-    m.lathe(at(0.0, 0.10, 0.0), [pt(1.30, 0.0), pt(1.30, 1.34), pt(1.22, 1.44), pt(0.70, 1.62), pt(0.0, 1.68)], 24)
-    m.ink(BLUED)
-    m.band(at(0.0, 0.22, 0.0), 1.28, 1.36, 0.10, 24)
-    m.band(at(0.0, 1.26, 0.0), 1.28, 1.36, 0.10, 24)
-    // Sight glass faces south.
-    m.ink(BRASS)
-    m.box(0.0, 0.40, 1.29, 0.36, 0.82, 0.14, 0.04)
-    m.ink(SEAGLASS)
-    m.box_at(at(0.0, 0.81, 1.37), 0.18, 0.62, 0.03, 0.0)
-    m.ink(BRASS)
-    m.lathe(at(0.0, 1.72, 0.0), [pt(0.42, 0.0), pt(0.42, 0.07), pt(0.36, 0.11), pt(0.0, 0.11)], 18)
-    m.ink(RED)
-    for i in 0..3 {
-        let a = TAU * i.to_f32() / 3.0 + 0.5
-        m.beam(v(0.62 * cosf(a), 1.74, 0.62 * sinf(a)), v(1.18 * cosf(a), 1.57, 1.18 * sinf(a)), 0.10, 0.05, 0.0)
+    let r = 1.105f32
+    let eave = 1.40f32
+    m.ink(CONCRETE)
+    m.hold(true)
+    if m.near() { m.chem_turn(at(0.0, 0.0, 0.0), [pt(1.345, 0.0), pt(1.345, 0.075), pt(1.24, 0.105), pt(1.0, 0.105)], 44, 0.012) }
+    else { m.chem_turn(at(0.0, 0.0, 0.0), [pt(1.345, 0.0), pt(1.345, 0.09), pt(1.0, 0.105)], 44, 0.0) }
+    m.hold(false)
+    let dirs = [v(0.0, 0.0, 1.0), v(1.0, 0.0, 0.0), v(0.0, 0.0, -1.0), v(-1.0, 0.0, 0.0)]
+    for d in dirs {
+        m.chem_port(d.x * 1.43, d.z * 1.43, d, 0.36)
+        // Doubling plate where the nozzle goes through the shell.
+        m.ink(BLUED)
+        let w = wall(d.x * (r + 0.004), PIPE_Y + 0.02, d.z * (r + 0.004), d)
+        if m.near() { m.chem_turn(w, [pt(0.232, 0.0), pt(0.228, 0.022), pt(PIPE_R, 0.026)], 18, 0.0); m.ink(BRASS); m.rivets_round(w.compose(at(0.0, 0.021, 0.0)), 0.195, 10, 0.013) }
     }
-    // Ladder on the east flank.
-    m.ink(IRON)
-    m.rod(v(1.36, 0.1, 0.45), v(1.34, 1.5, 0.45), 0.022)
-    m.rod(v(1.36, 0.1, 0.15), v(1.34, 1.5, 0.15), 0.022)
-    for i in 0..6 { m.box_at(at(1.36, 0.28 + 0.21 * i.to_f32(), 0.30), 0.03, 0.03, 0.3, 0.0) }
-    m.wheel(at(0.0, 1.94, 0.0), 0.28, 0.35, RED)
+    // Shell in four courses, in and out by a plate's thickness.
+    m.ink(ENAMEL)
+    m.hold(true)
+    let laps = [0.10f32, 0.42, 0.74, 1.06, eave]
+    let path: Vec<bloodshot.Profile3D> = []
+    for i in 0..4 { let q = r + (if i % 2 == 0 { 0.012 } else { 0.0 }); path.push(pt(q, laps[i])); path.push(pt(q, laps[i + 1])) }
+    m.chem_turn(at(0.0, 0.0, 0.0), path, 44, 0.0)
+    m.hold(false)
+    if m.near() {
+        for i in 0..4 {
+            let q = r + (if i % 2 == 0 { 0.012 } else { 0.0 })
+            for j in 0..5 {
+                let a = TAU * (j.to_f32() + 0.5 * (i % 2).to_f32()) / 5.0 + 0.42
+                let w = chem_wall(0.0, 0.5 * (laps[i] + laps[i + 1]), 0.0, q - 0.001, a)
+                m.ink(ENAMEL_LO)
+                m.box_at(w, 0.085, 0.012, laps[i + 1] - laps[i] - 0.008, 0.0)
+                m.ink(IRON_HI)
+                for k in 0..4 { m.rivet(w.compose(at(chem_side(k) * 0.024, 0.005, -0.11 + 0.22 * (k / 2).to_f32())), 0.011) }
+            }
+        }
+        m.ink(IRON_HI)
+        m.rivets_wall(at(0.0, 0.392, 0.0), r + 0.011, 36, 0.013)
+        m.rivets_wall(at(0.0, 0.768, 0.0), r + 0.011, 36, 0.013)
+        m.rivets_wall(at(0.0, 1.032, 0.0), r + 0.011, 36, 0.013)
+    }
+    // Holding-down ring, two tightened hoops, eaves angle.
+    m.ink(BLUED)
+    m.chem_turn(at(0.0, 0.10, 0.0), [pt(r + 0.085, 0.0), pt(r + 0.085, 0.022), pt(r + 0.030, 0.030), pt(r + 0.030, 0.075), pt(r + 0.010, 0.080)], 44, 0.0)
+    m.chem_turn(at(0.0, eave - 0.10, 0.0), [pt(r, 0.0), pt(r + 0.034, 0.008), pt(r + 0.034, 0.106), pt(r - 0.040, 0.112)], 44, 0.006)
+    m.ink(IRON_HI)
+    for i in 0..16 { let p = chem_polar(0.0, 0.122, 0.0, r + 0.060, TAU * (i.to_f32() + 0.5) / 16.0); m.hex(at(p.x, p.y, p.z), 0.019) }
     m.ink(BRASS)
-    m.tube(v(0.0, 1.80, 0.0), v(0.0, 1.95, 0.0), 0.05, 0.05, 8, false)
+    for i in 0..2 {
+        let y = 0.565 + 0.32 * i.to_f32()
+        m.chem_turn(at(0.0, y, 0.0), [pt(r, 0.0), pt(r + 0.027, 0.004), pt(r + 0.027, 0.038), pt(r, 0.042)], 44, 0.0)
+        if m.near() { for j in 0..3 { let w = chem_wall(0.0, y + 0.02, 0.0, r + 0.02, 1.2 + TAU * j.to_f32() / 3.0); m.block(w.compose(at(0.0, 0.016, 0.0)), 0.07, 0.036, 0.058) } }
+    }
+    // Copper dome with standing seams.
+    let rise = 0.31f32
+    let rd = 1.075f32
+    m.ink(COPPER)
+    m.hold(true)
+    let dome: Vec<bloodshot.Profile3D> = [pt(rd + 0.012, eave - 0.01), pt(rd + 0.012, eave + 0.035)]
+    for i in 0..6 { let q = rd * (1.0 - i.to_f32() / 7.0); dome.push(pt(q, eave + 0.045 + rise * (1.0 - q * q / rd / rd))) }
+    m.chem_turn(at(0.0, 0.0, 0.0), dome, 44, 0.0)
+    m.hold(false)
+    if m.near() {
+        for j in 0..16 {
+            let a = TAU * j.to_f32() / 16.0 + 0.196
+            let line: Vec<bloodshot.V3> = []
+            for i in 0..6 { let q = rd * (0.985 - 0.67 * i.to_f32() / 5.0); line.push(chem_polar(0.0, eave + 0.050 + rise * (1.0 - q * q / rd / rd), 0.0, q, a)) }
+            m.chem_hose(line, 0.0125, 4)
+        }
+    }
+    // Crown: enamel collar, bolted cover, the red isolating wheel.
+    let top = eave + 0.045 + rise * 0.90
+    m.ink(ENAMEL)
+    m.chem_turn(at(0.0, top, 0.0), [pt(0.365, -0.02), pt(0.365, 0.045), pt(0.330, 0.062), pt(0.20, 0.062)], 26, 0.008)
+    m.ink(BRASS)
+    m.chem_turn(at(0.0, top + 0.055, 0.0), [pt(0.215, 0.0), pt(0.215, 0.040), pt(0.110, 0.055), pt(0.080, 0.085), pt(0.066, 0.150), pt(0.082, 0.165), pt(0.082, 0.195), pt(0.030, 0.205)], 16, 0.0)
+    m.ink(IRON_HI)
+    m.chem_studs(at(0.0, top + 0.094, 0.0), 0.178, 8, 0.018)
+    m.chem_studs(at(0.0, top + 0.060, 0.0), 0.300, 12, 0.014)
+    m.ink(STEEL)
+    m.bar(v(0.0, top + 0.24, 0.0), v(0.0, top + 0.33, 0.0), 0.022)
+    m.valve(at(0.0, top + 0.325, 0.0), 0.265, turns(3.0), RED)
+    // Three fittings on the dome: gauge to the south, manhole, turbine vent.
+    let on = rd * 0.62
+    let slope = 2.0 * rise * 0.62 / rd
+    let hy = eave + 0.045 + rise * (1.0 - 0.62 * 0.62)
+    let g = at(0.0, hy, on).pitch(slope)
+    m.ink(BRASS)
+    m.chem_turn(g, [pt(0.095, -0.02), pt(0.095, 0.015), pt(0.045, 0.03), pt(0.040, 0.10)], 12, 0.0)
+    m.chem_dial(at(0.0, hy + 0.085, on + 0.03).pitch(0.62), 0.130, turns(11.0))
+    let ma = 2.62f32
+    let mp = chem_polar(0.0, hy, 0.0, on, ma)
+    let up = v(cosf(ma) * slope, 1.0, -sinf(ma) * slope).unit()
+    let mh = bloodshot.Transform3D.align_y(mp, up)
+    m.ink(GUN)
+    if m.near() { m.chem_turn(mh, [pt(0.195, -0.03), pt(0.195, 0.030), pt(0.15, 0.036)], 20, 0.0) }
+    m.ink(BRASS)
+    if m.near() { m.chem_turn(mh, [pt(0.165, 0.030), pt(0.165, 0.055), pt(0.120, 0.075), pt(0.0, 0.088)], 20, 0.0) }
+    else { m.hold(true); m.chem_turn(mh, [pt(0.185, -0.02), pt(0.165, 0.050), pt(0.0, 0.088)], 20, 0.0); m.hold(false) }
+    m.ink(IRON_HI)
+    m.chem_studs(mh.compose(at(0.0, 0.029, 0.0)), 0.181, 10, 0.011)
+    let vp = chem_polar(0.0, hy, 0.0, on, 0.52)
+    m.ink(ENAMEL)
+    m.chem_turn(at(vp.x, vp.y - 0.05, vp.z), [pt(0.105, 0.0), pt(0.095, 0.115), pt(0.07, 0.12)], 14, 0.0)
+    m.spin(vp.x, vp.y, vp.z, v(0.0, 1.0, 0.0), turns(24.0))
+    m.ink(STEEL)
+    m.hold(true)
+    m.chem_turn(at(vp.x, vp.y + 0.065, vp.z), [pt(0.078, 0.0), pt(0.070, 0.105), pt(0.0, 0.135)], 12, 0.0)
+    m.hold(false)
+    if m.near() { for i in 0..12 { m.box_at(at(vp.x, vp.y + 0.115, vp.z).yaw(TAU * i.to_f32() / 12.0).compose(at(0.090, 0.0, 0.0)).yaw(0.7), 0.055, 0.092, 0.006, 0.0) } }
+    m.ink(BRASS)
+    m.cap(at(vp.x, vp.y + 0.185, vp.z), 0.055, 0.035)
+    m.fixed()
+    // Gallery round the eaves, open where the stair comes up.
+    let land = -2.53f32
+    let gate = -1.36f32
+    m.chem_gallery(0.0, eave - 0.028, 0.0, r + 0.005, 1.408, gate, land + TAU, 0.215, 14)
+    let steps = 14u64
+    let foot = -0.44f32
+    let rail: Vec<bloodshot.V3> = []
+    let edge: Vec<bloodshot.V3> = []
+    for i in 0..(steps + 1) {
+        let t = i.to_f32() / steps.to_f32()
+        let a = foot + (land - foot) * t
+        let y = 0.115 + (eave - 0.120) * t
+        edge.push(chem_polar(0.0, y, 0.0, 1.352, a))
+        rail.push(chem_polar(0.0, y + 0.225, 0.0, 1.352, a))
+        if i == 0 || i == steps || !m.near() { continue }
+        m.ink(IRON_HI)
+        let c = chem_polar(0.0, y + 0.010, 0.0, 1.235, a)
+        m.box_at(at(c.x, c.y, c.z).yaw(a), 0.235, 0.020, 0.125, 0.0)
+        if i % 2 == 1 { let p = edge[i]; m.ink(BRASS); m.chem_hose([p, v(p.x, p.y + 0.225, p.z)], 0.011, 4) }
+    }
+    m.hold(true)
+    m.ink(RED)
+    for i in 0..steps { if m.near() || i % 2 == 0 { let j = if m.near() { i + 1 } else { i + 2 }; m.beam(edge[i], edge[j], if m.near() { 0.020 } else { 0.10 }, 0.085, 0.0) } }
+    m.hold(false)
+    m.ink(BRASS)
+    m.chem_hose(rail, 0.0155, 4)
+    // Float gauge on the south-east: graduated board, sight glass, a pointer that rides the level.
+    let ga = -0.80f32
+    let w = chem_wall(0.0, 0.885, 0.0, r + 0.012, ga)
+    m.ink(BRASS)
+    m.hold(true)
+    m.slab(w.compose(at(0.055, 0.0, 0.0)), 0.155, 0.80, 0.030, 0.03, 0.006)
+    m.hold(false)
+    m.ink(WHITE)
+    m.slab(w.compose(at(0.055, 0.024, 0.0)), 0.120, 0.765, 0.010, 0.02, 0.0)
+    m.ink(BLACK)
+    for i in 0..21 { let long = i % 5 == 0; m.mark(w.compose(at(0.0, 0.0335, 0.0)), 0.103 - (if long { 0.030 } else { 0.016 }) * 0.5, 0.34 - 0.034 * i.to_f32(), if long { 0.040 } else { 0.022 }, if long { 0.011 } else { 0.006 }, 0.0) }
+    m.sight(w.compose(at(-0.075, 0.0, 0.0)), 0.78, SEAGLASS_LO)
+    let _ = m.moving(.Bob { axis: v(0.0, 1.0, 0.0), rate: turns(5.0), amp: 0.055 })
+    m.ink(RED)
+    let q = w.compose(at(0.045, 0.036, -0.02))
+    m.plate(q, [p2(-0.055, -0.022), p2(0.018, -0.010), p2(0.040, 0.0), p2(0.018, 0.010), p2(-0.055, 0.022)], NO_HOLES, 0.012, 0.0)
+    m.fixed()
+    // North-west: inspection door and maker's plate.
+    if m.near() {
+        let d = chem_wall(0.0, 0.70, 0.0, r + 0.004, 2.36)
+        m.ink(BLUED)
+        m.chem_turn(d, [pt(0.235, 0.0), pt(0.235, 0.030), pt(0.190, 0.036)], 20, 0.0)
+        m.ink(ENAMEL_LO)
+        m.chem_turn(d, [pt(0.195, 0.030), pt(0.190, 0.056), pt(0.10, 0.070), pt(0.0, 0.074)], 20, 0.0)
+        m.ink(BRASS)
+        m.chem_studs(d.compose(at(0.0, 0.029, 0.0)), 0.214, 12, 0.015)
+        m.bar(d.point(v(-0.07, 0.066, 0.0)), d.point(v(-0.07, 0.105, 0.0)), 0.012)
+        m.bar(d.point(v(0.07, 0.066, 0.0)), d.point(v(0.07, 0.105, 0.0)), 0.012)
+        m.bar(d.point(v(-0.085, 0.105, 0.0)), d.point(v(0.085, 0.105, 0.0)), 0.012)
+        m.name_plate(chem_wall(0.0, 0.90, 0.0, r + 0.002, 0.80), 0.26, 0.15)
+    }
 }

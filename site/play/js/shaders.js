@@ -135,7 +135,7 @@ float dance(vec2 p,float t){ vec2 q=mod(p*1.7,6.2831853)-250.; vec2 i=q; float c
 
 const FS_MESH = `
 in vec3 vP; in vec3 vN; in vec4 vCol; in vec4 vMat; in vec2 vUV; flat in vec4 vI; flat in vec2 vJ; in vec3 vS; in vec4 vO; in vec3 vON; flat in vec3 vX; flat in vec3 vY; flat in float vMove; out vec4 o;
-uniform float uReveal,uSoft,uClass,uVeil,uHero;` + LIGHT + `
+uniform float uReveal,uFrom,uSoft,uClass,uVeil,uHero;` + LIGHT + `
 float bayer(vec2 p){ ivec2 q=ivec2(p)&3; int m[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5); return (float(m[q.y*4+q.x])+.5)/16.; }
 void main(){
 #ifdef MIRROR
@@ -145,7 +145,7 @@ void main(){
   bool belt = tint>.99 && em>.001 && em<.006; vec3 N=normalize(vN), V=normalize(uEye-vP), L=uSunDir; float cls=uClass>.5&&!belt?floor(vUV.x+.5):0., edge=cls>.5?clamp(vUV.y,-1.,1.):0.;
   if(uVeil>0.){ o=vec4(mix(vec3(.018,.050,.125),vec3(1.7,1.12,.40),smoothstep(.42,.86,1.-abs(dot(N,V))))*mix(1.,.60,uNight),.60); return; } // the diver, seen through what hides him
   bool ghost=flag>.5&&flag<1.5, ok=flag>1.5&&flag<2.5, bad=flag>2.5&&flag<3.5, kill=flag>3.5&&flag<4.5;
-  if(ghost&&uReveal>0.){ if(vO.w<uReveal*vI.x) ghost=false; }
+  if(ghost&&uReveal>0.){ if(vO.w<mix(uFrom,uReveal,vI.x)) ghost=false; }
   if(ghost){ if(bayer(gl_FragCoord.xy)>.5) discard; }
   if(ok){ if(bayer(gl_FragCoord.xy)>.80) discard; } if(bad&&fract((vP.x+vP.z+vP.y*1.2)*1.7)<.34) discard; // what cannot stand here is hatched, so nobody needs to tell red from green
   // Translucency is a property of the finish: sea glass, coral, crystal, ice.

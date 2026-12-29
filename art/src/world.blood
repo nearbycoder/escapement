@@ -1,53 +1,6 @@
-/// The drained sea: player, kelp trees, coral, rocks, ore, wrecks and meteors.
+/// The drained sea: kelp trees, coral, rocks, ore, wrecks and meteors.
 /// Living and weathered shapes are grown as distance fields, then thinned to budget.
 namespace bloodshot.escapement
-
-pub fn player(mut m: Model) {
-    // Faces -Z. Backpack to the south so the camera reads the direction.
-    m.ink(ENAMEL)
-    m.lathe(at(0.0, 0.24, 0.0), [pt(0.0, 0.0), pt(0.12, 0.01), pt(0.155, 0.07), pt(0.150, 0.20), pt(0.105, 0.28), pt(0.0, 0.29)], 12)
-    m.ink(BRASS)
-    m.band(at(0.0, 0.30, 0.0), 0.145, 0.165, 0.035, 12)
-    m.band(at(0.0, 0.485, 0.0), 0.08, 0.135, 0.045, 12)
-    m.ball(at(0.0, 0.64, 0.0), 0.145, 14)
-    m.ink(BRASS_LO)
-    m.puck(bloodshot.Transform3D.align_y(v(0.0, 0.64, -0.118), v(0.0, 0.0, -1.0)), 0.088, 0.07, 12)
-    m.ink(SEAGLASS)
-    m.puck(bloodshot.Transform3D.align_y(v(0.0, 0.64, -0.150), v(0.0, 0.0, -1.0)), 0.068, 0.02, 12)
-    m.ink(BRASS_LO)
-    m.puck(bloodshot.Transform3D.align_y(v(0.132, 0.65, 0.0), v(1.0, 0.0, 0.0)), 0.05, 0.05, 8)
-    m.puck(bloodshot.Transform3D.align_y(v(-0.132, 0.65, 0.0), v(1.0, 0.0, 0.0)), 0.05, 0.05, 8)
-    m.puck(at(0.0, 0.79, 0.0), 0.035, 0.035, 8)
-    // Wind-up key pack.
-    m.ink(RED)
-    m.box(0.0, 0.30, 0.165, 0.20, 0.20, 0.11, 0.03)
-    m.ink(COPPER)
-    m.hose([v(0.07, 0.48, 0.17), v(0.12, 0.58, 0.16), v(0.10, 0.66, 0.10)], 0.018, 5)
-    // Arms with brass gauntlets.
-    for i in 0..2 {
-        let s: f32 = if i == 0 { -1.0 } else { 1.0 }
-        m.ink(ENAMEL_LO)
-        m.limb([v(0.13 * s, 0.45, 0.0), v(0.205 * s, 0.37, -0.02), v(0.20 * s, 0.29, -0.09)], [0.05, 0.048, 0.042], 7)
-        m.ink(BRASS)
-        m.ball(at(0.20 * s, 0.275, -0.105), 0.05, 6)
-    }
-    m.spin(0.0, 0.40, 0.23, v(0.0, 0.0, 1.0), 1.5)
-    m.ink(GOLD)
-    m.box_at(at(0.0, 0.40, 0.235), 0.02, 0.02, 0.05, 0.0)
-    m.box_at(at(0.045, 0.40, 0.262), 0.07, 0.055, 0.018, 0.0)
-    m.box_at(at(-0.045, 0.40, 0.262), 0.07, 0.055, 0.018, 0.0)
-    for i in 0..2 {
-        let s: f32 = if i == 0 { -1.0 } else { 1.0 }
-        let _ = m.moving(.Swing { pivot: v(0.07 * s, 0.27, 0.0), axis: v(1.0, 0.0, 0.0), rate: 1.0, amp: 0.6 * s })
-        m.ink(ENAMEL)
-        m.tube(v(0.07 * s, 0.28, 0.0), v(0.075 * s, 0.07, 0.0), 0.062, 0.055, 8, false)
-        m.ink(DARK)
-        m.box(0.078 * s, 0.0, -0.025, 0.115, 0.075, 0.18, 0.025)
-        m.ink(BRASS)
-        m.box(0.078 * s, 0.022, -0.105, 0.10, 0.04, 0.04, 0.0)
-    }
-    m.fixed()
-}
 
 // ---------------------------------------------------------------- growing things
 

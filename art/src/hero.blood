@@ -1,0 +1,652 @@
+/// The diver: the one figure in the game. A standard diving dress wound up like a
+/// toy, with a watch's mainspring barrel for a pack. Faces -Z.
+namespace bloodshot.escapement
+
+/// Tarred canvas of the suit, and the paler cloth it was mended with.
+priv const HERO_SUIT: Ink = Ink { rgb: 0x3F8685, rough: 205u8, kind: HIDE }
+priv const HERO_PATCH: Ink = Ink { rgb: 0xB79C6C, rough: 215u8, kind: HIDE }
+priv const HERO_THREAD: Ink = Ink { rgb: 0xE4D6B4, rough: 190u8, kind: HIDE }
+priv const HERO_STRAP: Ink = Ink { rgb: 0x7E4A2B, rough: 150u8, kind: HIDE }
+priv const HERO_MITT: Ink = Ink { rgb: 0x744629, rough: 160u8, kind: HIDE }
+priv const HERO_SOLE: Ink = Ink { rgb: 0x4B5057, metal: 120u8, rough: 135u8, kind: METAL }
+priv const HERO_LEAD: Ink = Ink { rgb: 0x767D86, metal: 130u8, rough: 130u8, kind: METAL }
+priv const HERO_COPPER: Ink = Ink { rgb: 0xD0783F, metal: 220u8, rough: 70u8 }
+/// The breastplate's brass, kept brighter than the fittings: it lives in the helmet's shade.
+priv const HERO_BRASS: Ink = Ink { rgb: 0xD6AA54, metal: 205u8, rough: 74u8 }
+priv const HERO_HOSE: Ink = Ink { rgb: 0xE6D8B8, rough: 172u8, kind: PAINT }
+priv const HERO_FLASK: Ink = Ink { rgb: 0xF4E6C8, rough: 96u8, kind: PAINT }
+priv const HERO_RED: Ink = Ink { rgb: 0xC23A26, rough: 84u8, kind: PAINT }
+/// Bunting lets the sun through, so it reads from both sides.
+priv const HERO_FLAG: Ink = Ink { rgb: 0xCF3A22, rough: 200u8, kind: GLASS }
+priv const HERO_FLAG_BAR: Ink = Ink { rgb: 0xF2E8D0, rough: 200u8, kind: GLASS }
+/// Lit from within; darker where the glass runs back under its ring.
+priv const HERO_GLASS: Ink = Ink { rgb: 0x63C2B2, rough: 24u8, glow: 50u8 }
+priv const HERO_GLASS_LO: Ink = Ink { rgb: 0x2F7A74, rough: 24u8, glow: 40u8 }
+/// Riding light on the back of the helmet.
+priv const HERO_TAIL: Ink = Ink { rgb: 0xE8361C, rough: 60u8, glow: 120u8 }
+
+// ---------------------------------------------------------------- how it walks
+
+/// Where the key's shaft leaves the barrel. The body rocks about a line through this
+/// point and the ground between the feet, so the key never leaves its socket.
+priv const HERO_KEY: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.474, z: 0.300 }
+/// Turn vector of the body at the end of a stride: shoulders against hips, and a lean.
+priv const HERO_ROCK: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: -0.085, z: -0.0538 }
+
+priv fn hero_rock() -> Anim { .Swing { pivot: HERO_KEY, axis: HERO_ROCK.unit(), rate: 1.0, amp: HERO_ROCK.length() } }
+/// A limb that swings by `a` about X at the joint `s` while the joint itself rides on the body.
+/// Two small turns add up to one turn about a shifted axis.
+priv fn hero_limb(s: bloodshot.V3, a: f32) -> Anim {
+    let turn = HERO_ROCK.add(v(a, 0.0, 0.0))
+    let drift = HERO_ROCK.cross(s.sub(HERO_KEY))
+    let shift = drift.cross(turn).mul(1.0 / turn.dot(turn))
+    .Swing { pivot: s.sub(shift), axis: turn.unit(), rate: 1.0, amp: turn.length() }
+}
+
+// ---------------------------------------------------------------- cloth and shells
+
+/// One rib of a soft tube: centre, half width along X, half depth across it, depth of the creases.
+@derive(Copy)
+priv struct HeroRib { p: bloodshot.V3, a: f32, b: f32, fold: f32 = 0.0 }
+priv fn hr(x: f32, y: f32, z: f32, a: f32, b: f32, fold: f32) -> HeroRib { HeroRib { p: v(x, y, z), a, b, fold } }
+
+priv fn hero_glide(p0: f32, p1: f32, p2: f32, p3: f32, t: f32) -> f32 {
+    0.5 * (2.0 * p1 + (p2 - p0) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t * t)
+}
+/// Smooth skin over the ribs. Creases run round it every `pitch`, wandering by `seed`.
+priv fn Model.hero_skin(mut m: Model, knots: [HeroRib], near: u64, far: u64, between: u64, pitch: f32, seed: f32) {
+    let sides = if m.near() { near } else { far }
+    let steps = if m.near() { between } else { 1u64 }
+    // Far away every other rib is enough.
+    let ribs: Vec<HeroRib> = []
+    let skip: u64 = if m.near() || knots.len < 5 { 1 } else { 2 }
+    for i in 0..knots.len { if i % skip == 0 || i + 1 == knots.len { ribs.push(knots[i]) } }
+    let last = ribs.len() - 1
+    let rows: Vec<HeroRib> = []
+    for i in 0..last {
+        let r0 = ribs[if i > 0 { i - 1 } else { 0 }]
+        let r1 = ribs[i]
+        let r2 = ribs[i + 1]
+        let r3 = ribs[if i + 2 <= last { i + 2 } else { last }]
+        for j in 0..steps {
+            let t = j.to_f32() / steps.to_f32()
+            rows.push(HeroRib {
+                p: v(hero_glide(r0.p.x, r1.p.x, r2.p.x, r3.p.x, t), hero_glide(r0.p.y, r1.p.y, r2.p.y, r3.p.y, t), hero_glide(r0.p.z, r1.p.z, r2.p.z, r3.p.z, t))
+                a: maxf(0.002, hero_glide(r0.a, r1.a, r2.a, r3.a, t))
+                b: maxf(0.002, hero_glide(r0.b, r1.b, r2.b, r3.b, t))
+                fold: r1.fold + (r2.fold - r1.fold) * t
+            })
+        }
+    }
+    rows.push(ribs[last])
+    let q = bloodshot.Mesh3D {}
+    let n = rows.len()
+    let run = 0.0f32
+    for i in 0..n {
+        let w = rows[i]
+        if i > 0 { run += w.p.distance(rows[i - 1].p) }
+        let t = rows[if i + 1 < n { i + 1 } else { i }].p.sub(rows[if i > 0 { i - 1 } else { 0 }].p).unit()
+        let side = v(1.0, 0.0, 0.0).sub(t.mul(t.x)).unit()
+        let up = t.cross(side)
+        for j in 0..sides {
+            let a = j.to_f32() * TAU / sides.to_f32()
+            let wave = if m.near() && w.fold > 0.0 { sinf(run / pitch * TAU + 1.3 * sinf(a + seed) + 0.7 * sinf(2.0 * a + 2.3 * seed)) } else { 0.0 }
+            let k = 1.0 + w.fold * wave
+            q.vertex(w.p.add(side.mul(w.a * k * cosf(a))).add(up.mul(w.b * k * sinf(a))), v(0.0, 1.0, 0.0), 0.0, if wave < -0.3 { wave * 0.8 } else { 0.0 })
+            if i > 0 {
+                let g = (j + 1) % sides
+                let o = (i - 1) * sides
+                q.triangle(o + j, o + g, o + sides + j)
+                q.triangle(o + g, o + sides + g, o + sides + j)
+            }
+        }
+    }
+    bloodshot.mesh_recompute_normals(mut q)
+    m.add_worn(q, bloodshot.Transform3D {})
+}
+/// Turned part with its roundness given for near and far. Near keeps every step of the profile.
+priv fn Model.hero_turn(mut m: Model, xf: bloodshot.Transform3D, path: [bloodshot.Profile3D], near: u64, far: u64, bevel: f32) {
+    m.add_worn(turned(path, if m.near() { near } else { far }, if m.near() { maxf(bevel, 0.0001) } else { 0.0 }), xf)
+}
+/// Smooth dome of latitude `from` up to the pole.
+priv fn Model.hero_dome(mut m: Model, xf: bloodshot.Transform3D, r: f32, h: f32, from: f32, near: u64, bands: u64, far: u64) {
+    let n = if m.near() { bands } else { maxf(2.0, bands.to_f32() * 0.5).to_u64() }
+    let path: Vec<bloodshot.Profile3D> = []
+    for i in 0..(n + 1) {
+        let a = from + (0.5 * PI - from) * i.to_f32() / n.to_f32()
+        path.push(pt(if i == n { 0.0 } else { r * cosf(a) }, h * sinf(a)))
+    }
+    m.add(bloodshot.Mesh3D.lathe_profile(path, bloodshot.LatheOptions { segments: (if m.near() { near } else { far }).to_u32(), crease_deg: 180.0 }), xf)
+}
+/// Flat band through points with the given outward directions.
+priv fn Model.hero_band(mut m: Model, path: [bloodshot.V3], outs: [bloodshot.V3], w: f32, t: f32) {
+    let q = bloodshot.Mesh3D {}
+    for s in 0..3 {
+        for i in 0..path.len {
+            let d = path[if i + 1 < path.len { i + 1 } else { i }].sub(path[if i > 0 { i - 1 } else { 0 }]).unit()
+            let n = outs[i].sub(d.mul(d.dot(outs[i]))).unit()
+            let e = d.cross(n).mul(w * 0.5)
+            let top = path[i].add(n.mul(t))
+            let o = q.positions.len()
+            if s == 0 { q.vertex(top.sub(e), n, 0.0, 0.5); q.vertex(top.add(e), n, 0.0, 0.5) }
+            else if s == 1 { q.vertex(top.add(e), e.unit(), 0.0, 0.0); q.vertex(path[i].add(e), e.unit(), 0.0, 0.0) }
+            else { q.vertex(top.sub(e), e.unit().mul(-1.0), 0.0, 0.0); q.vertex(path[i].sub(e), e.unit().mul(-1.0), 0.0, 0.0) }
+            if i > 0 { oriented(mut q, o - 2, o - 1, o); oriented(mut q, o - 1, o + 1, o) }
+        }
+    }
+    m.add_worn(q, bloodshot.Transform3D {})
+}
+/// Mending patch bent over a limb of radius `bend` at `c`, sewn down all round.
+priv fn Model.hero_patch(mut m: Model, c: bloodshot.V3, out: bloodshot.V3, w: f32, h: f32, bend: f32) {
+    if !m.near() { return }
+    let f = wall(c.x, c.y, c.z, out.unit())
+    let n = f.y
+    let up = v(0.0, 1.0, 0.0).sub(n.mul(n.y)).unit()
+    let x = n.cross(up)
+    let q = bloodshot.Mesh3D {}
+    for i in 0..5 {
+        for j in 0..4 {
+            let edge = i == 0 || i == 4 || j == 0 || j == 3
+            let a = [-0.5f32, -0.46f32, 0.0f32, 0.46f32, 0.5f32][i] * w / bend
+            let y = [-0.5f32, -0.46f32, 0.46f32, 0.5f32][j] * h
+            let d = n.mul(cosf(a)).add(x.mul(sinf(a)))
+            q.vertex(c.add(d.mul(bend + (if edge { -0.006 } else { 0.0 }))).sub(n.mul(bend)).add(up.mul(y)), d, 0.0, 0.0)
+            if i > 0 && j > 0 { let o = 4 * i + j; oriented(mut q, o - 5, o - 4, o); oriented(mut q, o - 5, o, o - 1) }
+        }
+    }
+    m.ink(HERO_PATCH)
+    m.add(q, bloodshot.Transform3D {})
+    m.ink(HERO_THREAD)
+    for k in 0..12 {
+        let t = (k % 3).to_f32() - 1.0
+        let side = k / 3
+        let a = (if side == 0 { -0.40 } else if side == 1 { 0.40 } else { t * 0.30 }) * w / bend
+        let y = (if side == 2 { -0.40 } else if side == 3 { 0.40 } else { t * 0.30 }) * h
+        let d = n.mul(cosf(a)).add(x.mul(sinf(a)))
+        let g = bloodshot.Transform3D { x: up.cross(d).unit(), y: d, z: up.mul(-1.0), origin: c.add(d.mul(bend)).sub(n.mul(bend)).add(up.mul(y)) }
+        m.mark(g, 0.0, 0.0, if side < 2 { 0.014 } else { 0.0035 }, if side < 2 { 0.0035 } else { 0.014 }, 0.0)
+    }
+}
+// ---------------------------------------------------------------- the figure
+
+/// Corselet outline by height: (y, half width, half depth).
+priv const HERO_SHELL: [(f32, f32, f32); 7] = [(0.480, 0.208, 0.154), (0.505, 0.210, 0.157), (0.535, 0.202, 0.153), (0.565, 0.180, 0.144), (0.592, 0.150, 0.134), (0.612, 0.137, 0.129), (0.622, 0.134, 0.128)]
+priv fn hero_shell_at(y: f32) -> (f32, f32) {
+    let i: u64 = 0
+    while i + 2 < HERO_SHELL.len && y > HERO_SHELL[i + 1].0 { i += 1 }
+    let a = HERO_SHELL[i]
+    let b = HERO_SHELL[i + 1]
+    let t = std.f32.clamp((y - a.0) / (b.0 - a.0), 0.0, 1.0)
+    (a.1 + (b.1 - a.1) * t, a.2 + (b.2 - a.2) * t)
+}
+/// Point on the plate `g` proud of it, at bearing `a` from the front. Like the real thing
+/// it hangs lower on breast and back and arches over the arms.
+priv fn hero_on(a: f32, y: f32, g: f32) -> bloodshot.V3 {
+    let ab = hero_shell_at(y)
+    let k = std.f32.clamp((0.600 - y) / 0.120, 0.0, 1.0)
+    v((ab.0 + g) * sinf(a), y - 0.034 * k * cosf(2.0 * a), -(ab.1 + g) * cosf(a))
+}
+priv fn hero_out(a: f32, y: f32) -> bloodshot.V3 {
+    let e = hero_on(a + 0.02, y, 0.0).sub(hero_on(a - 0.02, y, 0.0))
+    let u = hero_on(a, y + 0.004, 0.0).sub(hero_on(a, y - 0.004, 0.0))
+    u.cross(e).unit()
+}
+/// Smooth ring of plate through rows of (y, proud, wear).
+priv fn Model.hero_hoop(mut m: Model, rows: [(f32, f32, f32)], near: u64, far: u64) {
+    let n = if m.near() { near } else { far }
+    let q = bloodshot.Mesh3D {}
+    for i in 0..rows.len {
+        for j in 0..n {
+            q.vertex(hero_on(j.to_f32() * TAU / n.to_f32(), rows[i].0, rows[i].1), v(0.0, 1.0, 0.0), 0.0, rows[i].2)
+            if i > 0 {
+                let g = (j + 1) % n
+                let o = (i - 1) * n
+                q.triangle(o + j, o + n + j, o + g)
+                q.triangle(o + g, o + n + j, o + n + g)
+            }
+        }
+    }
+    bloodshot.mesh_recompute_normals(mut q)
+    m.add_worn(q, bloodshot.Transform3D {})
+}
+priv fn hero_dir(lift: f32, swing: f32) -> bloodshot.V3 { v(sinf(swing) * cosf(lift), sinf(lift), -cosf(swing) * cosf(lift)) }
+
+pub fn player(mut m: Model) {
+    let _ = m.moving(hero_rock())
+    m.hero_torso()
+    m.hero_corselet()
+    m.hero_helmet(at(0.0, 0.772, 0.0))
+    m.hero_pack()
+    m.hero_key()
+    for i in 0..2 {
+        let s: f32 = if i == 0 { -1.0 } else { 1.0 }
+        m.hero_arm(s)
+        m.hero_leg(s)
+    }
+    m.fixed()
+}
+
+priv fn Model.hero_torso(mut m: Model) {
+    m.ink(HERO_SUIT)
+    m.hero_skin([hr(0.0, 0.226, 0.0, 0.030, 0.03, 0.0), hr(0.0, 0.243, 0.0, 0.105, 0.085, 0.0), hr(0.0, 0.285, 0.0, 0.146, 0.118, 0.02), hr(0.0, 0.340, 0.0, 0.148, 0.118, 0.0)
+        hr(0.0, 0.395, 0.0, 0.164, 0.130, 0.035), hr(0.0, 0.450, 0.0, 0.166, 0.130, 0.025), hr(0.0, 0.510, 0.0, 0.150, 0.118, 0.0)], 16, 8, 2, 0.050, 0.7)
+    // Belt with a brass buckle, lead weights and pouches.
+    m.ink(HERO_STRAP)
+    m.hero_turn(at(0.0, 0.322, 0.0).scaled(1.0, 1.0, 0.80), [pt(0.157, 0.0), pt(0.157, 0.036), pt(0.148, 0.037)], 18, 8, 0.0)
+    if !m.near() { return }
+    m.ink(BRASS)
+    let front = north(0.0, 0.340, -0.124)
+    for i in 0..2 {
+        let k: f32 = if i == 0 { -1.0 } else { 1.0 }
+        m.box_at(front.compose(at(0.0, 0.006, 0.020 * k)), 0.064, 0.012, 0.011, 0.0)
+        m.box_at(front.compose(at(0.0265 * k, 0.006, 0.0)), 0.011, 0.012, 0.030, 0.0)
+    }
+    m.box_at(front.compose(at(0.0, 0.010, 0.0)), 0.058, 0.007, 0.008, 0.0)
+    for i in 0..4 {
+        let a = [0.95f32, 1.75f32, -0.95f32, -1.75f32][i]
+        let d = v(sinf(a), 0.0, -cosf(a))
+        let c = v(d.x * 0.157, 0.322, d.z * 0.157 * 0.80)
+        let out = v(d.x, 0.0, d.z * 1.25).unit()
+        let f = wall(c.x, c.y, c.z, out)
+        if i % 2 == 0 {
+            // Lead pig threaded on the belt by a loop.
+            m.ink(HERO_LEAD)
+            m.box_at(f.compose(at(0.0, 0.017, 0.016)), 0.058, 0.034, 0.068, 0.0124)
+            m.ink(HERO_STRAP)
+            m.box_at(f.compose(at(0.0, 0.017, 0.013)), 0.020, 0.040, 0.076, 0.0)
+        } else {
+            m.ink(HERO_STRAP)
+            m.box_at(f.compose(at(0.0, 0.018, 0.016)), 0.066, 0.036, 0.062, 0.012)
+            m.ink(LEATHER)
+            m.box_at(f.compose(at(0.0, 0.024, -0.004)), 0.072, 0.038, 0.034, 0.010)
+            m.ink(BRASS)
+            m.rivet(f.compose(at(0.0, 0.043, 0.004)), 0.009)
+        }
+    }
+}
+
+/// Shoulder joint: the arms turn about X through here, inside a ring on the plate.
+priv fn hero_joint(s: f32) -> bloodshot.V3 { v(0.212 * s, 0.462, 0.0) }
+
+priv fn Model.hero_corselet(mut m: Model) {
+    m.ink(HERO_BRASS)
+    if !m.near() {
+        m.hero_hoop([(0.480, 0.012, 0.0), (0.512, 0.010, 0.0), (0.565, 0.0, 0.0), (0.622, 0.0, 0.0)], 9, 9)
+        return
+    }
+    m.hero_hoop([(0.504, 0.0, 0.0), (0.532, 0.001, 0.0), (0.560, 0.002, 0.0), (0.590, 0.0, 0.0), (0.612, 0.0, 0.0)], 28, 10)
+    // The clamped rim, studs through it, riding up over the arms.
+    m.ink(BRASS)
+    m.hero_hoop([(0.480, -0.030, 0.0), (0.480, 0.012, 0.0)], 28, 10)
+    m.hero_hoop([(0.480, 0.012, 0.6), (0.508, 0.013, 0.9)], 28, 10)
+    m.hero_hoop([(0.508, 0.013, 0.9), (0.513, -0.002, -0.4)], 28, 10)
+    m.ink(GOLD)
+    for i in 0..4 {
+        for k in 0..2 {
+            let a = (if k == 0 { 0.0 } else { PI }) + [-0.92f32, -0.30f32, 0.30f32, 0.92f32][i]
+            m.prism(bloodshot.Transform3D.align_y(hero_on(a, 0.494, 0.011), hero_out(a, 0.494)), [pt(0.0130, 0.0), pt(0.0125, 0.008), pt(0.0, 0.011)], 6)
+        }
+    }
+    for i in 0..2 {
+        let s: f32 = if i == 0 { -1.0 } else { 1.0 }
+        // Shoulder ring the sleeve turns in.
+        m.ink(BRASS)
+        m.hero_turn(bloodshot.Transform3D.align_y(hero_joint(s), v(s, -0.10, 0.0)), [pt(0.068, -0.016), pt(0.071, 0.003), pt(0.064, 0.010), pt(0.053, 0.009)], 18, 8, 0.0)
+        // Harness: up the back, over the shoulder outside the neck ring, down to the belt.
+        let path: Vec<bloodshot.V3> = []
+        let outs: Vec<bloodshot.V3> = []
+        for k in 0..13 {
+            let t = k.to_f32() / 12.0
+            let a = PI * 0.5 + 1.02 * cosf(t * PI)
+            let y = 0.488 + 0.104 * std.f32.sqrt(sinf(t * PI) + 0.0001)
+            path.push(hero_on(a * s, y, 0.001 + 0.013 * std.f32.clamp((0.526 - y) * 60.0, 0.0, 1.0)))
+            outs.push(hero_out(a * s, y))
+        }
+        for q in [(0.104f32, 0.440f32, 0.134f32), (0.100f32, 0.415f32, 0.116f32), (0.095f32, 0.380f32, 0.112f32), (0.092f32, 0.346f32, 0.112f32)] {
+            path.push(v(q.0 * s, q.1, -q.2))
+            outs.push(v(0.45 * s, 0.0, -1.0).unit())
+        }
+        m.ink(HERO_STRAP)
+        m.hero_band(path, outs, 0.034, 0.009)
+        // Its buckle, square on the plate.
+        let c = path[9].add(path[10]).mul(0.5)
+        let n = outs[9].add(outs[10]).unit()
+        let d = path[10].sub(path[9]).unit()
+        let g = bloodshot.Transform3D { x: d.cross(n).unit().mul(-1.0), y: n, z: d, origin: c.add(n.mul(0.007)) }
+        m.ink(GOLD)
+        m.box_at(g, 0.050, 0.013, 0.034, 0.003)
+        m.ink(HERO_STRAP)
+        m.box_at(g.compose(at(0.0, 0.0035, 0.0)), 0.032, 0.012, 0.020, 0.0)
+    }
+    // Amber lamp on the breast, in a guard.
+    let lamp = bloodshot.Transform3D.align_y(v(0.0, 0.424, -0.146), v(0.0, 0.26, -1.0))
+    m.ink(BRASS)
+    m.hero_turn(lamp, [pt(0.036, -0.030), pt(0.042, 0.018), pt(0.048, 0.024), pt(0.048, 0.044), pt(0.036, 0.046), pt(0.034, 0.030)], 14, 6, 0.0)
+    m.ink(AMBER)
+    m.hero_dome(lamp.compose(at(0.0, 0.028, 0.0)), 0.0355, 0.024, 0.0, 12, 2, 6)
+    m.ink(BRASS)
+    for i in 0..2 {
+        let x = 0.0135 * (if i == 0 { -1.0 } else { 1.0 })
+        m.wire([lamp.point(v(x, 0.044, -0.037)), lamp.point(v(x, 0.057, 0.0)), lamp.point(v(x, 0.044, 0.037))], 0.0038)
+    }
+}
+
+/// Port: framed glass standing off the sphere along `d`.
+priv fn Model.hero_port(mut m: Model, c: bloodshot.V3, d: bloodshot.V3, r: f32, base: f32, tall: f32, bars: u64) {
+    let f = bloodshot.Transform3D.align_y(c.add(d.mul(base)), d)
+    let big = r > 0.07
+    m.ink(BRASS)
+    if !m.near() {
+        let n: u64 = if big { 8 } else { 6 }
+        m.hero_turn(f, [pt(r * 1.30, 0.0), pt(r * 1.22, tall), pt(r * 0.95, tall)], n, n, 0.0)
+        m.ink(HERO_GLASS)
+        m.hero_turn(f, [pt(r * 1.0, tall * 0.9), pt(0.0, tall * 0.92)], n, n, 0.0)
+        return
+    }
+    if big { m.hero_turn(f, [pt(r * 1.31, 0.0), pt(r * 1.29, tall * 0.45), pt(r * 1.18, tall * 0.52), pt(r * 1.17, tall), pt(r * 1.0, tall), pt(r * 0.96, tall * 0.56)], 28, 10, 0.0) }
+    else { m.hero_turn(f, [pt(r * 1.32, 0.0), pt(r * 1.24, tall), pt(r * 1.0, tall), pt(r * 0.95, tall * 0.62)], 19, 7, 0.0) }
+    if big {
+        m.ink(HERO_GLASS_LO)
+        m.hero_turn(f, [pt(r * 0.98, tall * 0.56), pt(r * 0.76, tall * 0.70)], 24, 8, 0.0)
+        m.ink(HERO_GLASS)
+        m.hero_dome(f.compose(at(0.0, tall * 0.70, 0.0)), r * 0.76, r * 0.16, 0.0, 24, 2, 8)
+    } else {
+        m.ink(HERO_GLASS)
+        m.hero_dome(f.compose(at(0.0, tall * 0.62, 0.0)), r * 0.98, r * 0.22, 0.0, 14, 2, 6)
+    }
+    m.ink(BRASS)
+    for i in 0..bars {
+        let x = r * 0.62 * (i.to_f32() - 0.5 * (bars - 1).to_f32())
+        let l = std.f32.sqrt(maxf(0.0, r * r - x * x))
+        m.wire([f.point(v(x, tall * 0.98, -l)), f.point(v(x, tall * 1.18, 0.0)), f.point(v(x, tall * 0.98, l))], r * 0.085)
+    }
+}
+
+priv fn Model.hero_helmet(mut m: Model, c: bloodshot.Transform3D) {
+    let r = 0.172f32
+    let o = c.origin
+    // Spun bonnet with a rolled neck ring and its clamping lugs.
+    m.ink(HERO_COPPER)
+    m.hero_dome(c.scaled(1.0, 1.0, 1.02), r, r, -0.72, 30, 9, 10)
+    m.ink(BRASS)
+    m.hero_turn(at(0.0, 0.0, 0.0), [pt(0.146, 0.610), pt(0.146, 0.634), pt(0.139, 0.637), pt(0.138, 0.653), pt(0.122, 0.660)], 22, 7, 0.0)
+    m.hero_port(o, hero_dir(0.14, 0.0), 0.079, 0.126, 0.062, 0)
+    m.hero_port(o, hero_dir(1.10, 0.0), 0.040, 0.153, 0.032, 2)
+    for i in 0..2 {
+        let s: f32 = if i == 0 { -1.0 } else { 1.0 }
+        m.hero_port(o, hero_dir(0.10, s * 1.50), 0.045, 0.150, 0.036, 3)
+    }
+    if !m.near() { return }
+    // Four nuts hold the face port to its flange.
+    let f = bloodshot.Transform3D.align_y(o.add(hero_dir(0.14, 0.0).mul(0.126)), hero_dir(0.14, 0.0))
+    m.ink(GOLD)
+    for i in 0..4 {
+        let a = (i.to_f32() + 0.5) * PI * 0.5
+        m.prism(f.compose(at(0.098 * cosf(a), 0.026, 0.098 * sinf(a))), [pt(0.0115, 0.0), pt(0.0110, 0.012), pt(0.0, 0.014)], 6)
+    }
+    // Lugs round the neck.
+    m.ink(BRASS_LO)
+    for i in 0..8 {
+        let a = (i.to_f32() + 0.5) * TAU / 8.0
+        m.box_at(at(0.146 * cosf(a), 0.624, 0.146 * sinf(a)).yaw(-a), 0.016, 0.018, 0.032, 0.0)
+    }
+    // Crest over the crown, from the top port to the exhaust valve.
+    m.ink(BRASS)
+    let path: Vec<bloodshot.V3> = []
+    let outs: Vec<bloodshot.V3> = []
+    for i in 0..9 {
+        let a = 1.42 + (2.62 - 1.42) * i.to_f32() / 8.0
+        let d = v(0.0, sinf(a), -cosf(a))
+        path.push(o.add(d.mul(r - 0.001)))
+        outs.push(d)
+    }
+    m.hero_band(path, outs, 0.034, 0.010)
+    m.ink(GOLD)
+    for i in 0..5 {
+        let a = 1.60 + 0.21 * i.to_f32()
+        let d = v(0.0, sinf(a), -cosf(a))
+        m.rivet(bloodshot.Transform3D.align_y(o.add(d.mul(r + 0.0085)), d), 0.0075)
+    }
+    let d = v(0.0, sinf(2.70), -cosf(2.70))
+    let e = bloodshot.Transform3D.align_y(o.add(d.mul(r - 0.004)), d)
+    m.ink(BRASS)
+    m.hero_turn(e, [pt(0.038, 0.0), pt(0.038, 0.010), pt(0.028, 0.013), pt(0.031, 0.034), pt(0.021, 0.039)], 14, 6, 0.0)
+    m.ink(HERO_TAIL)
+    m.hero_dome(e.compose(at(0.0, 0.036, 0.0)), 0.0215, 0.013, 0.0, 10, 2, 5)
+}
+
+/// The pack stands on this frame: local +Y leaves the back, tipped up, +Z runs down.
+priv fn hero_back() -> bloodshot.Transform3D {
+    let a = 0.42f32
+    let d = v(0.0, sinf(a), cosf(a))
+    let o = HERO_KEY.sub(d.mul(0.118))
+    bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: d, z: v(0.0, -cosf(a), sinf(a)), origin: o }
+}
+priv fn Model.hero_pack(mut m: Model) {
+    let f = hero_back()
+    // Leather pad and the brass plate the barrel is hung on.
+    m.ink(HERO_STRAP)
+    if m.near() { m.box_at(f.compose(at(0.0, -0.028, 0.0)), 0.20, 0.044, 0.20, 0.012) }
+    m.ink(BRASS)
+    if m.near() { m.hero_turn(f, [pt(0.139, -0.008), pt(0.139, 0.008), pt(0.128, 0.010)], 20, 8, 0.0) }
+    // Mainspring barrel: red enamel, open face with the spring inside.
+    m.ink(HERO_RED)
+    m.hero_turn(f, [pt(0.128, 0.0), pt(0.130, 0.016), pt(0.130, 0.080), pt(0.120, 0.090), pt(0.084, 0.090)], 28, 12, 0.006)
+    m.ink(BRASS)
+    m.hero_turn(f, [pt(0.088, 0.088), pt(0.088, 0.095), pt(0.076, 0.095), pt(0.074, 0.060)], 24, 10, 0.0)
+    m.ink(BLACK)
+    m.hero_turn(f, [pt(0.076, 0.062), pt(0.0, 0.062)], 20, 8, 0.0)
+    if m.near() {
+        m.ink(STEEL)
+        let coil: Vec<bloodshot.V3> = []
+        for i in 0..34 {
+            let a = i.to_f32() * TAU / 11.0
+            let q = 0.022 + 0.049 * i.to_f32() / 33.0
+            coil.push(f.point(v(q * cosf(a), 0.074, q * sinf(a))))
+        }
+        m.wire(coil, 0.0055)
+        m.ink(GOLD)
+        m.rivets_round(f.compose(at(0.0, 0.089, 0.0)), 0.104, 6, 0.0095)
+    }
+    // Air flasks either side.
+    for i in 0..2 {
+        let s: f32 = if i == 0 { -1.0 } else { 1.0 }
+        let b = f.compose(at(0.172 * s, 0.036, 0.0)).pitch(-PI * 0.5)
+        m.ink(HERO_FLASK)
+        m.hero_turn(b, [pt(0.022, -0.128), pt(0.036, -0.118), pt(0.041, -0.104), pt(0.041, 0.088), pt(0.034, 0.106), pt(0.018, 0.116)], 11, 6, 0.0)
+        m.ink(BRASS)
+        if m.near() { m.hero_turn(b, [pt(0.020, 0.108), pt(0.020, 0.132), pt(0.012, 0.138)], 9, 5, 0.0) }
+        if m.near() {
+            m.ink(BRASS)
+            for k in 0..2 { m.box_at(f.compose(at(0.132 * s, 0.030, -0.036 + 0.115 * k.to_f32())), 0.030, 0.020, 0.016, 0.0) }
+            for k in 0..2 { m.hero_turn(b.compose(at(0.0, -0.070 + 0.115 * k.to_f32(), 0.0)), [pt(0.0460, 0.0), pt(0.0460, 0.017), pt(0.0405, 0.018)], 11, 6, 0.0) }
+        }
+    }
+    // Blanket roll in the small of the back: the barrel sits on it.
+    if m.near() {
+        let roll = lay_x(-0.112, 0.324, 0.176)
+        m.ink(HERO_PATCH)
+        m.hero_turn(roll, [pt(0.0, 0.0), pt(0.044, 0.0), pt(0.044, 0.224), pt(0.0, 0.224)], 10, 6, 0.0)
+        m.ink(HERO_STRAP)
+        for i in 0..2 { m.hero_turn(roll.compose(at(0.0, 0.040 + 0.126 * i.to_f32(), 0.0)), [pt(0.048, 0.0), pt(0.048, 0.018)], 10, 6, 0.0) }
+    }
+    // Corrugated hoses to the helmet.
+    for i in 0..2 {
+        let s: f32 = if i == 0 { -1.0 } else { 1.0 }
+        let a = f.point(v(0.172 * s, 0.036, -0.134))
+        let path: Vec<HeroRib> = []
+        let end = v(0.088 * s, 0.735, 0.128)
+        let out = v(0.55 * s, -0.12, 0.80).unit()
+        let p1 = a.add(v(0.01 * s, 0.080, -0.012))
+        let p2 = end.add(out.mul(0.076))
+        let n: u64 = if m.near() { 17 } else { 3 }
+        for k in 0..(n + 1) {
+            let t = k.to_f32() / n.to_f32()
+            let u = 1.0 - t
+            let r = if !m.near() { 0.0195 } else if k % 2 == 0 { 0.0168 } else { 0.0222 }
+            path.push(HeroRib { p: a.mul(u * u * u).add(p1.mul(3.0 * u * u * t)).add(p2.mul(3.0 * u * t * t)).add(end.mul(t * t * t)), a: r, b: r })
+        }
+        m.ink(HERO_HOSE)
+        m.hero_skin(path, 7, 4, 1, 1.0, 0.0)
+        m.ink(BRASS)
+        if m.near() { m.hero_turn(bloodshot.Transform3D.align_y(end.sub(out.mul(0.012)), out), [pt(0.034, 0.0), pt(0.033, 0.012), pt(0.0255, 0.015), pt(0.0255, 0.036)], 12, 6, 0.0) }
+    }
+    m.hero_flag(f)
+}
+/// Whip aerial in a socket on the flask's band, flying the flag that says: diver down.
+priv fn Model.hero_flag(mut m: Model, f: bloodshot.Transform3D) {
+    let root = f.point(v(-0.226, 0.036, -0.047))
+    let tip = v(root.x - 0.004, 1.012, root.z + 0.026)
+    m.ink(BRASS)
+    if m.near() {
+        m.box_at(f.compose(at(-0.216, 0.036, -0.047)), 0.022, 0.018, 0.018, 0.0)
+        m.hero_turn(bloodshot.Transform3D.align_y(root, tip.sub(root)), [pt(0.0, -0.028), pt(0.012, -0.018), pt(0.012, 0.024), pt(0.005, 0.032)], 7, 5, 0.0)
+    }
+    m.bar(root, tip, 0.0058)
+    let n: u64 = if m.near() { 7 } else { 2 }
+    let fly = v(-0.50, 0.0, 0.866)
+    for k in 0..3 {
+        m.ink(if k == 1 { HERO_FLAG_BAR } else { HERO_FLAG })
+        for e in 0..2 {
+            let q = bloodshot.Mesh3D {}
+            for i in 0..(n + 1) {
+                let t = i.to_f32() / n.to_f32()
+                let sway = v(0.866, 0.0, 0.50).mul(0.017 * sinf(t * 5.6) * (0.4 + 0.6 * t) + (if e == 0 { 0.0008 } else { -0.0008 }))
+                let p = tip.add(fly.mul(0.006 + 0.122 * t)).add(sway).add(v(0.0, -0.010 - 0.012 * t * t, 0.0))
+                let cut = [0.0f32, std.f32.clamp(t * 1.24 - 0.24, 0.0, 1.0), std.f32.clamp(t * 1.24, 0.0, 1.0), 1.0f32]
+                for c in 0..2 { q.vertex(p.add(v(0.0, -0.080 * cut[k + c], 0.0)), v(if e == 0 { 0.866 } else { -0.866 }, 0.25, if e == 0 { 0.5 } else { -0.5 }).unit(), 0.0, 0.0) }
+                if i > 0 { let o = 2 * i; oriented(mut q, o - 2, o - 1, o); oriented(mut q, o - 1, o + 1, o) }
+            }
+            m.add(q, bloodshot.Transform3D {})
+        }
+    }
+    // Riding lamp at the masthead: finds him at night from behind.
+    if m.near() {
+        m.ink(BRASS)
+        let top = at(tip.x, tip.y - 0.006, tip.z)
+        m.hero_turn(top, [pt(0.006, -0.006), pt(0.014, 0.0), pt(0.012, 0.004)], 8, 5, 0.0)
+        m.hero_turn(top, [pt(0.014, 0.020), pt(0.011, 0.027), pt(0.0, 0.032)], 8, 5, 0.0)
+    }
+    m.ink(AMBER)
+    m.hero_turn(at(tip.x, tip.y - 0.006, tip.z), [pt(0.011, 0.002), pt(0.0125, 0.011), pt(0.011, 0.021), pt(0.0, 0.022)], 8, 4, 0.0)
+}
+
+priv fn Model.hero_key(mut m: Model) {
+    let f = hero_back()
+    let _ = m.moving(.Spin { pivot: HERO_KEY, axis: f.y, rate: 0.25 })
+    m.ink(GOLD)
+    m.hero_turn(f, [pt(0.022, 0.060), pt(0.022, 0.082), pt(0.013, 0.086), pt(0.013, 0.108), pt(0.020, 0.112), pt(0.020, 0.140), pt(0.0, 0.148)], 9, 6, 0.0)
+    // Two-lobed bow, cut from plate.
+    let n: u64 = if m.near() { 12 } else { 5 }
+    let lobe = 0.080f32
+    let r = 0.055f32
+    let open = 2.55f32
+    let out: Vec<bloodshot.Point2> = []
+    let holes: Vec<Vec<bloodshot.Point2>> = []
+    for s in 0..2 {
+        let k: f32 = if s == 0 { 1.0 } else { -1.0 }
+        out.push(p2(0.012 * k, -0.017 * k))
+        for i in 0..(n + 1) { let a = -open + 2.0 * open * i.to_f32() / n.to_f32(); out.push(p2(k * (lobe + r * cosf(a)), k * r * sinf(a))) }
+        out.push(p2(0.012 * k, 0.017 * k))
+        holes.push(round_pts(k * (lobe + 0.003), 0.0, 0.031, if m.near() { 12 } else { 4 }))
+    }
+    m.plate(f.compose(at(0.0, 0.116, 0.0)), out, holes, 0.020, 0.0075)
+}
+
+/// Three-fingered diving mitt closed round a bar along `u` at `c`; `back` leads to the wrist.
+priv fn Model.hero_fist(mut m: Model, c: bloodshot.V3, u: bloodshot.V3, back: bloodshot.V3, s: f32) {
+    let b = back.sub(u.mul(back.dot(u))).unit()
+    let o = v(s, 0.0, 0.0).sub(u.mul(u.x * s)).unit()
+    let g = bloodshot.Transform3D { x: o, y: u, z: b, origin: c }
+    m.ink(HERO_MITT)
+    let palm: Vec<HeroRib> = []
+    for q in [(0.066f32, 0.034f32, 0.034f32), (0.040f32, 0.035f32, 0.038f32), (0.016f32, 0.034f32, 0.040f32), (-0.004f32, 0.026f32, 0.036f32), (-0.014f32, 0.004f32, 0.006f32)] { palm.push(HeroRib { p: g.point(v(0.004, 0.0, q.0)), a: q.1, b: q.2 }) }
+    m.hero_skin(palm, 10, 5, 1, 1.0, 0.0)
+    if !m.near() { return }
+    for k in 0..3 {
+        let y = 0.025 * (1.0 - k.to_f32()) - 0.004
+        let arc: Vec<bloodshot.V3> = []
+        for i in 0..6 {
+            let a = -0.65 + 0.80 * i.to_f32()
+            arc.push(g.point(v(0.0265 * cosf(a), y, -0.0265 * sinf(a))))
+        }
+        m.wire(arc, 0.0132)
+    }
+    m.wire([g.point(v(-0.030, 0.012, 0.034)), g.point(v(-0.037, 0.026, 0.010)), g.point(v(-0.026, 0.034, -0.018)), g.point(v(-0.002, 0.034, -0.029)), g.point(v(0.010, 0.030, -0.020))], 0.0135)
+}
+/// The pick's shaft: which way the right hand holds it.
+priv fn hero_shaft() -> bloodshot.V3 { v(0.09, 0.97, -0.20).unit() }
+
+priv fn Model.hero_arm(mut m: Model, s: f32) {
+    let j = hero_joint(s)
+    let _ = m.moving(hero_limb(j, -0.40 * s))
+    // The sleeve starts as a ball in the shoulder ring, so it can turn without opening.
+    m.ink(HERO_SUIT)
+    m.hero_skin([hr(0.172 * s, 0.472, 0.0, 0.046, 0.046, 0.0), hr(0.206 * s, 0.465, 0.0, 0.0585, 0.0585, 0.0), hr(0.232 * s, 0.446, 0.002, 0.0575, 0.0575, 0.0), hr(0.247 * s, 0.414, 0.006, 0.0525, 0.053, 0.03)
+        hr(0.253 * s, 0.380, 0.005, 0.050, 0.051, 0.08), hr(0.253 * s, 0.352, -0.020, 0.050, 0.051, 0.10), hr(0.250 * s, 0.341, -0.060, 0.048, 0.049, 0.07), hr(0.247 * s, 0.338, -0.094, 0.042, 0.042, 0.0)], 12, 6, 2, 0.034, 1.9 * s)
+    // Gauntlet: flared brass cuff with a rolled lip.
+    let w = v(0.246 * s, 0.338, -0.098)
+    let d = v(-0.05 * s, -0.06, -1.0).unit()
+    m.ink(BRASS)
+    m.hero_turn(bloodshot.Transform3D.align_y(w, d), [pt(0.046, -0.014), pt(0.060, -0.014), pt(0.047, 0.026), pt(0.034, 0.030)], 16, 6, 0.0)
+    let h = v(0.242 * s, 0.334, -0.158)
+    if s > 0.0 {
+        m.hero_fist(h, hero_shaft(), v(0.0, 0.05, 1.0), s)
+        m.hero_patch(v(0.3062 * s, 0.388, 0.005), v(s, 0.05, 0.0), 0.050, 0.044, 0.055)
+        m.hero_pick(h)
+        return
+    }
+    m.hero_fist(h, v(0.0, 0.94, -0.34).unit(), v(0.0, 0.05, 1.0), s)
+    // A chronometer strapped over the left cuff.
+    if !m.near() { return }
+    let c = bloodshot.Transform3D.align_y(v(0.251 * s, 0.386, -0.082), v(0.25 * s, 1.0, -0.12))
+    m.ink(HERO_STRAP)
+    m.hero_turn(bloodshot.Transform3D.align_y(v(0.250 * s, 0.342, -0.094), d), [pt(0.0465, 0.0), pt(0.0515, 0.002), pt(0.0515, 0.018), pt(0.0465, 0.020)], 11, 6, 0.0)
+    m.ink(GOLD)
+    m.hero_turn(c, [pt(0.029, 0.0), pt(0.029, 0.012), pt(0.023, 0.016), pt(0.022, 0.012)], 14, 6, 0.0)
+    m.ink(WHITE)
+    m.hero_turn(c, [pt(0.023, 0.012), pt(0.0, 0.012)], 12, 6, 0.0)
+    m.ink(BLACK)
+    m.mark(c.compose(at(0.0, 0.011, 0.0)), 0.0, -0.007, 0.004, 0.018, 0.0)
+    m.mark(c.compose(at(0.0, 0.0115, 0.0)), 0.005, 0.002, 0.004, 0.013, 1.2)
+}
+
+/// Brass pick through the right fist: butt below, head up and forward.
+priv fn Model.hero_pick(mut m: Model, h: bloodshot.V3) {
+    let u = hero_shaft()
+    let butt = h.sub(u.mul(0.20))
+    let top = h.add(u.mul(0.305))
+    m.ink(KELP_LO)
+    m.hero_skin([HeroRib { p: butt, a: 0.013, b: 0.013 }, HeroRib { p: h, a: 0.012, b: 0.013 }, HeroRib { p: top.sub(u.mul(0.026)), a: 0.012, b: 0.014 }], 8, 4, 1, 1.0, 0.0)
+    m.ink(BRASS)
+    if m.near() {
+        let b = bloodshot.Transform3D.align_y(butt, u)
+        m.hero_turn(b, [pt(0.0, -0.022), pt(0.013, -0.014), pt(0.017, 0.022), pt(0.012, 0.026)], 7, 5, 0.0)
+        m.hero_turn(b, [pt(0.012, 0.426), pt(0.019, 0.430), pt(0.019, 0.456)], 8, 5, 0.0)
+    }
+    let fore = v(0.0, -0.20, -0.97).unit()
+    let c = top.sub(u.mul(0.022))
+    let head: Vec<HeroRib> = []
+    let bow = [(-0.120f32, -0.037f32, 0.004f32, 0.005f32), (-0.090f32, -0.017f32, 0.009f32, 0.013f32), (-0.030f32, 0.0f32, 0.015f32, 0.020f32), (0.030f32, 0.0f32, 0.015f32, 0.020f32), (0.078f32, -0.012f32, 0.018f32, 0.012f32), (0.108f32, -0.030f32, 0.024f32, 0.004f32)]
+    for k in bow { head.push(HeroRib { p: c.add(fore.mul(-k.0)).add(u.mul(k.1)), a: k.2, b: k.3 }) }
+    m.ink(BRASS)
+    m.hero_skin(head, 7, 4, 2, 1.0, 0.0)
+}
+
+priv fn Model.hero_leg(mut m: Model, s: f32) {
+    let x = 0.078 * s
+    let _ = m.moving(.Swing { pivot: v(x, 0.285, 0.0), axis: v(1.0, 0.0, 0.0), rate: 1.0, amp: 0.62 * s })
+    m.ink(HERO_SUIT)
+    m.hero_skin([hr(x, 0.328, 0.0, 0.052, 0.054, 0.0), hr(x, 0.285, 0.0, 0.068, 0.072, 0.0), hr(x * 1.05, 0.225, -0.002, 0.068, 0.072, 0.05)
+        hr(x * 1.09, 0.165, -0.002, 0.067, 0.070, 0.07), hr(x * 1.11, 0.122, 0.006, 0.063, 0.064, 0.04), hr(x * 1.11, 0.102, 0.008, 0.050, 0.050, 0.0)], 10, 6, 2, 0.052, 2.6 * s)
+    if s < 0.0 { m.hero_patch(v(-0.0985, 0.200, -0.0775), v(-0.22, 0.0, -1.0), 0.058, 0.056, 0.072) }
+    // Weighted boot: lead sole, leather upper, brass toe and heel.
+    let b = x * 1.11
+    m.ink(HERO_SOLE)
+    m.plate(at(b, 0.0, 0.0), link_pts(0.0, -0.036, 0.046, 0.004 * s, 0.068, 0.056, if m.near() { 7 } else { 3 }), NO_HOLES, 0.030, 0.006)
+    m.ink(HERO_STRAP)
+    m.hero_skin([hr(b, 0.052, 0.078, 0.004, 0.004, 0.0), hr(b, 0.056, 0.072, 0.030, 0.026, 0.0), hr(b, 0.062, 0.040, 0.044, 0.044, 0.0), hr(b, 0.066, 0.0, 0.045, 0.052, 0.0), hr(b, 0.052, -0.046, 0.046, 0.035, 0.0), hr(b + 0.002 * s, 0.044, -0.078, 0.036, 0.022, 0.0)], 10, 6, 1, 1.0, 0.0)
+    m.ink(BRASS)
+    m.hero_skin([hr(b + 0.002 * s, 0.048, -0.054, 0.0525, 0.041, 0.0), hr(b + 0.003 * s, 0.045, -0.088, 0.050, 0.032, 0.0), hr(b + 0.004 * s, 0.041, -0.112, 0.038, 0.022, 0.0), hr(b + 0.004 * s, 0.038, -0.122, 0.004, 0.004, 0.0)], 12, 6, 2, 1.0, 0.0)
+    m.hero_turn(at(b, 0.098, 0.006), [pt(0.058, 0.0), pt(0.058, 0.014), pt(0.050, 0.015)], 12, 6, 0.0)
+}

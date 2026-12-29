@@ -1,214 +1,1994 @@
-/// Furnaces, boiler and steam engine.
+/// Furnaces, boiler and steam engine: the hot end of the works.
 namespace bloodshot.escapement
 
+// ---------------------------------------------------------------- shared by this family
+
+priv fn heat_side(i: u64) -> f32 { if i % 2 == 0 { -1.0 } else { 1.0 } }
+priv fn heat_ch(c: u8, k: f32) -> u32 { std.f32.clamp(c.to_f32() * k, 0.0, 255.0).to_u64().to_u32() }
+/// The same finish, lighter or darker.
+priv fn heat_tone(i: Ink, k: f32) -> Ink { Ink { rgb: heat_ch(i.r(), k) * 65536u32 + heat_ch(i.g(), k) * 256u32 + heat_ch(i.b(), k), ..i } }
+priv const EMBER: Ink = Ink { rgb: 0xF0561A, rough: 150u8, glow: 190u8 }
+priv const HOTWALL: Ink = Ink { rgb: 0xE0531E, rough: 190u8, glow: 120u8 }
+/// Pale limestone, warm enough to sit on the salt and still read as stone.
+priv const LIME: Ink = Ink { rgb: 0xD9CBB0, rough: 200u8, kind: ROCK }
+priv const LIME_LO: Ink = Ink { rgb: 0xA6998A, rough: 205u8, kind: ROCK }
+priv const COAL: Ink = Ink { rgb: 0x26282B, metal: 20u8, rough: 120u8, kind: ROCK }
+/// Varnished mahogany and scrubbed teak: smooth enough to stay clean at a distance.
+priv const LAGGING: Ink = Ink { rgb: 0x7A3F22, rough: 78u8, kind: PAINT }
+priv const TEAK: Ink = Ink { rgb: 0xA87A4C, rough: 165u8, kind: PAINT }
+priv const HEAT_BELT: Ink = Ink { rgb: 0x7C4A28, rough: 135u8, kind: PAINT }
+
+/// The point `r` out along a level direction and `y` up.
+priv fn heat_out(d: bloodshot.V3, r: f32, y: f32) -> bloodshot.V3 { d.mul(r).add(v(0.0, y, 0.0)) }
+/// One flat face with a given outward hint.
+priv fn heat_quad(mut q: bloodshot.Mesh3D, a: bloodshot.V3, b: bloodshot.V3, c: bloodshot.V3, d: bloodshot.V3, out: bloodshot.V3) {
+    let n = c.sub(a).cross(d.sub(b)).unit()
+    if n.dot(out) < 0.0 { n = n.mul(-1.0) }
+    let o = q.positions.len()
+    for p in [a, b, c, d] { q.vertex(p, n, 0.0, 0.0) }
+    oriented(mut q, o, o + 1, o + 2)
+    oriented(mut q, o, o + 2, o + 3)
+}
+/// Small domed rivet: six triangles that shade like a ball.
+priv fn Model.heat_dot(mut m: Model, xf: bloodshot.Transform3D, r: f32) {
+    if !m.near() { return }
+    let q = bloodshot.Mesh3D {}
+    for i in 0..6 { let a = TAU * i.to_f32() / 6.0; q.vertex(v(r * cosf(a), -0.001, r * sinf(a)), v(cosf(a) * 0.86, 0.5, sinf(a) * 0.86), 0.0, 0.0) }
+    q.vertex(v(0.0, r * 0.62, 0.0), v(0.0, 1.0, 0.0), 0.0, 0.3)
+    for i in 0..6 { oriented(mut q, 6, i, (i + 1) % 6) }
+    m.add_worn(q, xf)
+}
+/// Dots standing out of a drum's wall, or on a flat ring when `flat`.
+priv fn Model.heat_dots(mut m: Model, xf: bloodshot.Transform3D, ring: f32, n: u64, r: f32, flat: bool) {
+    for i in 0..n {
+        let a = (i.to_f32() + 0.5) * TAU / n.to_f32()
+        let d = v(cosf(a), 0.0, sinf(a))
+        m.heat_dot(xf.compose(if flat { bloodshot.Transform3D.at(d.mul(ring)) } else { bloodshot.Transform3D.align_y(d.mul(ring), d) }), r)
+    }
+}
+/// A row of dots from `a` to `b`, all facing `d`.
+priv fn Model.heat_row(mut m: Model, a: bloodshot.V3, b: bloodshot.V3, d: bloodshot.V3, n: u64, r: f32) {
+    for i in 0..n { m.heat_dot(bloodshot.Transform3D.align_y(a.lerp(b, i.to_f32() / maxf(1.0, (n - 1).to_f32())), d), r) }
+}
+/// Flat iron strap laid along a path; `outs` leave the surface, `side` runs across.
+priv fn Model.heat_strap(mut m: Model, path: [bloodshot.V3], outs: [bloodshot.V3], side: bloodshot.V3, w: f32, t: f32) {
+    let q = bloodshot.Mesh3D {}
+    let e = side.mul(w * 0.5)
+    let n = path.len
+    for face in 0..3 {
+        let o = q.positions.len()
+        for i in 0..n {
+            let top = path[i].add(outs[i].mul(t))
+            if face == 0 { q.vertex(top.sub(e), outs[i], 0.0, 0.0); q.vertex(top.add(e), outs[i], 0.0, 0.0) }
+            else {
+                let s: f32 = if face == 1 { -1.0 } else { 1.0 }
+                q.vertex(top.add(e.mul(s)), side.mul(s), 0.0, 0.0)
+                q.vertex(path[i].add(e.mul(s)), side.mul(s), 0.0, 0.0)
+            }
+            if i > 0 { let k = o + i * 2; oriented(mut q, k - 2, k - 1, k); oriented(mut q, k - 1, k + 1, k) }
+        }
+    }
+    for k in 0..2 {
+        let i = if k == 0 { 0 } else { n - 1 }
+        let d = if k == 0 { path[0].sub(path[1]) } else { path[n - 1].sub(path[n - 2]) }
+        let top = path[i].add(outs[i].mul(t))
+        heat_quad(mut q, top.sub(e), top.add(e), path[i].add(e), path[i].sub(e), d)
+    }
+    m.add(q, bloodshot.Transform3D {})
+}
+/// Open square funnel, `h` high: (w0, d0) below, (w1, d1) above, walls `t` thick.
+priv fn Model.heat_funnel(mut m: Model, xf: bloodshot.Transform3D, w0: f32, d0: f32, w1: f32, d1: f32, h: f32, t: f32) {
+    let q = bloodshot.Mesh3D {}
+    for k in 0..4 {
+        let sx: f32 = if k == 0 { 1.0 } else if k == 1 { -1.0 } else { 0.0 }
+        let sz: f32 = if k == 2 { 1.0 } else if k == 3 { -1.0 } else { 0.0 }
+        let lo0 = v((sx - sz) * w0 * 0.5, 0.0, (sz + sx) * d0 * 0.5)
+        let lo1 = v((sx + sz) * w0 * 0.5, 0.0, (sz - sx) * d0 * 0.5)
+        let hi0 = v((sx - sz) * w1 * 0.5, h, (sz + sx) * d1 * 0.5)
+        let hi1 = v((sx + sz) * w1 * 0.5, h, (sz - sx) * d1 * 0.5)
+        let out = v(sx, 0.0, sz)
+        heat_quad(mut q, lo0, lo1, hi1, hi0, out)
+        if m.near() {
+            let kx = (w1 - 2.0 * t) / w1
+            let kz = (d1 - 2.0 * t) / d1
+            let in0 = v(hi0.x * kx, h, hi0.z * kz)
+            let in1 = v(hi1.x * kx, h, hi1.z * kz)
+            heat_quad(mut q, hi0, hi1, in1, in0, v(0.0, 1.0, 0.0))
+            heat_quad(mut q, v(lo0.x * kx, t, lo0.z * kz), v(lo1.x * kx, t, lo1.z * kz), in1, in0, out.mul(-1.0))
+        }
+    }
+    m.add(q, xf)
+}
+/// Angular lumps in a heap: `share` of them glow.
+priv fn Model.heat_lumps(mut m: Model, x: f32, y: f32, z: f32, w: f32, d: f32, n: u64, size: f32, seed: u64, share: f32) {
+    for i in 0..n {
+        let r = size * spread(seed, i * 7 + 1, 0.72, 1.18)
+        let px = x + (chance(seed, i * 7 + 2) - 0.5) * w
+        let pz = z + (chance(seed, i * 7 + 3) - 0.5) * d
+        let k = chance(seed, i * 7 + 4)
+        m.ink(if k < share * 0.5 { FIRE } else if k < share { EMBER } else { heat_tone(COAL, spread(seed, i, 0.8, 1.5)) })
+        m.rock(at(px, y + r * 0.25, pz).yaw(k * 40.0), v(r, r * 0.78, r * 0.92), seed + i, 0.42, 0)
+    }
+}
+
+/// One dressed block of a round wall, worn back at its joints.
+priv fn heat_block(r0: f32, y0: f32, r1: f32, y1: f32, a0: f32, a1: f32, across: u64, cut: f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let len = std.f32.sqrt((r1 - r0) * (r1 - r0) + (y1 - y0) * (y1 - y0))
+    let ny = (r0 - r1) / len
+    let nr = (y1 - y0) / len
+    let ba = cut * 2.0 / (r0 + r1)
+    let cols = across + 3
+    let ts = [0.0f32, cut / len, 1.0 - cut / len, 1.0f32]
+    for i in 0..cols {
+        let end: f32 = if i == 0 { -1.0 } else if i + 1 == cols { 1.0 } else { 0.0 }
+        let a = if i == 0 { a0 } else if i + 1 == cols { a1 } else { a0 + ba + (a1 - a0 - 2.0 * ba) * (i - 1).to_f32() / across.to_f32() }
+        let rad = v(cosf(a), 0.0, sinf(a))
+        let tan = v(-sinf(a), 0.0, cosf(a))
+        for j in 0..4 {
+            let lip: f32 = if j == 0 { -1.0 } else if j == 3 { 1.0 } else { 0.0 }
+            let back = if end != 0.0 || lip != 0.0 { cut * 0.8 } else { 0.0 }
+            let r = r0 + (r1 - r0) * ts[j] - back * nr
+            let y = y0 + (y1 - y0) * ts[j] - back * ny
+            let n = rad.mul(nr - lip * ny * 0.9).add(v(0.0, ny + lip * nr * 0.9, 0.0)).add(tan.mul(end * 0.9)).unit()
+            m.vertex(rad.mul(r).add(v(0.0, y, 0.0)), n, 0.0, 0.0)
+            if i > 0 && j > 0 { let o = i * 4 + j; oriented(mut m, o - 5, o - 4, o - 1); oriented(mut m, o - 4, o, o - 1) }
+        }
+    }
+    m
+}
+/// Course of `n` blocks round the frame's Y. Blocks whose middle lies within `gap` of south are left out.
+priv fn Model.heat_course(mut m: Model, xf: bloodshot.Transform3D, r0: f32, y0: f32, r1: f32, y1: f32, n: u64, turn: f32, seed: u64, tone: Ink, gap: f32) {
+    if !m.near() { m.ink(heat_tone(tone, if seed % 2 == 0 { 0.90 } else { 1.05 })); m.turn(xf, [pt(r0, y0), pt(r1, y1)]); return }
+    let step = TAU / n.to_f32()
+    for i in 0..n {
+        let a = turn + i.to_f32() * step
+        let off = std.f32.abs(std.f32.atan2(sinf(a + step * 0.5 - PI * 0.5), cosf(a + step * 0.5 - PI * 0.5)))
+        if off < gap { continue }
+        m.ink(heat_tone(tone, spread(seed, i, 0.80, 1.12)))
+        let k = spread(seed + 50, i, -0.007, 0.007)
+        m.add(heat_block(r0 + k, y0, r1 + k, y1, a, a + step, if n > 11 || r0 < 0.25 { 1 } else { 2 }, 0.015), xf)
+    }
+}
+/// Wedge stones of a round arch on a wall frame, springing at `foot`.
+priv fn Model.heat_arch(mut m: Model, xf: bloodshot.Transform3D, r0: f32, r1: f32, foot: f32, n: u64, h: f32, tone: Ink, seed: u64) {
+    if !m.near() { m.ink(tone); m.plate(xf, arch_ring(r1, foot, r1, r1 - r0, 5), NO_HOLES, h, 0.0); return }
+    for i in 0..n {
+        let a0 = PI * i.to_f32() / n.to_f32()
+        let a1 = PI * (i + 1).to_f32() / n.to_f32()
+        let am = 0.5 * (a0 + a1)
+        let key = i * 2 + 1 == n
+        let out = if key { r1 + 0.035 } else { r1 }
+        let g0 = 0.004 / r0
+        let g1 = 0.004 / r1
+        m.ink(heat_tone(tone, if key { 1.16 } else { spread(seed, i, 0.86, 1.08) }))
+        let shape = [p2(r0 * cosf(a0 + g0), foot + r0 * sinf(a0 + g0)), p2(out * cosf(a0 + g1), foot + out * sinf(a0 + g1)), p2(out * cosf(am), foot + out * sinf(am)), p2(out * cosf(a1 - g1), foot + out * sinf(a1 - g1)), p2(r0 * cosf(a1 - g0), foot + r0 * sinf(a1 - g0))]
+        m.add_worn(plate_mesh(shape, NO_HOLES, if key { h + 0.025 } else { h }, 0.014, true, 1), xf)
+    }
+}
+/// Iron tyre round a drum: outside and top only.
+priv fn Model.heat_tyre(mut m: Model, y: f32, r: f32, h: f32, deep: f32) {
+    m.heat_turn(at(0.0, y, 0.0), [pt(r, 0.0), pt(r, h), pt(r - deep, h)], if r > 0.5 { 30 } else { 18 }, if r > 0.5 { 13 } else { 8 }, 0.0)
+}
+/// Squared stone or cast block with a plain worn arris.
+priv fn Model.heat_cut(mut m: Model, x: f32, y: f32, z: f32, w: f32, h: f32, d: f32, bevel: f32) {
+    if m.near() { m.add(chamfer_box(v(w, h, d), bevel), at(x, y + h * 0.5, z)) } else { m.box_at(at(x, y + h * 0.5, z), w, h, d, 0.0) }
+}
+
+// ---------------------------------------------------------------- lean fittings
+
+/// Box or beam with a plain worn arris: 44 triangles near, 12 far.
+priv fn Model.heat_cast(mut m: Model, xf: bloodshot.Transform3D, w: f32, h: f32, d: f32, bevel: f32) {
+    if m.near() { m.add(chamfer_box(v(w, h, d), bevel), xf) } else { m.box_at(xf, w, h, d, 0.0) }
+}
+priv fn Model.heat_beam(mut m: Model, a: bloodshot.V3, b: bloodshot.V3, w: f32, h: f32, bevel: f32) {
+    let up = if std.f32.abs(b.sub(a).unit().y) > 0.95 { v(0.0, 0.0, 1.0) } else { v(0.0, 1.0, 0.0) }
+    m.heat_cast(bloodshot.Transform3D.look_at(a.add(b).mul(0.5), b, up), w, h, b.sub(a).length(), bevel)
+}
+
+/// Turned part with a chosen number of sides near and far.
+priv fn Model.heat_turn(mut m: Model, xf: bloodshot.Transform3D, path: [bloodshot.Profile3D], near: u64, far: u64, bevel: f32) {
+    m.add_worn(turned(path, if m.detail > 2 { near * 2 } else if m.near() { near } else { far }, if m.near() { bevel } else { 0.0 }), xf)
+}
+/// Pipe with rounded elbows: `sides` round and `bends` steps to an elbow, fewer far away.
+priv fn Model.heat_pipe(mut m: Model, pts: [bloodshot.V3], r: f32, bend: f32, sides: u64, bends: u64) {
+    let path: Vec<bloodshot.V3> = [pts[0]]
+    let steps: u64 = if m.near() { bends } else { 1 }
+    for i in 1..(pts.len - 1) {
+        let p = pts[i]
+        let a = pts[i - 1].sub(p)
+        let c = pts[i + 1].sub(p)
+        let k = minf(bend, 0.49 * minf(a.length(), c.length()))
+        let s = p.add(a.unit().mul(k))
+        let e = p.add(c.unit().mul(k))
+        for j in 0..(steps + 1) {
+            let t = j.to_f32() / steps.to_f32()
+            path.push(s.lerp(p, t).lerp(p.lerp(e, t), t))
+        }
+    }
+    path.push(pts[pts.len - 1])
+    let n: u64 = if m.near() { sides } else { 5 }
+    let q = bloodshot.Mesh3D {}
+    let across = v(0.0, 0.0, 0.0)
+    for i in 0..path.len() {
+        let d0 = if i > 0 { path[i].sub(path[i - 1]).unit() } else { path[1].sub(path[0]).unit() }
+        let d1 = if i + 1 < path.len() { path[i + 1].sub(path[i]).unit() } else { d0 }
+        let t = d0.add(d1).unit()
+        if i == 0 { across = t.cross(if std.f32.abs(t.y) > 0.9 { v(1.0, 0.0, 0.0) } else { v(0.0, 1.0, 0.0) }).unit() }
+        across = across.sub(t.mul(across.dot(t))).unit()
+        let up = t.cross(across)
+        for j in 0..n {
+            let a = j.to_f32() * TAU / n.to_f32()
+            let d = across.mul(cosf(a)).add(up.mul(sinf(a)))
+            q.vertex(path[i].add(d.mul(r)), d, 0.0, 0.0)
+        }
+        if i > 0 {
+            let o = (i - 1) * n
+            for j in 0..n { let g = (j + 1) % n; oriented(mut q, o + j, o + g, o + n + j); oriented(mut q, o + g, o + n + g, o + n + j) }
+        }
+    }
+    m.add(q, bloodshot.Transform3D {})
+}
+/// Ball with a chosen number of sides.
+priv fn Model.heat_ball(mut m: Model, xf: bloodshot.Transform3D, r: f32, sides: u64, bands: u64) {
+    let n: u64 = if m.near() { sides } else { 5 }
+    let k: u64 = if m.near() { bands } else { 3 }
+    let path: Vec<bloodshot.Profile3D> = []
+    for i in 0..(k + 1) { let a = PI * (i.to_f32() / k.to_f32() - 0.5); path.push(pt(if i == 0 || i == k { 0.0 } else { r * cosf(a) }, r * sinf(a))) }
+    m.add(bloodshot.Mesh3D.lathe_profile(path, bloodshot.LatheOptions { segments: n.to_u32(), crease_deg: 180.0 }), xf)
+}
+/// A turned section given from the middle outwards, laid on the -Y or the +Y side; its outside stays outside.
+priv fn heat_face(path: [bloodshot.Profile3D], s: f32) -> Vec<bloodshot.Profile3D> {
+    let out: Vec<bloodshot.Profile3D> = []
+    for i in 0..path.len { let q = path[if s > 0.0 { path.len - 1 - i } else { i }]; out.push(pt(q.radius, q.height * s)) }
+    out
+}
+/// Bolted pipe flange across `d`.
+priv fn Model.heat_flange(mut m: Model, p: bloodshot.V3, d: bloodshot.V3, r: f32, color: Ink) {
+    let xf = bloodshot.Transform3D.align_y(p, d.unit())
+    m.ink(color)
+    m.heat_turn(xf, [pt(r * 0.98, -0.020), pt(r * 1.52, -0.018), pt(r * 1.52, 0.018), pt(r * 0.98, 0.020)], if r > 0.09 { 20 } else { 12 }, 6, 0.0)
+    m.ink(IRON_HI)
+    m.heat_dots(xf.compose(at(0.0, 0.018, 0.0)), r * 1.26, if r > 0.09 { 8 } else { 4 }, r * 0.15, true)
+}
+/// Hand wheel in the current part: rim, crossed spokes, domed nut.
+priv fn Model.heat_wheel(mut m: Model, xf: bloodshot.Transform3D, r: f32, color: Ink) {
+    m.ink(color)
+    if !m.near() {
+        let keep = m.held
+        m.hold(true)
+        m.heat_turn(xf, [pt(r * 1.1, 0.0), pt(0.0, 0.0)], 13, 7, 0.0)
+        m.hold(keep)
+        return
+    }
+    m.add(bloodshot.mesh_torus(r, r * 0.13, 13, 4), xf)
+    m.box_at(xf, r * 1.94, r * 0.12, r * 0.16, 0.0)
+    m.box_at(xf, r * 0.16, r * 0.12, r * 1.94, 0.0)
+    m.ink(BRASS)
+    m.heat_dot(xf.compose(at(0.0, r * 0.05, 0.0)), r * 0.24)
+}
+/// Pressure gauge with a trembling needle on its own part.
+priv fn Model.heat_gauge(mut m: Model, xf: bloodshot.Transform3D, r: f32, rate: f32) {
+    m.ink(BRASS)
+    if m.near() { m.heat_turn(xf, [pt(r * 1.02, -r * 0.2), pt(r * 1.02, r * 0.28), pt(r * 1.18, r * 0.32), pt(r * 1.18, r * 0.48), pt(r * 1.0, r * 0.50), pt(r * 0.98, r * 0.36)], 18, 8, 0.0) } else { m.heat_turn(xf, [pt(r * 1.18, -r * 0.2), pt(r * 1.18, r * 0.48), pt(r * 1.0, r * 0.48)], 18, 8, 0.0) }
+    m.ink(WHITE)
+    m.hold(!m.near())
+    m.heat_turn(xf, [pt(r, r * 0.37), pt(0.0, r * 0.37)], 18, 8, 0.0)
+    m.hold(false)
+    let top = xf.compose(at(0.0, r * 0.37, 0.0))
+    for i in 0..13 {
+        m.ink(if i > 9 { RED } else { BLACK })
+        m.mark(top.compose(bloodshot.Transform3D {}.yaw(2.36 - 4.72 * i.to_f32() / 12.0)), 0.0, -r * 0.80, r * (if i % 3 == 0 { 0.09 } else { 0.05 }), r * (if i % 3 == 0 { 0.26 } else { 0.16 }), 0.0)
+    }
+    let _ = m.moving(.Swing { pivot: xf.origin, axis: xf.y, rate, amp: 0.26 })
+    m.ink(RED)
+    m.hold(true)
+    m.box_at(top.compose(bloodshot.Transform3D {}.yaw(0.7)).compose(at(0.0, 0.012, -r * 0.26)), r * 0.10, 0.008, r * 0.92, 0.0)
+    m.hold(false)
+    m.ink(BRASS)
+    m.heat_dot(top.compose(at(0.0, 0.014, 0.0)), r * 0.15)
+    m.fixed()
+}
+/// Sight glass on a wall frame: two brass cocks, coloured charge, guard rods.
+priv fn Model.heat_sight(mut m: Model, xf: bloodshot.Transform3D, len: f32, charge: Ink) {
+    if !m.near() { return }
+    m.ink(BRASS)
+    for i in 0..2 {
+        let z = heat_side(i) * len * 0.5
+        m.heat_turn(xf.compose(at(0.0, 0.0, z)), [pt(0.026, -0.02), pt(0.026, 0.030), pt(0.040, 0.034), pt(0.040, 0.088), pt(0.0, 0.098)], 8, 5, 0.0)
+        m.bar(xf.point(v(heat_side(i) * 0.046, 0.062, len * 0.52)), xf.point(v(heat_side(i) * 0.046, 0.062, -len * 0.52)), 0.008)
+    }
+    m.ink(charge)
+    m.bar(xf.point(v(0.0, 0.060, len * 0.46)), xf.point(v(0.0, 0.060, -len * 0.08)), 0.030)
+    m.ink(SEAGLASS)
+    m.bar(xf.point(v(0.0, 0.060, -len * 0.08)), xf.point(v(0.0, 0.060, -len * 0.46)), 0.030)
+}
+/// Machine bed: footing, shadow gap, deck with an inlaid line, and holding-down bolts at the corners set in `corners`.
+priv fn Model.heat_bed(mut m: Model, w: f32, d: f32, h: f32, body: Ink, line: Ink, corners: u64) {
+    m.ink(DARK)
+    m.plate(at(0.0, 0.0, 0.0), rect(w, d, 0.10, m.steps(3)), NO_HOLES, h * 0.44, 0.008)
+    if m.near() { m.ink(BLACK); m.plate(at(0.0, h * 0.40, 0.0), rect(w - 0.09, d - 0.09, 0.08, 2), NO_HOLES, h * 0.18, 0.001) }
+    m.ink(body)
+    m.plate(at(0.0, h * 0.54, 0.0), rect(w - 0.03, d - 0.03, 0.12, m.steps(3)), NO_HOLES, h * 0.46, 0.020)
+    if m.near() {
+        m.ink(line)
+        let q = bloodshot.Mesh3D {}
+        let a = rect(w - 0.17, d - 0.17, 0.10, 1)
+        let b = rect(w - 0.21, d - 0.21, 0.085, 1)
+        for i in 0..a.len() {
+            let j = (i + 1) % a.len()
+            heat_quad(mut q, v(a[i].x, h + 0.002, -a[i].y), v(a[j].x, h + 0.002, -a[j].y), v(b[j].x, h + 0.002, -b[j].y), v(b[i].x, h + 0.002, -b[i].y), v(0.0, 1.0, 0.0))
+        }
+        m.add(q, bloodshot.Transform3D {})
+    }
+    for i in 0..4 { if (corners >> i) % 2 == 1 { m.heat_anchor(heat_side(i) * (w * 0.5 - 0.19), h, (if i < 2 { -1.0 } else { 1.0 }) * (d * 0.5 - 0.19)) } }
+}
+/// Holding-down bolt on a brass washer.
+priv fn Model.heat_anchor(mut m: Model, x: f32, y: f32, z: f32) {
+    if !m.near() { return }
+    m.ink(BRASS)
+    m.heat_turn(at(x, y - 0.003, z), [pt(0.080, 0.0), pt(0.077, 0.015), pt(0.030, 0.017)], 10, 5, 0.0)
+    m.ink(STEEL)
+    m.prism(at(x, y + 0.013, z).yaw(x * 7.0 + z * 5.0), [pt(0.043, 0.0), pt(0.043, 0.024), pt(0.030, 0.034), pt(0.0, 0.034)], 6)
+}
+
+// ---------------------------------------------------------------- stone furnace
+
+/// A beehive kiln of dressed stone. Clockwork on the west side pumps the bellows; coal waits in the hopper on the east.
 pub fn furnace_stone(mut m: Model) {
-    m.ink(STONE_LO)
-    m.box(0.0, 0.0, 0.0, 1.84, 0.16, 1.84, 0.05)
-    // Three courses of a beehive, then the keystone ring.
-    let radii = [0.82f32, 0.78f32, 0.66f32, 0.46f32]
+    let o = bloodshot.Transform3D {}
+    let ground = 0.12f32
+    m.ink(LIME_LO)
+    m.slab(at(0.0, 0.0, 0.0), 1.84, 1.84, ground, 0.07, 0.022)
+    if m.near() {
+        m.ink(BLACK)
+        for i in 0..4 { let q = -0.55 + 0.37 * i.to_f32(); m.mark(at(q, ground - 0.001, 0.0), 0.0, 0.0, 0.010, 1.76, 0.0) }
+        for i in 0..4 { let q = -0.60 + 0.40 * i.to_f32(); m.mark(at(0.0, ground - 0.001, q), 0.0, 0.0, 1.76, 0.010, 0.0) }
+    }
+    // Mortar core, then five courses that close towards the flue.
+    if m.near() {
+        m.ink(heat_tone(LIME_LO, 0.55))
+        m.add(turned([pt(0.675, ground), pt(0.645, 0.76), pt(0.630, 0.82), pt(0.540, 1.00), pt(0.390, 1.155), pt(0.20, 1.255)], 16, 0.0), o)
+    }
+    m.heat_course(o, 0.720, 0.12, 0.708, 0.35, 12, 0.10, 11, LIME, 0.52)
+    m.heat_course(o, 0.706, 0.35, 0.694, 0.56, 12, 0.36, 12, LIME, 0.52)
+    m.heat_course(o, 0.690, 0.56, 0.676, 0.76, 12, 0.10, 13, LIME, 0.46)
+    m.heat_course(o, 0.676, 0.82, 0.590, 1.02, 11, 0.20, 14, LIME, 0.0)
+    m.heat_course(o, 0.590, 1.02, 0.440, 1.19, 9, 0.05, 15, LIME, 0.0)
+    m.heat_course(o, 0.435, 1.19, 0.250, 1.29, 7, 0.30, 16, LIME, 0.0)
+    // Brick flue with a corbelled top and a sooty throat.
+    for i in 0..3 { m.heat_course(o, 0.205, 1.27 + 0.115 * i.to_f32(), 0.200, 1.38 + 0.115 * i.to_f32(), 7, 0.45 * i.to_f32(), 20 + i, BRICK, 0.0) }
+    m.ink(heat_tone(BRICK, 0.85))
+    m.add(turned([pt(0.185, 1.27), pt(0.185, 1.61), pt(0.235, 1.63), pt(0.240, 1.70), pt(0.165, 1.70), pt(0.15, 1.40)], if m.near() { 18 } else { 8 }, 0.0), o)
+    m.ink(Ink { rgb: 0xC24A18, rough: 200u8, glow: 105u8 })
+    m.turn_soft(o, [pt(0.156, 1.41), pt(0.0, 1.40)], 0.0)
+    // Iron hoops drawn up with bolted lugs, and four straps over the crown.
+    m.ink(GUN)
+    m.heat_tyre(0.755, 0.704, 0.070, 0.06)
+    m.heat_tyre(1.245, 0.285, 0.055, 0.09)
+    m.ink(IRON_HI)
+    m.heat_dots(at(0.0, 0.790, 0.0), 0.700, 24, 0.014, false)
     for i in 0..4 {
-        m.ink(if i % 2 == 0 { STONE } else { ink(0xB9B1A2, 0u8, 205u8) })
-        let r = radii[i]
-        let next = if i < 3 { radii[i + 1] } else { 0.30f32 }
-        m.prism(at(0.0, 0.14 + 0.27 * i.to_f32(), 0.0).yaw(0.3 * i.to_f32()), [pt(r, 0.0), pt(r * 0.985, 0.21), pt(next + 0.02, 0.27)], 11)
+        let a = PI * 0.25 + PI * 0.5 * i.to_f32()
+        let d = v(cosf(a), 0.0, sinf(a))
+        let sec = [pt(0.705, 0.80), pt(0.655, 0.90), pt(0.600, 1.03), pt(0.450, 1.20), pt(0.262, 1.30)]
+        let path: Vec<bloodshot.V3> = []
+        let outs: Vec<bloodshot.V3> = []
+        for k in 0..5 {
+            let p = sec[k]
+            let q0 = sec[if k == 0 { 0 } else { k - 1 }]
+            let q1 = sec[if k == 4 { 4 } else { k + 1 }]
+            path.push(d.mul(p.radius).add(v(0.0, p.height - 0.004, 0.0)))
+            outs.push(d.mul(q1.height - q0.height).add(v(0.0, q0.radius - q1.radius, 0.0)).unit())
+        }
+        m.ink(GUN)
+        m.heat_strap(path, outs, v(-d.z, 0.0, d.x), 0.075, 0.016)
+        m.ink(IRON_HI)
+        for k in 1..4 { m.heat_dot(bloodshot.Transform3D.align_y(path[k].add(outs[k].mul(0.016)), outs[k]), 0.016) }
     }
-    // Mouth.
-    m.ink(BRICK)
-    m.box(0.0, 0.14, 0.72, 0.78, 0.60, 0.30, 0.05)
-    m.ink(BLACK)
-    m.box_at(at(0.0, 0.42, 0.872), 0.50, 0.38, 0.02, 0.0)
+    m.furnace_porch()
+    m.furnace_hopper()
+    m.furnace_bellows()
+    // Kelp-wood for a cold morning, stacked in the lee of the kiln.
+    for i in 0..5 {
+        let row = if i < 3 { 0u64 } else { 1u64 }
+        let z = -0.535 - 0.125 * (if row == 0 { i } else { i - 3 }).to_f32() - 0.0625 * row.to_f32()
+        let r = spread(3, i, 0.054, 0.066)
+        let x = 0.70 + spread(4, i, -0.03, 0.03)
+        let y = 0.175 + 0.105 * row.to_f32()
+        m.ink(heat_tone(KELP, spread(5, i, 0.75, 1.1)))
+        m.bar(v(x - 0.19, y, z), v(x + 0.19, y, z), r)
+        m.ink(KELP_HI)
+        for k in 0..2 { let s = heat_side(k); m.add(turned([pt(r, 0.0), pt(0.0, 0.003)], m.arc(r), 0.0), wall(x + s * 0.19, y, z, v(s, 0.0, 0.0))) }
+    }
+}
+
+/// Arched mouth with the fire inside.
+priv fn Model.furnace_porch(mut m: Model) {
+    let g = 0.12f32
+    let foot = 0.225f32
+    m.ink(heat_tone(LIME_LO, 0.9))
+    m.plate(south(0.0, g, 0.40), arch_ring(0.418, foot, 0.418, 0.128, m.steps(8)), NO_HOLES, 0.40, 0.0)
+    m.ink(HOTWALL)
+    m.plate(south(0.0, g, 0.36), arch_ring(0.302, foot, 0.302, 0.014, m.steps(8)), NO_HOLES, 0.38, 0.0)
     m.ink(FIRE)
-    m.box_at(at(0.0, 0.35, 0.885), 0.42, 0.22, 0.02, 0.0)
+    m.plate(south(0.0, g, 0.37), arch_pts(0.290, foot, 0.290, m.steps(8)), NO_HOLES, 0.02, 0.0)
+    m.heat_arch(south(0.0, g, 0.765), 0.290, 0.430, foot, 9, 0.090, LIME, 31)
+    for i in 0..2 {
+        let x = heat_side(i) * 0.360
+        m.ink(heat_tone(LIME, 0.92 + 0.1 * i.to_f32()))
+        m.heat_cut(x, g, 0.808, 0.138, 0.118, 0.095, 0.013)
+        m.ink(heat_tone(LIME, 1.05 - 0.12 * i.to_f32()))
+        m.heat_cut(x, g + 0.118, 0.808, 0.138, 0.107, 0.095, 0.013)
+    }
+    // Hearth plate, coals and three bars to keep them in.
+    m.ink(GUN)
+    m.heat_cut(0.0, g, 0.815, 0.60, 0.028, 0.19, 0.010)
+    m.ink(FIRE)
+    m.box_at(at(0.0, g + 0.045, 0.60).pitch(0.16), 0.56, 0.05, 0.42, 0.0)
+    m.heat_lumps(0.0, g + 0.055, 0.67, 0.48, 0.24, if m.near() { 14 } else { 3 }, 0.062, 5, 0.70)
+    if m.near() {
+        m.ink(IRON)
+        m.bar(v(-0.29, g + 0.095, 0.835), v(0.29, g + 0.095, 0.835), 0.012)
+        for i in 0..5 { let x = -0.22 + 0.11 * i.to_f32(); m.bar(v(x, g + 0.02, 0.835), v(x, g + 0.115, 0.835), 0.010) }
+    }
+}
+
+/// Coal hopper on legs, sliding into the kiln's flank.
+priv fn Model.furnace_hopper(mut m: Model) {
+    let x = 0.668f32
+    let z = 0.585f32
     m.ink(IRON)
-    m.box(0.0, 0.14, 0.86, 0.66, 0.05, 0.12, 0.01)
-    m.stack(0.0, 1.18, -0.05, 0.23, 0.42, BRICK)
-    // Leather bellows pumping on the west side.
-    m.ink(KELP)
-    m.box(-0.76, 0.14, 0.58, 0.28, 0.10, 0.5, 0.02)
-    let _ = m.moving(.Bob { axis: v(0.0, 1.0, 0.0), rate: 1.4, amp: 0.05 })
+    m.heat_funnel(at(x, 0.60, z), 0.16, 0.16, 0.44, 0.50, 0.34, 0.022)
+    m.ink(GUN)
+    for i in 0..2 {
+        let q = heat_side(i)
+        m.box_at(at(x + q * 0.2225, 0.942, z), 0.045, 0.036, 0.55, 0.0)
+        m.box_at(at(x, 0.942, z + q * 0.2525), 0.42, 0.036, 0.045, 0.0)
+    }
+    m.ink(BLACK)
+    m.slab(at(x, 0.86, z), 0.36, 0.42, 0.01, 0.0, 0.0)
+    m.heat_lumps(x, 0.885, z, 0.28, 0.33, if m.near() { 11 } else { 4 }, 0.080, 77, 0.0)
+    m.heat_lumps(x, 0.955, z, 0.14, 0.17, if m.near() { 5 } else { 2 }, 0.075, 78, 0.0)
+    // Throat and chute.
+    m.ink(IRON)
+    m.beam(v(x, 0.60, z), v(0.47, 0.42, 0.42), 0.18, 0.16, 0.0)
+    m.ink(GUN)
+    for i in 0..2 {
+        let q = heat_side(i)
+        m.beam(v(x + 0.205, 0.10, z + q * 0.235), v(x + 0.205, 0.93, z + q * 0.235), 0.040, 0.040, 0.0)
+        m.ink(IRON_HI)
+        m.heat_dot(bloodshot.Transform3D.align_y(v(x + 0.225, 0.86, z + q * 0.235), v(1.0, 0.0, 0.0)), 0.015)
+        m.ink(GUN)
+        if m.near() { m.heat_cut(x + 0.205, 0.12, z + q * 0.235, 0.085, 0.025, 0.085, 0.008) }
+    }
+    m.ink(BRASS)
+    m.beam(v(x - 0.10, 0.655, z + 0.105), v(x + 0.10, 0.655, z + 0.105), 0.03, 0.05, 0.0)
+}
+
+/// Pear-shaped smith's bellows, hinged at the nozzle and rocked by a crank.
+priv fn Model.furnace_bellows(mut m: Model) {
+    let hx = -0.685f32
+    let hy = 0.285f32
+    let hz = 0.355f32
+    let pear = link_pts(0.0, -0.375, 0.165, 0.0, -0.05, 0.065, if m.near() { 6 } else { 4 })
+    let open = 0.21f32
+    let amp = 0.135f32
+    let beat = turns(14.0)
+    // Trestle, lower board and nozzle.
     m.ink(KELP_LO)
-    m.box(-0.76, 0.26, 0.58, 0.22, 0.14, 0.42, 0.04)
+    m.heat_cut(hx, 0.12, hz + 0.42, 0.26, 0.105, 0.07, 0.012)
+    m.heat_cut(hx, 0.12, hz + 0.14, 0.18, 0.105, 0.07, 0.012)
+    m.ink(KELP)
+    m.plate(at(hx, hy - 0.065, hz), pear, NO_HOLES, 0.030, 0.008)
+    m.ink(LEATHER)
+    m.plate(at(hx, hy - 0.040, hz), link_pts(0.0, -0.375, 0.148, 0.0, -0.05, 0.052, m.steps(5)), NO_HOLES, 0.055, 0.0)
+    m.ink(BRASS)
+    m.turn_soft(bloodshot.Transform3D.align_y(v(hx, hy - 0.015, hz + 0.06), v(0.42, 0.10, -0.55).unit()), [pt(0.060, 0.0), pt(0.055, 0.05), pt(0.034, 0.12), pt(0.030, 0.30)], 0.008)
+    // Middle rib rides at half the angle.
+    let mid = at(hx, hy, hz).pitch(-open * 0.5)
+    let _ = m.moving(.Swing { pivot: v(hx, hy, hz), axis: v(1.0, 0.0, 0.0), rate: beat, amp: amp * 0.5 })
+    m.ink(LEATHER)
+    m.plate(mid.compose(at(0.0, -0.030, 0.0)), link_pts(0.0, -0.375, 0.152, 0.0, -0.05, 0.054, m.steps(5)), NO_HOLES, 0.050, 0.008)
+    m.ink(BRASS_LO)
+    m.plate(mid.compose(at(0.0, -0.008, 0.0)), link_pts(0.0, -0.375, 0.160, 0.0, -0.05, 0.060, m.steps(5)), NO_HOLES, 0.010, 0.0)
+    // Upper board, weight and lever.
+    let top = at(hx, hy, hz).pitch(-open)
+    let _ = m.moving(.Swing { pivot: v(hx, hy, hz), axis: v(1.0, 0.0, 0.0), rate: beat, amp })
+    m.ink(LEATHER)
+    m.plate(top.compose(at(0.0, -0.022, 0.0)), link_pts(0.0, -0.375, 0.150, 0.0, -0.05, 0.052, m.steps(5)), NO_HOLES, 0.045, 0.008)
     m.ink(KELP_HI)
-    m.box(-0.76, 0.38, 0.58, 0.28, 0.05, 0.5, 0.015)
+    m.plate(top.compose(at(0.0, 0.015, 0.0)), pear, NO_HOLES, 0.034, 0.008)
     m.ink(BRASS)
-    m.box(-0.76, 0.42, 0.74, 0.07, 0.07, 0.07, 0.015)
+    m.plate(top.compose(at(0.0, 0.046, 0.0)), link_pts(0.0, -0.40, 0.040, 0.0, 0.02, 0.030, m.steps(4)), NO_HOLES, 0.020, 0.006)
+    m.turn_soft(top.compose(at(0.0, 0.062, 0.39)), [pt(0.068, 0.0), pt(0.068, 0.045), pt(0.030, 0.060), pt(0.022, 0.085), pt(0.0, 0.092)], 0.0)
+    // The lever passes the hinge and takes the crank pin in its slotted eye.
+    m.ink(IRON_HI)
+    let cy = 0.395f32
+    let cz = -0.245f32
+    let eye = link_pts(-cz - 0.055, cy, 0.034, -cz + 0.055, cy, 0.034, m.steps(4))
+    let slot: Vec<Vec<bloodshot.Point2>> = if m.near() { [link_pts(-cz - 0.050, cy, 0.020, -cz + 0.050, cy, 0.020, 4)] } else { NO_HOLES.clone() }
+    m.plate(east(-0.742, 0.0, 0.0), eye, slot, 0.022, 0.0)
+    m.beam(v(-0.731, cy - 0.004, cz + 0.088), v(-0.731, hy + 0.045, hz - 0.02), 0.022, 0.042, 0.0)
+    m.beam(v(-0.731, hy + 0.045, hz - 0.04), v(-0.700, hy + 0.105, hz + 0.16), 0.022, 0.042, 0.0)
+    m.ink(IRON_HI)
+    if m.near() { for i in 0..7 { let a = PI * (i.to_f32() - 3.0) / 6.4; m.heat_dot(top.compose(at(0.140 * sinf(a), 0.048, 0.375 + 0.140 * cosf(a))), 0.012) } }
+    m.fixed()
+    m.furnace_clockwork(beat, 0.60 * amp)
+}
+
+/// Spring barrel, great wheel and crank: four breaths to a turn of the barrel.
+priv fn Model.furnace_clockwork(mut m: Model, beat: f32, throw: f32) {
+    let big: u64 = 24
+    let small: u64 = 6
+    let rp = 0.205f32
+    let far = rp * 1.25
+    let by = 0.395f32
+    let bz = -0.245f32 - far
+    let x = -0.815f32
+    // Bearing plate on two feet, between the wheels and the wall.
+    m.ink(IRON)
+    m.plate(west(-0.690, 0.0, 0.0), link_pts(bz, by, 0.085, -0.245, by, 0.060, m.steps(5)), NO_HOLES, 0.028, 0.008)
+    m.heat_cut(-0.735, 0.12, bz, 0.12, 0.22, 0.13, 0.012)
+    m.heat_cut(-0.735, 0.12, bz, 0.22, 0.035, 0.26, 0.010)
+    m.spin(x, by, bz, v(1.0, 0.0, 0.0), -beat * 0.25)
+    m.ink(BRASS)
+    m.cog(lay_x(x, by, bz), rp, big, 0.038, 5, 0.0)
+    m.ink(BLUED)
+    m.turn_soft(lay_x(x, by, bz), [pt(0.0, -0.085), pt(0.030, -0.085), pt(0.030, -0.055), pt(0.135, -0.050), pt(0.135, -0.020)], 0.0)
+    m.spin(x, by, -0.245, v(1.0, 0.0, 0.0), beat)
+    m.ink(STEEL)
+    m.cog(lay_x(x, by, -0.245), rp * 0.25, small, 0.046, 0, meshed(big, 0.0, small, std.f32.atan2(-far, 0.0)))
+    m.ink(BRASS)
+    m.turn_soft(lay_x(-0.783, by, -0.245), [pt(0.0, 0.0), pt(0.108, 0.0), pt(0.108, 0.030), pt(0.0, 0.030)], 0.0)
+    m.ink(STEEL)
+    m.pin(v(-0.755, by, -0.245 - throw), v(-0.712, by, -0.245 - throw), 0.018)
     m.fixed()
 }
 
+// ---------------------------------------------------------------- steel furnace
+
+/// Bent pipe with a chosen number of sides.
+priv fn Model.heat_ring_pipe(mut m: Model, y: f32, r: f32, t: f32) {
+    m.add(bloodshot.mesh_torus(r, t, if m.near() { 32 } else { 14 }, if m.near() { 7 } else { 5 }), at(0.0, y, 0.0))
+}
+
+/// A riveted cupola: blast from the snail blower fills the copper bustle main, six tuyeres feed it to the fire,
+/// and the melt runs out of the breast into a bed of pigs.
 pub fn furnace_steel(mut m: Model) {
-    m.plinth(1.86, 1.86, 0.16, SLAB)
-    m.ink(ENAMEL)
-    m.lathe(at(0.0, 0.14, 0.0), [pt(0.80, 0.0), pt(0.80, 0.16), pt(0.74, 0.22), pt(0.74, 0.80), pt(0.60, 1.04), pt(0.40, 1.14), pt(0.0, 1.14)], 18)
+    let o = bloodshot.Transform3D {}
+    m.heat_bed(1.86, 1.86, 0.14, SLAB, BRASS, 13)
+    // Cast foot ring, shell in two strakes, charging hood and stack.
+    m.ink(GUN)
+    m.heat_turn(o, [pt(0.665, 0.13), pt(0.665, 0.185), pt(0.600, 0.200), pt(0.575, 0.235)], 28, 12, 0.0)
     m.ink(BLUED)
-    m.band(at(0.0, 0.36, 0.0), 0.72, 0.79, 0.10, 18)
-    m.band(at(0.0, 0.80, 0.0), 0.72, 0.79, 0.10, 18)
-    m.ink(IRON)
-    m.box(0.0, 0.16, 0.70, 0.74, 0.66, 0.28, 0.06)
-    m.ink(FIRE)
-    m.box_at(at(0.0, 0.52, 0.845), 0.46, 0.13, 0.02, 0.0)
-    m.box_at(at(0.0, 0.32, 0.845), 0.46, 0.08, 0.02, 0.0)
+    m.heat_turn(o, [pt(0.555, 0.19), pt(0.555, 0.600), pt(0.535, 0.610), pt(0.525, 1.075)], 30, 13, 0.0)
+    m.heat_turn(o, [pt(0.500, 1.13), pt(0.235, 1.395), pt(0.205, 1.41)], 30, 12, 0.0)
+    m.heat_turn(o, [pt(0.190, 1.38), pt(0.182, 1.76), pt(0.200, 1.79), pt(0.235, 1.815), pt(0.235, 1.86), pt(0.185, 1.86), pt(0.166, 1.58)], 20, 9, 0.0)
+    m.ink(Ink { rgb: 0xC24A18, rough: 200u8, glow: 105u8 })
+    m.heat_turn(o, [pt(0.17, 1.60), pt(0.0, 1.58)], 12, 6, 0.0)
     m.ink(BRASS)
-    m.box_at(at(0.0, 0.42, 0.85), 0.60, 0.05, 0.05, 0.01)
-    m.stack(-0.42, 0.95, -0.42, 0.17, 0.72, BLUED)
-    m.ink(COPPER)
-    m.pipe([v(0.72, 0.16, -0.5), v(0.72, 1.0, -0.5), v(0.3, 1.2, -0.2)], 0.08, 0.2, 8)
-    m.dial(at(-0.14, 1.275, 0.40).pitch(0.46), 0.16, ENAMEL, 12, 4)
-    m.wheel(at(0.16, 1.36, 0.02), 0.22, 0.7, RED)
-    m.ink(IRON)
-    m.tube(v(0.16, 1.2, 0.02), v(0.16, 1.36, 0.02), 0.04, 0.04, 6, false)
+    m.heat_turn(o, [pt(0.590, 1.062), pt(0.592, 1.102), pt(0.582, 1.112), pt(0.500, 1.135)], 32, 13, 0.0)
+    m.heat_turn(o, [pt(0.262, 1.385), pt(0.262, 1.415), pt(0.190, 1.435)], 20, 9, 0.0)
+    if m.near() {
+        m.heat_turn(o, [pt(0.186, 1.62), pt(0.200, 1.625), pt(0.200, 1.665), pt(0.183, 1.67)], 20, 8, 0.0)
+        m.ink(STEEL)
+        m.heat_dots(at(0.0, 1.117, 0.0), 0.552, 16, 0.020, true)
+        m.ink(IRON_HI)
+        m.heat_dots(at(0.0, 0.186, 0.0), 0.632, 12, 0.018, true)
+        m.heat_dots(at(0.0, 0.575, 0.0), 0.555, 18, 0.014, false)
+        m.heat_dots(at(0.0, 1.035, 0.0), 0.526, 18, 0.014, false)
+        // Lap seams down the shaft and the hood.
+        for i in 0..4 {
+            let a = PI * 0.25 + PI * 0.5 * i.to_f32() + 0.26
+            let d = v(cosf(a), 0.0, sinf(a))
+            let e = v(-d.z, 0.0, d.x)
+            m.ink(BLUED)
+            m.heat_strap([d.mul(0.530).add(v(0.0, 0.62, 0.0)), d.mul(0.521).add(v(0.0, 1.06, 0.0))], [d, d], e, 0.085, 0.012)
+            let up = d.add(v(0.0, 1.0, 0.0)).unit()
+            m.heat_strap([d.mul(0.497).add(v(0.0, 1.128, 0.0)), d.mul(0.250).add(v(0.0, 1.375, 0.0))], [up, up], e, 0.060, 0.010)
+            m.ink(IRON_HI)
+            for k in 0..2 {
+                let s = e.mul(heat_side(k) * 0.026)
+                m.heat_row(d.mul(0.541).add(v(0.0, 0.69, 0.0)).add(s), d.mul(0.535).add(v(0.0, 0.98, 0.0)).add(s), d, 4, 0.011)
+            }
+            m.heat_row(d.mul(0.458).add(v(0.0, 1.183, 0.0)), d.mul(0.300).add(v(0.0, 1.341, 0.0)), up, 4, 0.011)
+        }
+    }
+    m.steel_blast()
+    m.steel_tap()
+    m.steel_charge()
+    // Blast gauge on the front of the shaft, leaning back to be read from above.
+    let g = at(0.0, 0.900, 0.535).pitch(0.92)
+    m.ink(BRASS)
+    m.beam(v(0.0, 0.86, 0.50), v(0.0, 0.905, 0.545), 0.09, 0.09, 0.0)
+    m.heat_gauge(g, 0.115, turns(23.0))
 }
 
-pub fn furnace_arc(mut m: Model) {
-    m.plinth(2.86, 2.86, 0.16, IRON)
-    m.ink(ENAMEL)
-    m.lathe(at(0.0, 0.14, 0.0), [pt(1.16, 0.0), pt(1.26, 0.10), pt(1.26, 0.58), pt(1.16, 0.70), pt(0.98, 0.70), pt(0.92, 0.56)], 24)
-    m.ink(RED)
-    m.band(at(0.0, 0.36, 0.0), 1.22, 1.30, 0.13, 24)
-    m.ink(FIRE)
-    m.lathe(at(0.0, 0.0, 0.0), [pt(0.94, 0.70), pt(0.0, 0.70)], 20)
-    m.ink(BLACK)
-    m.band(at(0.0, 0.69, 0.0), 0.80, 0.95, 0.05, 20)
-    // Gantry that holds the electrodes.
-    m.ink(BLUED)
-    m.box(-1.12, 0.14, -1.04, 0.30, 1.72, 0.30, 0.05)
-    m.box(1.12, 0.14, -1.04, 0.30, 1.72, 0.30, 0.05)
-    m.box(0.0, 1.72, -1.04, 2.60, 0.24, 0.36, 0.05)
-    m.ink(BRASS)
-    m.box(-1.12, 1.92, -1.04, 0.38, 0.08, 0.38, 0.02)
-    m.box(1.12, 1.92, -1.04, 0.38, 0.08, 0.38, 0.02)
-    m.ink(BLUED)
-    for i in 0..3 {
-        let x = (i.to_f32() - 1.0) * 0.44
-        let z: f32 = if i == 1 { -0.22 } else { 0.18 }
-        m.beam(v(x * 1.3, 1.82, -1.0), v(x, 1.82, z), 0.13, 0.13, 0.02)
-        m.ink(COPPER)
-        m.hose([v(x * 1.3, 1.92, -1.1), v(x * 1.2, 2.12, -0.75), v(x, 2.06, z - 0.12), v(x, 1.92, z)], 0.045, 6)
-        m.ink(BLUED)
-    }
-    m.ink(IRON)
-    m.box(0.0, 0.14, 1.20, 0.56, 0.34, 0.36, 0.05)
-    m.ink(FIRE)
-    m.box_at(at(0.0, 0.36, 1.385), 0.30, 0.10, 0.02, 0.0)
-    m.ink(BRASS)
-    m.box(0.0, 0.47, 1.20, 0.62, 0.05, 0.40, 0.015)
-    for i in 0..3 {
-        let x = (i.to_f32() - 1.0) * 0.44
-        let z: f32 = if i == 1 { -0.22 } else { 0.18 }
-        let _ = m.moving(.Bob { axis: v(0.0, 1.0, 0.0), rate: 1.0 + 0.35 * i.to_f32(), amp: 0.09 })
-        m.ink(DARK)
-        m.tube(v(x, 0.86, z), v(x, 2.0, z), 0.115, 0.13, 10, true)
+/// Blower, bustle main and tuyeres.
+priv fn Model.steel_blast(mut m: Model) {
+    let main_y = 0.745f32
+    let main_r = 0.735f32
+    m.ink(COPPER)
+    m.heat_ring_pipe(main_y, main_r, 0.072)
+    for i in 0..6 {
+        let a = TAU * i.to_f32() / 6.0
+        let d = v(cosf(a), 0.0, sinf(a))
         m.ink(BRASS)
-        m.puck(at(x, 1.66, z), 0.185, 0.13, 10)
-        m.ink(FIRE)
-        m.tube(v(x, 0.78, z), v(x, 0.90, z), 0.07, 0.118, 10, false)
+        m.ink(COPPER)
+        if m.near() { m.wire([heat_out(d, main_r, main_y - 0.06), heat_out(d, main_r, 0.535), heat_out(d, 0.722, 0.478), heat_out(d, 0.682, 0.438), heat_out(d, 0.575, 0.395)], 0.038) } else { m.wire([heat_out(d, main_r, main_y), heat_out(d, main_r - 0.02, 0.47), heat_out(d, 0.56, 0.395)], 0.042) }
+        m.ink(BRASS)
+        let dir = d.mul(-0.94).add(v(0.0, -0.34, 0.0)).unit()
+        m.heat_turn(bloodshot.Transform3D.align_y(heat_out(d, 0.652, 0.424), dir), [pt(0.050, 0.0), pt(0.052, 0.050), pt(0.070, 0.082), pt(0.070, 0.12)], 8, 5, 0.0)
+        m.ink(AMBER)
+        m.heat_dot(bloodshot.Transform3D.align_y(heat_out(d, main_r + 0.010, 0.462), dir.mul(-1.0)), 0.027)
     }
+    // Snail casing, rising duct, red shut-off wheel.
+    let bx = -0.655f32
+    let bz = 0.655f32
+    let shell: Vec<bloodshot.Point2> = []
+    let n: u64 = if m.near() { 13 } else { 7 }
+    for i in 0..(n + 1) {
+        let t = i.to_f32() / n.to_f32()
+        let a = 2.27 - 5.41 * t
+        let r = 0.168 + 0.072 * t
+        shell.push(p2(r * cosf(a), r * sinf(a)))
+    }
+    shell.push(p2(-0.240, 0.25))
+    shell.push(p2(-0.112, 0.25))
+    let eye: Vec<Vec<bloodshot.Point2>> = if m.near() { [round_pts(0.0, 0.0, 0.130, 18)] } else { NO_HOLES.clone() }
+    m.ink(GUN)
+    if m.near() { m.heat_cut(bx - 0.02, 0.135, bz, 0.34, 0.030, 0.34, 0.008) }
+    m.ink(ENAMEL)
+    m.plate(at(bx, 0.165, bz), shell, eye, 0.175, 0.016)
+    m.ink(BLACK)
+    if m.near() { m.disc(at(bx, 0.150, bz), 0.135, 0.02) }
+    m.ink(BRASS)
+    if m.near() {
+        m.heat_turn(at(bx, 0.336, bz), [pt(0.158, 0.0), pt(0.158, 0.016), pt(0.126, 0.016), pt(0.126, -0.02)], 20, 8, 0.0)
+        for i in 0..3 { let a = TAU * i.to_f32() / 3.0 + 0.5; m.beam(v(bx, 0.362, bz), v(bx + 0.142 * cosf(a), 0.358, bz + 0.142 * sinf(a)), 0.016, 0.014, 0.0) }
+        m.heat_turn(at(bx, 0.352, bz), [pt(0.030, 0.0), pt(0.028, 0.030), pt(0.016, 0.040)], 10, 5, 0.0)
+    }
+    m.heat_flange(v(bx - 0.176, 0.252, bz - 0.262), v(0.0, 0.0, -1.0), 0.056, BRASS)
+    m.ink(COPPER)
+    m.tubing([v(bx - 0.176, 0.252, bz - 0.25), v(bx - 0.176, 0.252, bz - 0.37), v(bx - 0.176, main_y, bz - 0.37), v(-0.68, main_y, 0.235)], 0.054, 0.095)
+    if m.near() {
+        m.heat_flange(v(bx - 0.176, 0.50, bz - 0.37), v(0.0, 1.0, 0.0), 0.054, BRASS)
+        m.ink(BRASS)
+        m.pin(v(bx - 0.176, 0.50, bz - 0.37), v(bx - 0.176, 0.50, bz - 0.26), 0.018)
+        m.heat_wheel(south(bx - 0.176, 0.50, bz - 0.255), 0.062, RED)
+    }
+    // Fan and its flyball governor share one arbor.
+    m.spin(bx, 0.0, bz, v(0.0, 1.0, 0.0), turns(-52.0))
+    m.ink(BRASS)
+    for i in 0..7 { m.box_at(at(bx, 0.255, bz).yaw(TAU * i.to_f32() / 7.0).compose(at(0.070, 0.0, 0.0).yaw(0.5)), 0.100, 0.110, 0.009, 0.0) }
+    m.ink(STEEL)
+    m.bar(v(bx, 0.21, bz), v(bx, 0.655, bz), 0.012)
+    m.ink(BRASS)
+    m.heat_turn(at(bx, 0.640, bz), [pt(0.030, 0.0), pt(0.030, 0.028), pt(0.014, 0.040), pt(0.0, 0.058)], 10, 5, 0.0)
+    m.heat_turn(at(bx, 0.425, bz), [pt(0.030, 0.0), pt(0.032, 0.026), pt(0.014, 0.034)], 10, 5, 0.0)
+    m.hold(true)
+    for i in 0..2 {
+        let s = heat_side(i)
+        m.ink(STEEL)
+        m.beam(v(bx + s * 0.018, 0.655, bz), v(bx + s * 0.108, 0.530, bz), 0.012, 0.012, 0.0)
+        if m.near() { m.beam(v(bx + s * 0.022, 0.440, bz), v(bx + s * 0.070, 0.580, bz), 0.010, 0.010, 0.0) }
+        m.ink(BRASS)
+        m.orb(at(bx + s * 0.112, 0.522, bz), 0.038)
+    }
+    m.hold(false)
     m.fixed()
 }
 
-pub fn boiler(mut m: Model) {
-    m.plinth(2.86, 1.86, 0.14, SLAB)
-    // Drum lies along X.
-    let body = bloodshot.Transform3D.align_y(v(-1.22, 0.86, -0.12), v(1.0, 0.0, 0.0))
-    m.ink(BRICK)
-    m.box(0.0, 0.12, -0.12, 2.3, 0.44, 1.36, 0.06)
-    m.ink(RED)
-    m.lathe(body, [pt(0.0, 0.0), pt(0.36, 0.04), pt(0.56, 0.18), pt(0.60, 0.30), pt(0.60, 2.14), pt(0.56, 2.26), pt(0.36, 2.40), pt(0.0, 2.44)], 18)
+/// Breast, runner and a bed of pigs cooling from the middle outwards.
+priv fn Model.steel_tap(mut m: Model) {
+    let south_z = 0.60f32
+    m.ink(GUN)
+    m.plate(south(0.0, 0.17, 0.46), arch_pts(0.165, 0.19, 0.165, m.steps(6)), NO_HOLES, 0.145, 0.012)
     m.ink(BRASS)
-    for i in 0..3 { m.puck(lay_x(-0.80 + 0.80 * i.to_f32(), 0.86, -0.12), 0.64, 0.10, 18) }
-    m.ink(IRON)
-    m.box(0.0, 0.14, 0.62, 1.0, 0.44, 0.30, 0.05)
+    if m.near() { m.plate(south(0.0, 0.215, south_z), arch_ring(0.108, 0.105, 0.108, 0.030, 6), NO_HOLES, 0.018, 0.006) }
     m.ink(FIRE)
-    m.box_at(at(-0.23, 0.36, 0.775), 0.32, 0.18, 0.02, 0.0)
-    m.box_at(at(0.23, 0.36, 0.775), 0.32, 0.18, 0.02, 0.0)
-    m.stack(0.88, 1.30, -0.12, 0.21, 0.78, IRON)
+    m.plate(south(0.0, 0.215, south_z - 0.006), arch_pts(0.080, 0.105, 0.080, m.steps(5)), NO_HOLES, 0.012, 0.0)
+    m.ink(IRON_HI)
+    if m.near() { for i in 0..5 { let a = PI * i.to_f32() / 4.0; m.heat_dot(south(0.138 * cosf(a), 0.355 + 0.138 * sinf(a), south_z + 0.004), 0.013) } }
+    // Runner.
+    m.ink(GUN)
+    for i in 0..2 { m.beam(v(heat_side(i) * 0.062, 0.245, 0.59), v(heat_side(i) * 0.062, 0.195, 0.75), 0.030, 0.075, 0.0) }
+    m.ink(FIRE)
+    m.beam(v(0.0, 0.232, 0.60), v(0.0, 0.196, 0.75), 0.096, 0.024, 0.0)
+    // Pig bed.
+    m.ink(heat_tone(LIME_LO, 0.72))
+    m.heat_cut(0.0, 0.135, 0.805, 0.90, 0.060, 0.235, 0.012)
+    if !m.near() {
+        m.ink(FIRE)
+        m.box_at(at(0.0, 0.200, 0.79), 0.40, 0.014, 0.15, 0.0)
+        return
+    }
+    m.ink(GUN)
+    m.beam(v(-0.455, 0.175, 0.695), v(-0.455, 0.175, 0.915), 0.022, 0.095, 0.0)
+    m.beam(v(0.455, 0.175, 0.695), v(0.455, 0.175, 0.915), 0.022, 0.095, 0.0)
+    m.ink(EMBER)
+    m.box_at(at(0.0, 0.198, 0.732), 0.66, 0.012, 0.034, 0.0)
+    let heat = [FIRE, FIRE, EMBER, HOTWALL, Ink { rgb: 0xA8431C, rough: 150u8, glow: 70u8 }, Ink { rgb: 0x9A9A98, metal: 190u8, rough: 110u8 }]
+    for i in 0..9 {
+        let k = if i >= 4 { i - 4 } else { 4 - i }
+        m.ink(heat[k + (if i == 8 { 1 } else { 0 })])
+        m.box_at(at((i.to_f32() - 4.0) * 0.092, 0.202, 0.832), 0.058, 0.030, 0.140, 0.0)
+    }
+}
+
+/// Round charging hopper beside the stack; a slow brass rake keeps the coal moving.
+priv fn Model.steel_charge(mut m: Model) {
+    let x = 0.545f32
+    let z = -0.06f32
+    let c = at(x, 0.0, z)
+    m.ink(BLUED)
+    m.beam(v(x - 0.03, 1.235, z), v(0.325, 1.150, z), 0.15, 0.13, 0.0)
+    m.heat_turn(c, [pt(0.070, 1.19), pt(0.070, 1.235), pt(0.200, 1.41), pt(0.200, 1.50)], 22, 9, 0.0)
     m.ink(BRASS)
-    m.dome(at(0.0, 1.40, -0.12), 0.26, 0.26, 14, 0.0)
-    m.dial(at(-0.42, 1.36, 0.22).pitch(0.7), 0.18, ENAMEL, 14, 8)
-    m.ink(COPPER)
-    m.pipe([v(-0.80, 1.4, -0.12), v(-0.80, 1.72, -0.12), v(-0.80, 1.72, -0.72), v(-0.80, 0.14, -0.78)], 0.08, 0.18, 8)
-    m.spin(-0.42, 1.36, 0.22, v(0.0, cosf(0.7), sinf(0.7)), -0.7)
-    m.ink(RED)
-    m.hand(at(-0.42, 1.36, 0.22).pitch(0.7).compose(at(0.0, 0.025, 0.0)), 0.14, 0.035, 0.012, 0.0)
-    let _ = m.moving(.Bob { axis: v(0.0, 1.0, 0.0), rate: 2.4, amp: 0.045 })
+    m.heat_turn(c, [pt(0.206, 1.478), pt(0.228, 1.482), pt(0.228, 1.512), pt(0.186, 1.512), pt(0.180, 1.44)], 22, 9, 0.0)
+    m.ink(BLACK)
+    m.heat_turn(c, [pt(0.186, 1.452), pt(0.0, 1.446)], 14, 6, 0.0)
+    m.heat_lumps(x, 1.462, z, 0.22, 0.22, if m.near() { 9 } else { 5 }, 0.060, 40, 0.0)
+    m.ink(RUST_HI)
+    if m.near() { for i in 0..3 { m.rock(at(x + 0.08 * cosf(2.1 * i.to_f32()), 1.480, z + 0.08 * sinf(2.1 * i.to_f32())), v(0.050, 0.038, 0.044), 90 + i, 0.4, 0) } }
+    // Struts down to the shaft flange.
+    m.ink(GUN)
+    for i in 0..2 { m.beam(v(x + 0.07, 1.40, z + heat_side(i) * 0.12), v(0.545, 1.10, z + heat_side(i) * 0.13), 0.026, 0.026, 0.0) }
+    if m.near() {
+        m.ink(GUN)
+        m.beam(v(x - 0.21, 1.530, z), v(x + 0.21, 1.530, z), 0.036, 0.022, 0.006)
+        m.ink(BRASS)
+        m.heat_turn(at(x, 1.540, z), [pt(0.036, 0.0), pt(0.034, 0.030), pt(0.018, 0.045), pt(0.0, 0.048)], 12, 5, 0.0)
+    }
+    m.spin(x, 0.0, z, v(0.0, 1.0, 0.0), turns(5.0))
     m.ink(BRASS)
-    m.puck(at(0.36, 1.66, -0.12), 0.10, 0.06, 8)
-    m.ink(STEEL)
-    m.tube(v(0.36, 1.40, -0.12), v(0.36, 1.66, -0.12), 0.04, 0.04, 6, false)
+    m.hold(true)
+    m.box_at(at(x, 1.512, z), 0.33, 0.016, 0.034, 0.0)
+    m.hold(false)
+    if m.near() { for i in 0..4 { let q = -0.135 + 0.09 * i.to_f32(); m.bar(v(x + q, 1.455, z), v(x + q, 1.51, z), 0.008) } }
     m.fixed()
 }
 
-pub fn engine(mut m: Model) {
-    m.plinth(2.86, 4.86, 0.16, IRON)
-    m.ink(ENAMEL)
-    m.box(-0.35, 0.14, 0.95, 1.35, 0.42, 2.6, 0.06)
-    m.box(-0.35, 0.14, -1.35, 0.60, 0.62, 1.0, 0.06)
-    // Cylinder at the south end.
-    let cyl = bloodshot.Transform3D.align_y(v(-0.35, 0.98, 0.62), v(0.0, 0.0, 1.0))
-    m.ink(BLUED)
-    m.lathe(cyl, [pt(0.0, 0.0), pt(0.50, 0.0), pt(0.54, 0.05), pt(0.54, 1.38), pt(0.44, 1.50), pt(0.0, 1.54)], 18)
-    m.ink(BRASS)
-    m.puck(bloodshot.Transform3D.compose(cyl, at(0.0, 0.10, 0.0)), 0.60, 0.14, 18)
-    m.puck(bloodshot.Transform3D.compose(cyl, at(0.0, 1.32, 0.0)), 0.60, 0.14, 18)
-    m.ink(IRON_HI)
-    m.bolts(bloodshot.Transform3D.compose(cyl, at(0.0, 1.39, 0.0)), 0.50, 8, 0.05)
-    m.ink(ENAMEL)
-    m.box(-0.35, 1.44, 1.32, 0.52, 0.26, 0.92, 0.05)
-    m.ink(COPPER)
-    m.pipe([v(-0.35, 1.66, 1.32), v(-0.35, 1.90, 1.32), v(-1.10, 1.90, 1.32), v(-1.10, 0.14, 1.32)], 0.09, 0.2, 8)
-    m.ink(RED)
-    m.box(-0.35, 0.54, -0.18, 0.46, 0.12, 1.3, 0.02)
-    // Governor in the middle of the bed.
-    m.ink(BRASS)
-    m.tube(v(-1.02, 0.5, 0.05), v(-1.02, 1.30, 0.05), 0.06, 0.045, 8, false)
-    m.dial(at(-0.35, 0.57, 2.12).pitch(0.0), 0.10, ENAMEL, 10, 4)
-    // Condenser and oil pot fill the east side of the bed.
-    m.ink(ENAMEL)
-    m.lathe(at(0.92, 0.14, 1.72), [pt(0.42, 0.0), pt(0.42, 0.86), pt(0.30, 1.02), pt(0.0, 1.06)], 16)
-    m.ink(BRASS)
-    m.band(at(0.92, 0.70, 1.72), 0.40, 0.46, 0.08, 16)
-    m.drum(0.92, 1.18, 1.72, 0.12, 0.10, 10)
-    m.ink(COPPER)
-    m.pipe([v(0.92, 1.24, 1.72), v(0.92, 1.42, 1.72), v(0.92, 1.42, 1.0), v(0.15, 1.10, 1.0)], 0.075, 0.18, 8)
-    m.ink(BLUED)
-    m.box(0.92, 0.14, 0.62, 0.62, 0.42, 0.66, 0.06)
-    m.dial(at(0.92, 0.55, 0.62), 0.20, WHITE, 14, 8)
-    // Crank bearings.
-    m.ink(IRON)
-    m.box(-0.35, 0.72, -1.35, 0.30, 0.42, 0.42, 0.05)
-    m.box(1.18, 0.14, -1.35, 0.26, 0.98, 0.46, 0.05)
-    m.ink(BRASS)
-    m.puck(lay_x(1.18, 1.06, -1.35), 0.17, 0.32, 10)
-    // Flywheel turns about X.
-    m.spin(0.0, 1.06, -1.35, v(1.0, 0.0, 0.0), 1.0)
-    let hub = lay_x(0.60, 1.06, -1.35)
-    m.ink(RED)
-    m.lathe(hub, [pt(0.98, -0.21), pt(1.05, -0.17), pt(1.05, 0.17), pt(0.98, 0.21), pt(0.86, 0.17), pt(0.86, -0.17), pt(0.98, -0.21)], 28)
-    m.ink(BRASS)
-    m.band(hub.compose(at(0.0, -0.05, 0.0)), 1.0, 1.08, 0.10, 28)
-    for i in 0..3 {
-        let a = PI * i.to_f32() / 3.0
-        m.beam(hub.point(v(0.9 * cosf(a), 0.0, 0.9 * sinf(a))), hub.point(v(-0.9 * cosf(a), 0.0, -0.9 * sinf(a))), 0.10, 0.12, 0.0)
+// ---------------------------------------------------------------- arc furnace
+
+priv const ARC_Z: f32 = 0.14
+priv const GRAPHITE: Ink = Ink { rgb: 0x3A3C40, metal: 90u8, rough: 118u8, kind: METAL }
+
+/// Three graphite electrodes, each hung from its own mast, dip into a bath seen through a water-cooled lid.
+pub fn furnace_arc(mut m: Model) {
+    let c = at(0.0, 0.0, ARC_Z)
+    m.heat_bed(2.86, 2.86, 0.16, SLAB, BRASS, 15)
+    // Foot ring with gussets, dished enamel shell, painted belt between brass beads.
+    m.ink(GUN)
+    m.heat_turn(c, [pt(0.96, 0.15), pt(0.96, 0.200), pt(0.85, 0.215), pt(0.85, 0.24)], 36, 12, 0.0)
+    if m.near() {
+        for i in 0..10 {
+            let a = TAU * (i.to_f32() + 0.5) / 10.0
+            let q = c.compose(bloodshot.Transform3D {}.yaw(-a))
+            m.plate(q.compose(at(0.0, 0.0, -0.018).pitch(PI * 0.5)), [p2(0.80, 0.20), p2(1.02, 0.20), p2(1.055, 0.50), p2(0.98, 0.42), p2(0.84, 0.24)], NO_HOLES, 0.036, 0.0)
+        }
     }
-    m.puck(hub, 0.20, 0.34, 12)
+    m.ink(ENAMEL)
+    m.heat_turn(c, [pt(0.82, 0.20), pt(0.88, 0.235), pt(1.00, 0.385), pt(1.045, 0.47), pt(1.055, 0.56), pt(1.055, 0.85)], 44, 14, 0.0)
+    m.ink(RED)
+    m.heat_turn(c, [pt(1.055, 0.572), pt(1.068, 0.576), pt(1.068, 0.690), pt(1.055, 0.694)], 44, 16, 0.0)
+    m.ink(BRASS)
+    m.heat_turn(c, [pt(1.055, 0.546), pt(1.082, 0.558), pt(1.060, 0.576)], 44, 12, 0.0)
+    m.heat_turn(c, [pt(1.060, 0.690), pt(1.082, 0.708), pt(1.055, 0.720)], 44, 12, 0.0)
+    m.heat_dots(at(0.0, 0.633, ARC_Z), 1.068, 28, 0.015, false)
+    // Shell flange and lid ring, bolted through.
+    m.ink(GUN)
+    m.heat_turn(c, [pt(1.050, 0.800), pt(1.125, 0.835), pt(1.125, 0.880), pt(1.00, 0.880)], 44, 14, 0.0)
+    m.ink(BRASS)
+    m.heat_turn(c, [pt(1.120, 0.880), pt(1.110, 0.925), pt(1.05, 0.925)], 44, 14, 0.0)
     m.ink(STEEL)
-    m.tube(v(-0.60, 1.06, -1.35), v(1.24, 1.06, -1.35), 0.08, 0.08, 8, true)
-    m.ink(IRON_HI)
-    m.box_at(at(-0.10, 1.06, -1.35), 0.12, 0.72, 0.20, 0.03)
-    m.ink(BRASS)
-    m.puck(lay_x(-0.12, 1.32, -1.35), 0.09, 0.22, 8)
-    // Crosshead slides along the bed on the same clock.
-    let _ = m.moving(.Bob { axis: v(0.0, 0.0, 1.0), rate: 1.0, amp: 0.26 })
-    m.ink(BRASS)
-    m.box_at(at(-0.35, 0.98, -0.12), 0.34, 0.30, 0.34, 0.04)
-    m.ink(STEEL)
-    m.tube(v(-0.35, 0.98, -0.10), v(-0.35, 0.98, 0.95), 0.07, 0.07, 8, false)
-    m.beam(v(-0.22, 1.0, -0.12), v(-0.16, 1.06, -1.0), 0.09, 0.12, 0.02)
-    m.spin(-1.02, 0.0, 0.05, v(0.0, 1.0, 0.0), 3.0)
-    m.ink(BRASS)
-    m.beam(v(-1.02, 1.32, 0.05), v(-0.80, 1.06, 0.05), 0.03, 0.03, 0.0)
-    m.beam(v(-1.02, 1.32, 0.05), v(-1.24, 1.06, 0.05), 0.03, 0.03, 0.0)
-    m.ball(at(-0.78, 1.04, 0.05), 0.10, 8)
-    m.ball(at(-1.26, 1.04, 0.05), 0.10, 8)
-    m.puck(at(-1.02, 1.34, 0.05), 0.07, 0.07, 8)
+    m.heat_dots(at(0.0, 0.925, ARC_Z), 1.092, 24, 0.023, true)
+    m.arc_lid()
+    m.arc_bath()
+    m.arc_spout()
+    m.arc_switchgear()
+    m.arc_cooling()
+    for i in 0..3 { m.arc_electrode(i) }
     m.fixed()
+}
+
+/// Domed enamel ring, copper water main, and the delta piece the electrodes pass through.
+priv fn Model.arc_lid(mut m: Model) {
+    let c = at(0.0, 0.0, ARC_Z)
+    m.ink(ENAMEL)
+    if m.near() { m.heat_turn(c, [pt(1.070, 0.92), pt(1.066, 0.965), pt(1.035, 1.025), pt(0.975, 1.075), pt(0.895, 1.100), pt(0.820, 1.095), pt(0.775, 1.060), pt(0.765, 1.00), pt(0.765, 0.955)], 44, 18, 0.0) }
+    else { m.heat_turn(c, [pt(1.070, 0.92), pt(1.025, 1.035), pt(0.895, 1.100), pt(0.765, 1.060), pt(0.765, 0.955)], 44, 16, 0.0) }
+    m.ink(BRASS)
+    m.heat_turn(c, [pt(0.800, 1.098), pt(0.755, 1.098), pt(0.750, 0.96)], 40, 12, 0.0)
+    m.ink(COPPER)
+    m.add(bloodshot.mesh_torus(0.880, 0.034, if m.near() { 38 } else { 14 }, if m.near() { 7 } else { 4 }), at(0.0, 1.140, ARC_Z))
+    // Three water-cooled arms carry the delta.
+    for i in 0..3 {
+        let a = PI / 6.0 + TAU * i.to_f32() / 3.0
+        let d = v(cosf(a), 0.0, sinf(a))
+        let e = v(-d.z, 0.0, d.x)
+        let o = v(0.0, 0.0, ARC_Z)
+        m.ink(GUN)
+        m.hold(true)
+        m.beam(o.add(heat_out(d, 0.25, 1.075)), o.add(heat_out(d, 0.80, 1.060)), 0.115, 0.050, 0.0)
+        m.hold(false)
+        m.ink(COPPER)
+        for k in 0..2 {
+            let s = e.mul(heat_side(k) * 0.052)
+            if m.near() { m.wire([o.add(heat_out(d, 0.33, 1.150)).add(s), o.add(heat_out(d, 0.42, 1.175)).add(s), o.add(heat_out(d, 0.70, 1.175)).add(s), o.add(heat_out(d, 0.80, 1.160)).add(s), o.add(heat_out(d, 0.875, 1.140)).add(s)], 0.026) }
+        }
+        if m.near() {
+            m.ink(BRASS)
+            m.heat_cast(bloodshot.Transform3D.look_at(o.add(heat_out(d, 0.56, 1.165)), o.add(heat_out(d, 0.7, 1.165)), v(0.0, 1.0, 0.0)), 0.185, 0.040, 0.050, 0.008)
+        }
+    }
+    // Delta: rounded triangle with three brass-lined ports.
+    let tri: Vec<bloodshot.Point2> = []
+    let holes: Vec<Vec<bloodshot.Point2>> = []
+    let n: u64 = if m.near() { 8 } else { 3 }
+    for i in 0..3 {
+        let a = -PI * 0.5 + TAU * i.to_f32() / 3.0
+        for k in 0..(n + 1) { let b = a - PI / 3.0 + TAU / 3.0 * k.to_f32() / n.to_f32(); tri.push(p2(0.268 * cosf(a) + 0.185 * cosf(b), 0.268 * sinf(a) + 0.185 * sinf(b))) }
+        if m.near() { holes.push(round_pts(0.268 * cosf(a), 0.268 * sinf(a), 0.130, 16)) }
+    }
+    m.ink(ENAMEL_LO)
+    m.plate(at(0.0, 1.075, ARC_Z), tri, holes, 0.075, 0.014)
+    m.ink(BRASS)
+    for i in 0..3 {
+        let p = arc_pole(i)
+        if m.near() { m.heat_turn(at(p.x, 1.148, p.z), [pt(0.166, 0.0), pt(0.166, 0.016), pt(0.150, 0.026), pt(0.128, 0.026), pt(0.128, -0.05)], 20, 8, 0.0) }
+    }
+    m.heat_turn(at(0.0, 1.148, ARC_Z), [pt(0.062, 0.0), pt(0.060, 0.022), pt(0.034, 0.030), pt(0.0, 0.034)], 14, 6, 0.0)
+}
+/// Where electrode `i` stands: the first in front, the others behind it.
+priv fn arc_pole(i: u64) -> bloodshot.V3 { let a = PI * 0.5 + TAU * i.to_f32() / 3.0; v(0.268 * cosf(a), 0.0, ARC_Z + 0.268 * sinf(a)) }
+
+/// The melt, its glowing lining, and rafts of slag that drift round.
+priv fn Model.arc_bath(mut m: Model) {
+    let c = at(0.0, 0.0, ARC_Z)
+    m.ink(FIRE)
+    m.heat_turn(c, [pt(0.99, 0.74), pt(0.0, 0.74)], 24, 12, 0.0)
+    m.ink(HOTWALL)
+    if m.near() { m.heat_turn(c, [pt(0.95, 0.96), pt(0.98, 0.74)], 24, 12, 0.0) }
+    m.spin(0.0, 0.0, ARC_Z, v(0.0, 1.0, 0.0), turns(-3.0))
+    for i in 0..(if m.near() { 13u64 } else { 5u64 }) {
+        let a = TAU * (i.to_f32() + 0.4 * chance(8, i)) / (if m.near() { 13.0 } else { 5.0 })
+        let r = spread(9, i, 0.52, 0.84)
+        let s = spread(10, i, 0.045, 0.105)
+        let raft: Vec<bloodshot.Point2> = []
+        for k in 0..6 { let b = TAU * k.to_f32() / 6.0; let q = s * spread(20 + i, k, 0.65, 1.2); raft.push(p2(q * 1.5 * cosf(b), q * sinf(b))) }
+        m.ink(if i % 3 == 0 { Ink { rgb: 0x5A2415, rough: 200u8, glow: 60u8 } } else { HOTWALL })
+        m.plate(at(r * cosf(a), 0.738, ARC_Z + r * sinf(a)).yaw(-a + PI * 0.5), raft, NO_HOLES, 0.012, 0.0)
+    }
+    m.fixed()
+}
+
+/// Tapping spout over the front edge.
+priv fn Model.arc_spout(mut m: Model) {
+    m.ink(GUN)
+    m.plate(south(0.0, 0.60, 1.165), arch_pts(0.150, 0.13, 0.150, m.steps(6)), NO_HOLES, 0.060, 0.012)
+    m.ink(FIRE)
+    m.plate(south(0.0, 0.705, 1.215), arch_pts(0.068, 0.045, 0.068, m.steps(4)), NO_HOLES, 0.014, 0.0)
+    m.ink(IRON_HI)
+    if m.near() { for i in 0..5 { let a = PI * i.to_f32() / 4.0; m.heat_dot(south(0.118 * cosf(a), 0.735 + 0.118 * sinf(a), 1.226), 0.015) } }
+    m.ink(GUN)
+    m.hold(true)
+    m.beam(v(0.0, 0.672, 1.20), v(0.0, 0.640, 1.408), 0.170, 0.030, 0.0)
+    for i in 0..2 { m.beam(v(heat_side(i) * 0.085, 0.700, 1.20), v(heat_side(i) * 0.066, 0.668, 1.408), 0.030, 0.085, 0.0) }
+    m.ink(FIRE)
+    m.beam(v(0.0, 0.695, 1.215), v(0.0, 0.662, 1.412), 0.110, 0.022, 0.0)
+    m.hold(false)
+    m.ink(IRON)
+    if m.near() { m.beam(v(0.0, 0.42, 1.165), v(0.0, 0.645, 1.36), 0.050, 0.050, 0.0) }
+}
+
+/// One phase: graphite rod, clamp, girder, bus tubes, mast and flexible leads, all riding up and down together.
+priv fn Model.arc_electrode(mut m: Model, i: u64) {
+    let p = arc_pole(i)
+    let mid = i == 0
+    let y: f32 = if mid { 1.740 } else { 1.555 }
+    let mast = v(if mid { 0.0 } else { p.x * 1.95 }, y, -1.045)
+    let _ = m.moving(.Bob { axis: v(0.0, 1.0, 0.0), rate: turns(if i == 0 { 11.0 } else if i == 1 { 14.0 } else { 17.0 }), amp: 0.075 })
+    m.hold(true)
+    m.ink(GRAPHITE)
+    let rod = at(p.x, 0.0, p.z)
+    if m.near() { m.heat_turn(rod, [pt(0.105, 1.00), pt(0.105, y + 0.335), pt(0.092, y + 0.350), pt(0.050, y + 0.350), pt(0.045, y + 0.325), pt(0.0, y + 0.325)], 20, 8, 0.0) } else { m.heat_turn(rod, [pt(0.105, 1.00), pt(0.105, y + 0.345), pt(0.0, y + 0.345)], 20, 8, 0.0) }
+    m.ink(EMBER)
+    if m.near() { m.heat_turn(rod, [pt(0.070, 0.70), pt(0.103, 0.86), pt(0.106, 1.005)], 20, 8, 0.0) } else { m.heat_turn(rod, [pt(0.090, 0.74), pt(0.106, 1.005)], 20, 8, 0.0) }
+    m.hold(false)
+    if m.near() {
+        // Joint between two lengths of graphite.
+        m.ink(BLACK)
+        m.heat_turn(at(p.x, y - 0.230, p.z), [pt(0.1062, -0.006), pt(0.1062, 0.006)], 20, 8, 0.0)
+    }
+    // Contact clamp in two halves.
+    m.ink(BRASS)
+    m.hold(true)
+    if m.near() { m.heat_turn(at(p.x, y, p.z), [pt(0.105, -0.075), pt(0.158, -0.075), pt(0.172, -0.060), pt(0.172, 0.060), pt(0.158, 0.075), pt(0.105, 0.075)], 20, 8, 0.0) } else { m.heat_turn(at(p.x, y, p.z), [pt(0.172, -0.070), pt(0.172, 0.075), pt(0.105, 0.075)], 20, 7, 0.0) }
+    m.hold(false)
+    let away = mast.sub(v(p.x, y, p.z)).unit()
+    if m.near() {
+        m.ink(COPPER)
+        m.heat_turn(at(p.x, y, p.z), [pt(0.174, -0.016), pt(0.184, -0.010), pt(0.184, 0.010), pt(0.174, 0.016)], 22, 8, 0.0)
+        let e = v(-away.z, 0.0, away.x)
+        for k in 0..2 {
+            let q = v(p.x, y, p.z).add(e.mul(heat_side(k) * 0.188))
+            m.ink(BRASS)
+            m.block(bloodshot.Transform3D.look_at(q, q.add(away), v(0.0, 1.0, 0.0)), 0.040, 0.105, 0.070)
+            m.ink(STEEL)
+            for g in 0..2 { m.heat_dot(bloodshot.Transform3D.align_y(q.add(v(0.0, heat_side(g) * 0.030, 0.0)).sub(away.mul(0.035)), away.mul(-1.0)), 0.014) }
+        }
+    }
+    // Girder with bus tubes on both flanks.
+    let a = v(p.x, y, p.z).add(away.mul(0.165))
+    m.ink(BLUED)
+    m.hold(true)
+    m.heat_beam(a, mast.sub(away.mul(0.02)), 0.082, 0.120, 0.012)
+    m.hold(false)
+    m.heat_cast(at(mast.x, y, mast.z), 0.180, 0.170, 0.180, 0.022)
+    m.ink(COPPER)
+    let e = v(-away.z, 0.0, away.x)
+    for k in 0..2 {
+        let s = e.mul(heat_side(k) * 0.068)
+        m.bar(a.add(s).add(v(0.0, 0.035, 0.0)), mast.add(s).add(away.mul(0.04)).add(v(0.0, 0.035, 0.0)), 0.024)
+    }
+    if m.near() {
+        m.ink(BRASS)
+        for k in 0..3 { let q = a.lerp(mast, 0.14 + 0.29 * k.to_f32()); m.heat_cast(bloodshot.Transform3D.look_at(q, mast, v(0.0, 1.0, 0.0)), 0.196, 0.142, 0.026, 0.006) }
+        m.ink(ENAMEL)
+        m.heat_turn(at(mast.x, y + 0.083, mast.z), [pt(0.066, 0.0), pt(0.066, 0.018), pt(0.050, 0.026), pt(0.050, 0.040), pt(0.062, 0.048), pt(0.030, 0.066), pt(0.0, 0.066)], 12, 6, 0.0)
+        m.ink(RUBBER)
+        for k in 0..2 {
+            let x = mast.x + heat_side(k) * 0.046
+            m.wire([v(x, y + 0.02, mast.z - 0.07), v(x, y + 0.035, mast.z - 0.155), v(x, y - 0.03, mast.z - 0.235), v(x, y - 0.16, mast.z - 0.255), v(x, 0.98, mast.z - 0.250)], 0.024)
+        }
+    }
+    m.ink(STEEL)
+    m.bar(v(mast.x, 0.55, mast.z), v(mast.x, y - 0.06, mast.z), 0.056)
+    m.fixed()
+}
+
+/// Transformer house at the back: guides for the masts, porcelain bushings, cooling fins.
+priv fn Model.arc_switchgear(mut m: Model) {
+    m.ink(NAVY)
+    m.heat_cut(0.0, 0.15, -1.280, 1.72, 0.66, 0.25, 0.020)
+    m.ink(BRASS)
+    m.heat_cut(0.0, 0.795, -1.285, 1.77, 0.028, 0.29, 0.008)
+    m.ink(ENAMEL)
+    m.heat_cut(0.0, 0.820, -1.285, 1.68, 0.030, 0.245, 0.010)
+    for i in 0..2 {
+        let s = heat_side(i)
+        m.ink(IRON_HI)
+        for k in 0..(if m.near() { 5u64 } else { 1u64 }) { m.box_at(at(s * (0.900 + 0.040 * k.to_f32()), 0.45, -1.285), if m.near() { 0.012 } else { 0.18 }, 0.46, 0.225, 0.0) }
+        m.ink(NAVY)
+        if m.near() { for k in 0..2 { m.bar(v(s * 0.85, 0.27 + 0.36 * k.to_f32(), -1.285), v(s * 1.080, 0.27 + 0.36 * k.to_f32(), -1.285), 0.026) } }
+        // Lamps that say which phases are live.
+        m.ink(BRASS)
+        if m.near() { m.heat_turn(at(s * 0.72, 0.848, -1.285), [pt(0.052, 0.0), pt(0.050, 0.016), pt(0.036, 0.018)], 12, 5, 0.0)
+        m.ink(if i == 0 { AMBER } else { TEAL })
+        if m.near() { m.heat_dot(at(s * 0.72, 0.864, -1.285), 0.038) } }
+    }
+    for i in 0..3 {
+        let x = if i == 0 { 0.0 } else { arc_pole(i).x * 1.95 }
+        m.ink(GUN)
+        if m.near() { m.heat_turn(at(x, 0.0, -1.045), [pt(0.125, 0.15), pt(0.125, 0.185), pt(0.088, 0.200), pt(0.082, 1.00)], 16, 7, 0.0) } else { m.heat_turn(at(x, 0.0, -1.045), [pt(0.086, 0.15), pt(0.082, 1.00)], 16, 6, 0.0) }
+        m.ink(BRASS)
+        m.heat_turn(at(x, 0.0, -1.045), [pt(0.100, 0.985), pt(0.100, 1.030), pt(0.082, 1.050), pt(0.056, 1.050)], 18, 7, 0.0)
+        if m.near() {
+            m.heat_cast(at(x, 0.60, -1.115), 0.21, 0.060, 0.090, 0.012)
+            m.ink(WHITE)
+            for k in 0..2 { m.heat_turn(at(x + heat_side(k) * 0.046, 0.845, -1.295), [pt(0.046, 0.0), pt(0.028, 0.030), pt(0.043, 0.052), pt(0.027, 0.078), pt(0.030, 0.115)], 9, 5, 0.0) }
+        }
+    }
+    if m.near() {
+        for i in 0..4 {
+            let f = north(-0.63 + 0.42 * i.to_f32(), 0.47, -1.409)
+            m.ink(if i % 2 == 0 { heat_tone(NAVY, 1.35) } else { ENAMEL })
+            m.box_at(f, 0.34, 0.020, 0.44, 0.0)
+            m.ink(BRASS)
+            for k in 0..4 { m.heat_dot(f.compose(at(heat_side(k) * 0.14, 0.010, if k < 2 { -0.19 } else { 0.19 })), 0.015) }
+        }
+    }
+}
+
+/// Cooling loop: fan cooler on the right, header tank on the left, the lid in between.
+priv fn Model.arc_cooling(mut m: Model) {
+    let x = 1.165f32
+    let z = 1.165f32
+    m.ink(NAVY)
+    m.heat_cut(x, 0.15, z, 0.46, 0.055, 0.46, 0.012)
+    m.heat_cut(x, 0.550, z, 0.46, 0.070, 0.46, 0.016)
+    m.ink(COPPER)
+    if m.near() { for i in 0..8 { m.box_at(at(x, 0.232 + 0.043 * i.to_f32(), z), 0.41, 0.012, 0.41, 0.0) } } else { m.box_at(at(x, 0.38, z), 0.41, 0.36, 0.41, 0.0) }
+    m.ink(NAVY)
+    for i in 0..4 { m.box_at(at(x + heat_side(i) * 0.205, 0.38, z + (if i < 2 { -0.205 } else { 0.205 })), 0.050, 0.36, 0.050, 0.0) }
+    m.ink(BLACK)
+    m.heat_turn(at(x, 0.0, z), [pt(0.180, 0.6225), pt(0.0, 0.6225)], 18, 8, 0.0)
+    m.ink(BRASS)
+    m.hold(true)
+    if m.near() { m.heat_turn(at(x, 0.0, z), [pt(0.205, 0.618), pt(0.202, 0.672), pt(0.176, 0.672), pt(0.176, 0.622)], 24, 9, 0.0) } else { m.heat_turn(at(x, 0.0, z), [pt(0.205, 0.660), pt(0.155, 0.660)], 24, 9, 0.0) }
+    m.hold(false)
+    if m.near() {
+        for i in 0..3 { let a = TAU * i.to_f32() / 3.0 + 0.4; m.beam(v(x, 0.690, z), v(x + 0.188 * cosf(a), 0.676, z + 0.188 * sinf(a)), 0.018, 0.014, 0.0) }
+        m.heat_turn(at(x, 0.682, z), [pt(0.040, 0.0), pt(0.038, 0.022), pt(0.0, 0.032)], 12, 5, 0.0)
+        for i in 0..4 { m.heat_dot(at(x + heat_side(i) * 0.195, 0.619, z + (if i < 2 { -0.195 } else { 0.195 })), 0.018) }
+    }
+    m.spin(x, 0.0, z, v(0.0, 1.0, 0.0), turns(44.0))
+    m.ink(BRASS)
+    for i in 0..5 { m.box_at(at(x, 0.650, z).yaw(TAU * i.to_f32() / 5.0).compose(at(0.095, 0.0, 0.0).rotated_about(v(1.0, 0.0, 0.0), 0.42)), 0.145, 0.006, 0.075, 0.0) }
+    m.fixed()
+    // Header tank.
+    let tx = -1.175f32
+    m.ink(GUN)
+    m.heat_turn(at(tx, 0.0, z), [pt(0.215, 0.15), pt(0.215, 0.185), pt(0.185, 0.200)], 20, 8, 0.0)
+    m.ink(COPPER)
+    m.heat_turn(at(tx, 0.0, z), [pt(0.172, 0.18), pt(0.172, 0.610), pt(0.158, 0.655), pt(0.118, 0.690), pt(0.060, 0.704)], 24, 9, 0.0)
+    m.ink(BRASS)
+    for i in 0..2 { m.heat_turn(at(tx, 0.245 + 0.330 * i.to_f32(), z), [pt(0.172, 0.0), pt(0.182, 0.004), pt(0.182, 0.032), pt(0.172, 0.036)], 24, 8, 0.0) }
+    if m.near() { m.heat_sight(south(tx, 0.420, z + 0.164), 0.21, SEAGLASS_LO) }
+    m.heat_gauge(at(tx, 0.745, z).pitch(0.30), 0.105, turns(26.0))
+    m.ink(BRASS)
+    m.heat_turn(at(tx, 0.690, z), [pt(0.050, 0.0), pt(0.040, 0.030), pt(0.040, 0.060)], 10, 5, 0.0)
+    // Pipes: cooler to lid, lid to tank, tank back to cooler along the front.
+    let ring = v(0.622, 1.140, ARC_Z + 0.622)
+    m.ink(COPPER)
+    m.tubing([v(0.985, 0.585, 0.985), v(0.930, 0.585, 0.930), v(0.930, 1.150, 0.930), v(ring.x, ring.y, ring.z)], 0.034, 0.10)
+    m.tubing([v(-1.050, 0.560, 1.050), v(-0.930, 0.560, 0.930), v(-0.930, 1.150, 0.930), v(-ring.x, ring.y, ring.z)], 0.034, 0.10)
+    m.tubing([v(tx + 0.12, 0.255, 1.335), v(0.94, 0.255, 1.335)], 0.034, 0.1)
+    if m.near() {
+        m.heat_flange(v(0.930, 0.80, 0.930), v(0.0, 1.0, 0.0), 0.036, BRASS)
+        m.heat_flange(v(-0.930, 0.80, 0.930), v(0.0, 1.0, 0.0), 0.036, BRASS)
+        m.heat_flange(v(-0.52, 0.255, 1.335), v(1.0, 0.0, 0.0), 0.036, BRASS)
+        m.heat_flange(v(0.62, 0.255, 1.335), v(1.0, 0.0, 0.0), 0.036, BRASS)
+        // Stop valve in the return.
+        m.ink(BRASS)
+        m.heat_turn(at(0.36, 0.215, 1.335), [pt(0.052, 0.0), pt(0.058, 0.04), pt(0.046, 0.085), pt(0.028, 0.100), pt(0.024, 0.150)], 12, 5, 0.0)
+        m.heat_wheel(at(0.36, 0.372, 1.335), 0.070, RED)
+        for i in 0..2 { m.ink(DARK); m.heat_cut(-0.22 + 0.9 * i.to_f32() - 0.35, 0.155, 1.335, 0.05, 0.075, 0.10, 0.008) }
+    }
+}
+
+// ---------------------------------------------------------------- boiler
+
+priv const BOIL_Y: f32 = 0.900
+priv const BOIL_Z: f32 = -0.060
+priv const BOIL_R: f32 = 0.480
+
+/// Coiled spring as a ribbed spindle.
+priv fn Model.heat_spring(mut m: Model, xf: bloodshot.Transform3D, r: f32, h: f32, n: u64) {
+    let p: Vec<bloodshot.Profile3D> = []
+    for i in 0..(n * 2 + 1) { p.push(pt(if i % 2 == 0 { r * 0.62 } else { r }, h * i.to_f32() / (n * 2).to_f32())) }
+    m.heat_turn(xf, p, 9, 5, 0.0)
+}
+/// Field of bricks on a wall frame: `w` across, `h` up from the frame's origin, in running bond.
+priv fn Model.heat_wall(mut m: Model, xf: bloodshot.Transform3D, w: f32, h: f32, cols: u64, rows: u64, tone: Ink, seed: u64) {
+    if !m.near() { m.ink(tone); m.box_at(xf.compose(at(0.0, -0.02, -h * 0.5)), w, 0.04, h, 0.0); return }
+    let bw = w / cols.to_f32()
+    let bh = h / rows.to_f32()
+    let cut = 0.011f32
+    for j in 0..rows {
+        let odd = j % 2 == 1
+        for i in 0..(if odd { cols + 1 } else { cols }) {
+            let x0 = maxf(-w * 0.5, -w * 0.5 + (i.to_f32() - (if odd { 0.5 } else { 0.0 })) * bw)
+            let x1 = minf(w * 0.5, -w * 0.5 + (i.to_f32() + (if odd { 0.5 } else { 1.0 })) * bw)
+            let z0 = -j.to_f32() * bh
+            let z1 = -(j + 1).to_f32() * bh
+            let q = bloodshot.Mesh3D {}
+            for k in 0..8 {
+                let lip = k >= 4
+                let sx = heat_side(k)
+                let sz: f32 = if (k / 2) % 2 == 0 { -1.0 } else { 1.0 }
+                let inn = if lip { 0.002 } else { cut }
+                let px = if sx < 0.0 { x0 + inn } else { x1 - inn }
+                let pz = if sz < 0.0 { z1 + inn } else { z0 - inn }
+                q.vertex(v(px, if lip { -cut } else { 0.0 }, pz), if lip { v(sx * 0.6, 0.55, sz * 0.6).unit() } else { v(0.0, 1.0, 0.0) }, 0.0, 0.0)
+            }
+            oriented(mut q, 0, 1, 2)
+            oriented(mut q, 1, 3, 2)
+            for e in [(0u64, 1u64), (1u64, 3u64), (3u64, 2u64), (2u64, 0u64)] { oriented(mut q, e.0, e.1, e.1 + 4); oriented(mut q, e.0, e.1 + 4, e.0 + 4) }
+            m.ink(heat_tone(tone, spread(seed + j, i, 0.78, 1.14)))
+            m.add(q, xf)
+        }
+    }
+}
+/// Point on the boiler's skin: `a` from the top towards the front.
+priv fn boil_at(x: f32, a: f32, r: f32) -> bloodshot.V3 { v(x, BOIL_Y + r * cosf(a), BOIL_Z + r * sinf(a)) }
+
+/// Double-ended return-flue boiler: two fires under one lagged barrel, one copper-capped stack in the middle.
+/// Water crosses the front from port to port; steam leaves the dome for the north flange.
+pub fn boiler(mut m: Model) {
+    m.heat_bed(2.75, 1.77, 0.14, SLAB, BRASS, 3)
+    // Brick setting round a dark core.
+    m.ink(heat_tone(BRICK, 0.42))
+    m.box(0.0, 0.13, -0.115, 2.27, 0.56, 1.005, 0.0)
+    m.heat_wall(south(-0.86, 0.14, 0.400), 0.56, 0.56, 3, 4, heat_tone(BRICK, 1.35), 1)
+    m.heat_wall(south(0.86, 0.14, 0.400), 0.56, 0.56, 3, 4, heat_tone(BRICK, 1.35), 2)
+    m.heat_wall(north(0.0, 0.14, -0.630), 2.28, 0.56, 11, 4, heat_tone(BRICK, 1.2), 3)
+    m.heat_wall(east(1.148, 0.14, -0.115), 1.03, 0.56, 5, 4, heat_tone(BRICK, 1.2), 4)
+    m.heat_wall(west(-1.148, 0.14, -0.115), 1.03, 0.56, 5, 4, heat_tone(BRICK, 1.2), 5)
+    m.ink(LIME_LO)
+    for i in 0..2 {
+        let z = if i == 0 { 0.352f32 } else { -0.582f32 }
+        m.heat_cast(at(0.0, 0.716, z), 2.33, 0.045, 0.140, 0.012)
+        m.heat_cast(at(heat_side(i) * 1.105, 0.716, -0.115), 0.120, 0.045, 0.82, 0.012)
+    }
+    // Barrel, bands, dished ends.
+    let axle = lay_x(0.0, BOIL_Y, BOIL_Z)
+    m.ink(RED)
+    m.heat_turn(axle, [pt(BOIL_R, -1.08), pt(BOIL_R, 1.08)], 40, 14, 0.0)
+    m.ink(BRASS)
+    for i in 0..6 {
+        let x = -1.030 + 0.412 * i.to_f32()
+        m.heat_turn(lay_x(x, BOIL_Y, BOIL_Z), [pt(BOIL_R + 0.006, -0.032), pt(BOIL_R + 0.014, 0.0), pt(BOIL_R + 0.006, 0.032)], 40, 14, 0.0)
+        if m.near() { let p = boil_at(x, 0.98, BOIL_R + 0.012); m.box_at(bloodshot.Transform3D.look_at(p, p.add(v(1.0, 0.0, 0.0)), v(0.0, 0.55, 0.83)), 0.075, 0.035, 0.052, 0.0) }
+    }
+    for i in 0..2 {
+        let s = heat_side(i)
+        let e = wall(s * 1.075, BOIL_Y, BOIL_Z, v(s, 0.0, 0.0))
+        m.ink(GUN)
+        m.heat_turn(e, [pt(BOIL_R + 0.020, -0.03), pt(BOIL_R + 0.020, 0.020), pt(BOIL_R - 0.020, 0.036), pt(0.36, 0.090), pt(0.18, 0.124)], 32, 14, 0.0)
+        m.ink(IRON_HI)
+        m.heat_dots(e.compose(at(0.0, 0.028, 0.0)), BOIL_R - 0.002, 20, 0.017, true)
+        m.ink(BRASS)
+        m.heat_turn(e.compose(at(0.0, 0.105, 0.0)), [pt(0.185, 0.0), pt(0.165, 0.036), pt(0.0, 0.050)], 22, 9, 0.0)
+        m.ink(STEEL)
+        m.heat_dots(e.compose(at(0.0, 0.146, 0.0)), 0.118, 8, 0.016, true)
+    }
+    m.boiler_stack()
+    m.boiler_dome()
+    m.boiler_front()
+    m.boiler_valves()
+    m.boiler_feed()
+}
+
+/// Uptake saddled on the barrel, with a flared copper cap.
+priv fn Model.boiler_stack(mut m: Model) {
+    let c = at(0.0, 0.0, BOIL_Z)
+    m.ink(GUN)
+    m.heat_turn(c, [pt(0.315, 1.255), pt(0.315, 1.300), pt(0.235, 1.375), pt(0.196, 1.440), pt(0.184, 1.500), pt(0.173, 1.900)], 26, 11, 0.0)
+    m.ink(IRON_HI)
+    m.heat_dots(at(0.0, 1.302, BOIL_Z), 0.292, 14, 0.016, true)
+    m.ink(BRASS)
+    m.heat_turn(c, [pt(0.183, 1.505), pt(0.199, 1.512), pt(0.199, 1.545), pt(0.182, 1.552)], 28, 10, 0.0)
+    m.ink(BRASS)
+    m.heat_turn(c, [pt(0.176, 1.826), pt(0.196, 1.836), pt(0.196, 1.862), pt(0.181, 1.872), pt(0.183, 1.945), pt(0.196, 2.005), pt(0.226, 2.055), pt(0.224, 2.078), pt(0.205, 2.080), pt(0.180, 2.020)], 26, 11, 0.0)
+    m.ink(Ink { rgb: 0x17181A, rough: 190u8 })
+    m.heat_turn(c, [pt(0.179, 2.022), pt(0.156, 1.940), pt(0.152, 1.700)], 18, 10, 0.0)
+    m.ink(Ink { rgb: 0xC24A18, rough: 200u8, glow: 95u8 })
+    m.heat_turn(c, [pt(0.160, 1.72), pt(0.0, 1.70)], 12, 6, 0.0)
+}
+
+/// Polished dome, stop valve, and the lagged main that drops behind the setting to the north port.
+priv fn Model.boiler_dome(mut m: Model) {
+    let x = -0.620f32
+    let c = at(x, 0.0, BOIL_Z)
+    m.ink(BRASS)
+    m.heat_turn(c, [pt(0.245, 1.270), pt(0.242, 1.330), pt(0.205, 1.385), pt(0.192, 1.430)], 30, 12, 0.0)
+    m.heat_turn(c, [pt(0.192, 1.425), pt(0.190, 1.600), pt(0.176, 1.665), pt(0.140, 1.715), pt(0.085, 1.745), pt(0.0, 1.755)], 30, 12, 0.0)
+    m.ink(GOLD)
+    m.heat_turn(c, [pt(0.191, 1.420), pt(0.206, 1.426), pt(0.206, 1.446), pt(0.191, 1.452)], 30, 10, 0.0)
+    if m.near() { m.heat_turn(at(x, 1.750, BOIL_Z), [pt(0.032, 0.0), pt(0.022, 0.018), pt(0.034, 0.036), pt(0.026, 0.060), pt(0.0, 0.070)], 12, 5, 0.0) }
+    m.ink(ENAMEL)
+    m.hold(true)
+    m.heat_pipe([v(x, 1.545, BOIL_Z - 0.17), v(x, 1.545, -0.745), v(0.0, 1.545, -0.745), v(0.0, 0.200, -0.745), v(0.0, 0.200, -0.900)], 0.072, 0.15, 11, 4)
+    m.hold(false)
+    m.heat_flange(v(x, 1.545, BOIL_Z - 0.205), v(0.0, 0.0, -1.0), 0.072, BRASS)
+    m.ink(BRASS)
+    if m.near() {
+        for i in 0..2 { m.heat_turn(bloodshot.Transform3D.align_y(v(-0.44 + 0.27 * i.to_f32(), 1.545, -0.745), v(1.0, 0.0, 0.0)), [pt(0.072, -0.014), pt(0.080, -0.010), pt(0.080, 0.010), pt(0.072, 0.014)], 16, 6, 0.0) }
+        for i in 0..3 { m.heat_turn(at(0.0, 0.52 + 0.36 * i.to_f32(), -0.745), [pt(0.072, -0.014), pt(0.080, -0.010), pt(0.080, 0.010), pt(0.072, 0.014)], 16, 6, 0.0) }
+        // Wall ties hold the riser off the brick.
+        m.ink(GUN)
+        for i in 0..2 { m.box_at(at(0.0, 0.40 + 0.34 * i.to_f32(), -0.700), 0.20, 0.040, 0.16, 0.0) }
+    }
+    m.port_flange(v(0.0, 0.200, -0.893), v(0.0, 0.0, -1.0))
+    // Stop valve on the way out of the dome.
+    m.ink(BRASS)
+    m.heat_turn(at(x, 1.600, -0.470), [pt(0.066, 0.0), pt(0.060, 0.045), pt(0.032, 0.060), pt(0.026, 0.120)], 12, 6, 0.0)
+    m.heat_wheel(at(x, 1.735, -0.470), 0.094, RED)
+}
+/// Pipe connection at a footprint edge, the same size as a pipe tile's own flange.
+priv fn Model.port_flange(mut m: Model, p: bloodshot.V3, d: bloodshot.V3) {
+    let xf = bloodshot.Transform3D.align_y(p, d)
+    m.ink(BRASS)
+    m.hold(true)
+    if m.near() { m.heat_turn(xf, [pt(0.080, -0.085), pt(0.140, -0.040), pt(0.190, -0.030), pt(0.190, 0.022), pt(0.122, 0.024)], 16, 9, 0.0) } else { m.heat_turn(xf, [pt(0.190, -0.050), pt(0.190, 0.022), pt(0.122, 0.024)], 18, 9, 0.0) }
+    m.ink(BLACK)
+    m.heat_turn(xf, [pt(0.126, 0.012), pt(0.0, 0.012)], 14, 7, 0.0)
+    m.hold(false)
+    m.ink(IRON_HI)
+    m.heat_dots(xf.compose(at(0.0, 0.025, 0.0)), 0.160, 6, 0.018, true)
+}
+
+/// Firing face: two mouths with their doors swung back, gauge glasses, pressure gauge, coal at hand.
+priv fn Model.boiler_front(mut m: Model) {
+    let z = 0.400f32
+    m.ink(GUN)
+    m.heat_cast(at(0.0, 0.515, z + 0.012), 1.16, 0.40, 0.060, 0.014)
+    m.ink(BLACK)
+    m.box_at(at(0.0, 0.225, z + 0.004), 1.16, 0.20, 0.030, 0.0)
+    if m.near() {
+        m.ink(IRON_HI)
+        m.heat_row(v(-0.535, 0.685, z + 0.042), v(0.535, 0.685, z + 0.042), v(0.0, 0.0, 1.0), 12, 0.013)
+        m.heat_row(v(-0.535, 0.345, z + 0.042), v(0.535, 0.345, z + 0.042), v(0.0, 0.0, 1.0), 12, 0.013)
+    }
+    for i in 0..2 {
+        let s = heat_side(i)
+        let x = s * 0.275
+        let f = south(x, 0.395, z + 0.034)
+        m.ink(IRON)
+        if m.near() { m.plate(f, arch_pts(0.170, 0.110, 0.140, 7), [arch_pts(0.135, 0.105, 0.108, 7)], 0.040, 0.0) }
+        m.ink(FIRE)
+        m.plate(f, arch_pts(0.138, 0.105, 0.110, m.steps(6)), NO_HOLES, 0.012, 0.0)
+        m.ink(EMBER)
+        if m.near() { m.box_at(at(x, 0.400, z + 0.080), 0.25, 0.020, 0.085, 0.0) }
+        m.heat_lumps(x, 0.412, z + 0.080, 0.20, 0.05, if m.near() { 5 } else { 0 }, 0.040, 60 + i * 9, 0.55)
+        m.ink(GUN)
+        m.box_at(at(x, 0.378, z + 0.085), 0.36, 0.024, 0.110, 0.0)
+        if m.near() {
+            // Door leaf standing open on its hinges.
+            let leaf = bloodshot.Transform3D { x: v(0.0, 0.0, 1.0), y: v(s, 0.0, 0.0), z: v(0.0, -1.0, 0.0), origin: v(x + s * 0.178, 0.405, z + 0.052) }
+            m.plate(leaf.compose(at(0.0, -0.010, 0.0)), arch_leaf(0.265, 0.100, 0.115), NO_HOLES, 0.020, 0.0)
+            m.ink(BRASS)
+            for k in 0..2 { m.bar(v(x + s * 0.180, 0.430 + 0.105 * k.to_f32(), z + 0.040), v(x + s * 0.180, 0.465 + 0.105 * k.to_f32(), z + 0.040), 0.015) }
+            m.heat_dot(leaf.compose(at(0.215, 0.012, -0.11)), 0.024)
+            // Ash-pit damper under each fire, just warm.
+            m.ink(HOTWALL)
+            m.box_at(at(x, 0.300, z + 0.018), 0.24, 0.030, 0.012, 0.0)
+        }
+        // Gauge glass on brass cocks.
+        if m.near() { m.heat_sight(bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, 0.36, 0.93), z: v(0.0, -0.93, 0.36), origin: boil_at(s * 0.50, 1.20, BOIL_R - 0.004) }, 0.25, SEAGLASS_LO) }
+    }
+    // Pressure gauge on a swan neck where the stoker can read it.
+    m.ink(BRASS)
+    m.wire([boil_at(0.0, 1.05, BOIL_R - 0.02), v(0.0, 1.170, 0.440), v(0.0, 1.120, 0.500)], 0.026)
+    m.heat_gauge(at(0.0, 1.085, 0.500).pitch(0.72), 0.135, turns(21.0))
+    // Coal box and shovel on the firing floor.
+    m.ink(NAVY)
+    m.box_at(at(-0.80, 0.215, 0.835), 0.86, 0.150, 0.022, 0.0)
+    m.box_at(at(-0.80, 0.215, 0.635), 0.86, 0.150, 0.022, 0.0)
+    m.box_at(at(-1.225, 0.215, 0.735), 0.022, 0.150, 0.220, 0.0)
+    m.box_at(at(-0.375, 0.215, 0.735), 0.022, 0.150, 0.220, 0.0)
+    m.ink(BRASS)
+    if m.near() { m.box_at(at(-0.80, 0.293, 0.836), 0.88, 0.014, 0.034, 0.0); m.box_at(at(-0.80, 0.293, 0.634), 0.88, 0.014, 0.034, 0.0) }
+    m.ink(BLACK)
+    m.box_at(at(-0.80, 0.205, 0.735), 0.84, 0.08, 0.19, 0.0)
+    m.heat_lumps(-0.80, 0.250, 0.735, 0.72, 0.11, if m.near() { 20 } else { 5 }, 0.072, 130, 0.0)
+    m.heat_lumps(-0.86, 0.312, 0.735, 0.36, 0.05, if m.near() { 6 } else { 2 }, 0.070, 170, 0.0)
+    if m.near() {
+        m.ink(KELP)
+        m.bar(v(-0.22, 0.165, 0.745), v(0.16, 0.175, 0.705), 0.015)
+        m.ink(IRON_HI)
+        m.box_at(at(0.245, 0.160, 0.700).yaw(0.10), 0.18, 0.012, 0.130, 0.0)
+        m.box_at(at(-0.23, 0.165, 0.746).yaw(0.10), 0.020, 0.022, 0.090, 0.0)
+    }
+}
+/// Outline of a swung door: hinge edge at x = 0, rounded free top.
+priv fn arch_leaf(w: f32, foot: f32, rise: f32) -> Vec<bloodshot.Point2> {
+    let out: Vec<bloodshot.Point2> = [p2(0.0, 0.0), p2(w, 0.0)]
+    for i in 0..6 { let a = PI * i.to_f32() / 5.0; out.push(p2(w * 0.5 + w * 0.5 * cosf(a), foot + rise * sinf(a))) }
+    out
+}
+
+/// Twin spring-loaded safety valves under one lever, and the whistle.
+priv fn Model.boiler_valves(mut m: Model) {
+    let x = 0.620f32
+    let z = BOIL_Z
+    m.ink(BRASS)
+    m.heat_cast(at(x, 1.375, z), 0.42, 0.055, 0.20, 0.012)
+    for i in 0..2 {
+        let s = heat_side(i)
+        m.heat_turn(at(x + s * 0.135, 0.0, z), [pt(0.066, 1.390), pt(0.048, 1.440), pt(0.048, 1.590), pt(0.072, 1.650), pt(0.044, 1.640)], 14, 6, 0.0)
+        m.ink(STEEL)
+        if m.near() { m.heat_dot(at(x + s * 0.188, 1.402, z + 0.075), 0.017); m.heat_dot(at(x + s * 0.188, 1.402, z - 0.075), 0.017) }
+        m.ink(BRASS)
+    }
+    m.ink(STEEL)
+    if m.near() { m.heat_spring(at(x, 1.410, z), 0.042, 0.230, 5) } else { m.bar(v(x, 1.40, z), v(x, 1.66, z), 0.035) }
+    let _ = m.moving(.Bob { axis: v(0.0, 1.0, 0.0), rate: turns(37.0), amp: 0.013 })
+    m.ink(RED)
+    m.hold(true)
+    m.heat_cast(at(x + 0.055, 1.690, z), 0.50, 0.032, 0.046, 0.010)
+    m.hold(false)
+    m.ink(STEEL)
+    m.bar(v(x, 1.63, z), v(x, 1.735, z), 0.020)
+    for i in 0..2 { m.heat_turn(at(x + heat_side(i) * 0.135, 1.635, z), [pt(0.040, 0.0), pt(0.040, 0.020), pt(0.016, 0.044)], 12, 5, 0.0) }
+    m.ink(BRASS)
+    m.orb(at(x + 0.310, 1.690, z), 0.034)
+    m.fixed()
+    if m.near() {
+        // Whistle.
+        let w = 0.935f32
+        m.ink(GOLD)
+        m.heat_turn(at(w, 1.365, z), [pt(0.034, 0.0), pt(0.016, 0.030), pt(0.016, 0.080), pt(0.042, 0.095), pt(0.014, 0.118), pt(0.036, 0.130), pt(0.036, 0.215), pt(0.0, 0.245)], 11, 5, 0.0)
+        // Hand rail along the shoulder of the barrel.
+        m.ink(BRASS)
+        let rail: Vec<bloodshot.V3> = []
+        for i in 0..5 {
+            let q = -0.99 + 0.495 * i.to_f32()
+            if i != 2 { m.bar(boil_at(q, 0.68, BOIL_R), boil_at(q, 0.68, BOIL_R + 0.075), 0.011); m.heat_dot(bloodshot.Transform3D.align_y(boil_at(q, 0.68, BOIL_R + 0.080), v(0.0, 0.77, 0.63)), 0.022) }
+        }
+        for i in 0..2 { rail.push(boil_at(heat_side(i) * 1.02, 0.68, BOIL_R + 0.075)) }
+        m.wire(rail, 0.013)
+    }
+}
+
+/// Feed main between the water ports, and the donkey pump that lifts it into the barrel.
+priv fn Model.boiler_feed(mut m: Model) {
+    let y = 0.200f32
+    let z = 0.500f32
+    m.port_flange(v(-1.393, y, z), v(-1.0, 0.0, 0.0))
+    m.port_flange(v(1.393, y, z), v(1.0, 0.0, 0.0))
+    m.ink(COPPER)
+    m.hold(true)
+    m.bar(v(-1.34, y, z), v(1.34, y, z), 0.062)
+    m.hold(false)
+    if m.near() {
+        for i in 0..3 { m.heat_flange(v(-0.70 + 0.62 * i.to_f32(), y, z), v(1.0, 0.0, 0.0), 0.062, BRASS) }
+        m.ink(GUN)
+        for i in 0..2 { m.heat_cut(heat_side(i) * 1.10, 0.135, z, 0.07, 0.075, 0.15, 0.010) }
+    }
+    // Pump: water end below, steam end above, crank in between driving a small flywheel that faces the stoker.
+    let px = 0.860f32
+    let pz = 0.700f32
+    let cy = 0.500f32
+    let r = 0.046f32
+    m.ink(GUN)
+    m.heat_cut(px, 0.135, pz + 0.01, 0.30, 0.040, 0.30, 0.012)
+    m.ink(BRASS)
+    m.heat_turn(at(px, 0.0, pz), [pt(0.075, 0.17), pt(0.075, 0.300), pt(0.088, 0.306), pt(0.088, 0.326), pt(0.030, 0.334), pt(0.026, 0.352)], 16, 7, 0.0)
+    m.ink(ENAMEL)
+    m.heat_turn(at(px, 0.0, pz), [pt(0.080, 0.680), pt(0.080, 0.840), pt(0.066, 0.862), pt(0.0, 0.868)], 16, 7, 0.0)
+    m.ink(BRASS)
+    m.heat_turn(at(px, 0.0, pz), [pt(0.026, 0.652), pt(0.092, 0.668), pt(0.092, 0.690), pt(0.080, 0.694)], 16, 7, 0.0)
+    m.ink(GUN)
+    for i in 0..2 { m.beam(v(px + heat_side(i) * 0.115, 0.17, pz - 0.02), v(px + heat_side(i) * 0.115, 0.70, pz - 0.02), 0.032, 0.040, 0.0) }
+    m.box_at(at(px, 0.672, pz - 0.02), 0.26, 0.030, 0.060, 0.0)
+    m.box_at(at(px, cy, pz - 0.055), 0.26, 0.050, 0.040, 0.0)
+    m.ink(COPPER)
+    m.heat_pipe([v(px - 0.05, 0.24, pz), v(px - 0.20, 0.24, pz), v(px - 0.20, 0.24, z)], 0.030, 0.06, 7, 3)
+    m.heat_pipe([v(px + 0.05, 0.27, pz), v(px + 0.215, 0.27, pz), v(px + 0.215, 0.83, pz), v(px + 0.215, 0.83, 0.38)], 0.030, 0.09, 8, 3)
+    if m.near() { m.heat_flange(v(px + 0.215, 0.56, pz), v(0.0, 1.0, 0.0), 0.030, BRASS); m.heat_pipe([v(px, 0.86, pz), v(px, 0.965, pz), v(px, 0.965, 0.33)], 0.020, 0.06, 6, 3) }
+    let beat = turns(24.0)
+    m.spin(px, cy, 0.0, v(0.0, 0.0, 1.0), beat)
+    let f = lay_z(px, cy, pz + 0.105)
+    m.ink(RED)
+    if m.near() { m.heat_turn(f, [pt(0.120, -0.020), pt(0.150, -0.020), pt(0.150, 0.020), pt(0.120, 0.020), pt(0.120, -0.020)], 26, 10, 0.0) } else { m.heat_turn(f, [pt(0.150, -0.020), pt(0.150, 0.030), pt(0.0, 0.030)], 26, 9, 0.0) }
+    m.ink(BRASS)
+    for i in 0..3 { m.box_at(f.compose(bloodshot.Transform3D {}.yaw(PI * i.to_f32() / 3.0)), 0.25, 0.016, 0.020, 0.0) }
+    m.heat_turn(f, [pt(0.030, -0.060), pt(0.030, 0.026), pt(0.018, 0.036), pt(0.0, 0.036)], 12, 6, 0.0)
+    m.ink(STEEL)
+    m.bar(v(px, cy, pz - 0.06), v(px, cy, pz + 0.10), 0.016)
+    m.heat_turn(lay_z(px, cy, pz + 0.045), [pt(0.0, -0.014), pt(0.070, -0.014), pt(0.070, 0.010), pt(0.0, 0.010)], 16, 7, 0.0)
+    m.bar(v(px + r, cy, pz + 0.040), v(px + r, cy, pz - 0.022), 0.015)
+    // Slotted yoke: the crank pin slides across while rod and plungers go straight up and down.
+    let _ = m.moving(.Bob { axis: v(0.0, 1.0, 0.0), rate: beat, amp: r })
+    m.ink(STEEL)
+    if m.near() { m.plate(south(px, cy, pz - 0.012), rect(0.170, 0.074, 0.030, 3), [rect(0.130, 0.032, 0.015, 3)], 0.024, 0.0) } else { m.box_at(at(px, cy, pz), 0.17, 0.07, 0.03, 0.0) }
+    m.bar(v(px, 0.31, pz), v(px, cy - 0.034, pz), 0.016)
+    m.bar(v(px, cy + 0.034, pz), v(px, 0.72, pz), 0.016)
+    m.fixed()
+}
+
+// ---------------------------------------------------------------- steam engine
+
+/// Centre line of the engine, height of its shaft, where the shaft lies, and the crank's throw.
+priv const ENG_X: f32 = -0.420
+priv const ENG_Y: f32 = 1.040
+priv const ENG_Z: f32 = -1.300
+priv const ENG_R: f32 = 0.260
+/// Flywheel plane and the dynamo it drives by belt, five turns to one.
+priv const ENG_WHEEL: f32 = 0.620
+priv const ENG_DYN_Y: f32 = 0.600
+priv const ENG_DYN_Z: f32 = 1.300
+priv const ENG_ECC: f32 = 0.065
+
+/// Rounded rectangle about (cx, cy).
+priv fn heat_slot(cx: f32, cy: f32, w: f32, h: f32, r: f32, steps: u64) -> Vec<bloodshot.Point2> {
+    let out: Vec<bloodshot.Point2> = []
+    for q in rect(w, h, r, steps) { out.push(p2(q.x + cx, q.y + cy)) }
+    out
+}
+/// Bevel wheel about the frame's +Y. The cone's point is the frame's origin; the wide end lies `far` out along Y.
+priv fn Model.heat_bevel(mut m: Model, xf: bloodshot.Transform3D, r: f32, far: f32, teeth: u64, a0: f32) {
+    let len = std.f32.sqrt(r * r + far * far)
+    let sn = r / len
+    let cs = far / len
+    let unit = 2.0 * r / teeth.to_f32()
+    let step = TAU / teeth.to_f32()
+    let q = bloodshot.Mesh3D {}
+    if !m.near() {
+        m.heat_turn(xf, [pt(r * 0.62, far * 0.62), pt(r, far), pt(0.0, far)], 10, 8, 0.0)
+        return
+    }
+    let edge: Vec<bloodshot.V3> = []
+    for i in 0..teeth {
+        let a = a0 + step * i.to_f32()
+        for k in 0..4 {
+            let tip = k == 1 || k == 2
+            let d = (if k == 0 { -0.30f32 } else if k == 1 { -0.13 } else if k == 2 { 0.13 } else { 0.30 }) * step
+            let h = if tip { unit * 0.85 } else { -unit * 1.0 }
+            edge.push(v((r + h * cs) * cosf(a + d), far - h * sn, (r + h * cs) * sinf(a + d)))
+        }
+    }
+    let n = edge.len()
+    let k = 0.64f32
+    for i in 0..n {
+        let b = edge[(i + 1) % n]
+        let a = edge[i]
+        let mid = a.add(b).mul(0.5)
+        let out = if i % 4 == 0 || i % 4 == 2 { mid.sub(edge[i - i % 4].add(edge[i - i % 4 + 3]).mul(0.5)) } else { v(mid.x, 0.0, mid.z) }
+        heat_quad(mut q, a, b, b.mul(k), a.mul(k), if i % 4 == 3 || i % 4 == 1 { v(mid.x, -far * 0.4, mid.z) } else { out })
+        // Both end faces, as fans to a ring well inside the teeth.
+        let ia = v(a.x, 0.0, a.z).unit().mul(r * 0.5)
+        let ib = v(b.x, 0.0, b.z).unit().mul(r * 0.5)
+        heat_quad(mut q, a, b, ib.add(v(0.0, far, 0.0)), ia.add(v(0.0, far, 0.0)), v(0.0, 1.0, 0.0))
+    }
+    m.add(q, xf)
+    m.heat_turn(xf, [pt(r * 0.60, far * 0.62), pt(0.0, far * 0.60)], 12, 6, 0.0)
+    m.heat_turn(xf, [pt(r * 0.56, far - 0.002), pt(r * 0.56, far + 0.020), pt(0.0, far + 0.020)], 14, 6, 0.0)
+}
+
+/// Horizontal mill engine with a yoke drive, so every rod keeps exact step with the crank:
+/// steam in the lagged cylinder, a red flywheel, a leather belt, and a dynamo making the current.
+pub fn engine(mut m: Model) {
+    let beat = turns(32.0)
+    m.heat_bed(2.86, 4.86, 0.16, SLAB, BRASS, 15)
+    m.engine_frame()
+    m.engine_shaft(beat)
+    m.engine_rods(beat)
+    m.engine_valve(beat)
+    m.engine_cylinder()
+    m.engine_governor(beat * 2.0)
+    m.engine_dynamo(beat * 5.0)
+    m.engine_pipes()
+    m.engine_room()
+}
+
+/// Cast girders, crank pit, guide bars, bearings.
+priv fn Model.engine_frame(mut m: Model) {
+    let edge = [p2(-1.80, 0.15), p2(1.70, 0.15), p2(1.70, 0.62), p2(1.62, 0.730), p2(0.240, 0.730), p2(0.150, 0.800), p2(-0.97, 0.800), p2(-1.09, 0.905), p2(-1.51, 0.905), p2(-1.66, 0.64), p2(-1.80, 0.54)]
+    let holes: Vec<Vec<bloodshot.Point2>> = if m.near() { [heat_slot(-0.44, 0.480, 0.92, 0.33, 0.12, 1), heat_slot(0.96, 0.450, 1.02, 0.30, 0.12, 1)] } else { NO_HOLES.clone() }
+    for i in 0..2 {
+        let x = ENG_X + heat_side(i) * 0.300
+        m.ink(ENAMEL)
+        m.plate(west(x + 0.035, 0.0, 0.0), edge, holes, 0.070, 0.008)
+        m.ink(ENAMEL_LO)
+        m.box_at(at(x + heat_side(i) * 0.020, 0.180, -0.05), 0.170, 0.045, 3.62, 0.0)
+        m.ink(STEEL)
+        if m.near() { for k in 0..6 { let z = -1.70 + 0.660 * k.to_f32(); m.heat_dot(at(x + heat_side(i) * 0.072, 0.203, z), 0.027) } }
+    }
+    m.ink(ENAMEL)
+    m.box_at(at(ENG_X, 0.34, -1.765), 0.56, 0.36, 0.060, 0.0)
+    m.box_at(at(ENG_X, 0.38, 1.665), 0.56, 0.46, 0.060, 0.0)
+    m.ink(BLACK)
+    m.box_at(at(ENG_X, 0.164, -0.05), 0.54, 0.010, 3.40, 0.0)
+    // Drip tray under the slides.
+    m.ink(GUN)
+    m.box_at(at(ENG_X, 0.660, -0.36), 0.53, 0.018, 1.00, 0.0)
+    for i in 0..2 {
+        let s = heat_side(i)
+        m.ink(STEEL)
+        m.box_at(at(ENG_X + s * 0.185, 0.838, -0.42), 0.115, 0.075, 1.12, 0.0)
+        m.ink(BRASS)
+        m.box_at(at(ENG_X + s * 0.268, 0.858, -0.42), 0.040, 0.120, 1.08, 0.0)
+        m.ink(STEEL)
+        m.heat_row(v(ENG_X + s * 0.268, 0.918, -0.90), v(ENG_X + s * 0.268, 0.918, 0.06), v(0.0, 1.0, 0.0), 5, 0.018)
+    }
+    m.engine_bearing(ENG_X - 0.300, 0.150, 0.900)
+    m.engine_bearing(ENG_X + 0.300, 0.150, 0.900)
+    // Outboard bearing on its own pedestal.
+    m.ink(ENAMEL)
+    let leg = [p2(ENG_Z - 0.36, 0.15), p2(ENG_Z + 0.36, 0.15), p2(ENG_Z + 0.33, 0.24), p2(ENG_Z + 0.21, 0.90), p2(ENG_Z - 0.21, 0.90), p2(ENG_Z - 0.33, 0.24)]
+    let gap: Vec<Vec<bloodshot.Point2>> = if m.near() { [link_pts(ENG_Z, 0.38, 0.135, ENG_Z, 0.70, 0.075, 4)] } else { NO_HOLES.clone() }
+    m.plate(west(1.125, 0.0, 0.0), leg, gap, 0.110, 0.008)
+    m.engine_bearing(1.070, 0.150, 0.900)
+    // Wheel pit.
+    m.ink(BLACK)
+    m.box_at(at(ENG_WHEEL, 0.160, -1.06), 0.36, 0.008, 1.80, 0.0)
+    m.ink(BRASS)
+    for i in 0..2 {
+        let s = heat_side(i)
+        m.box_at(at(ENG_WHEEL + s * 0.190, 0.168, -1.06), 0.030, 0.026, 1.84, 0.0)
+        m.box_at(at(ENG_WHEEL, 0.168, -1.06 + s * 0.905), 0.36, 0.026, 0.030, 0.0)
+    }
+}
+/// Plummer block at `x`, `w` wide, standing on `y0`: cast body, brass shells, cap nuts, oil cup.
+priv fn Model.engine_bearing(mut m: Model, x: f32, w: f32, y0: f32) {
+    m.ink(BLUED)
+    m.plate(west(x + w * 0.5, y0, ENG_Z), arch_pts(0.160, ENG_Y - y0, 0.160, m.steps(5)), NO_HOLES, w, if m.near() { 0.008 } else { 0.0 })
+    m.hold(true)
+    m.box_at(at(x, ENG_Y - 0.005, ENG_Z), w * 0.94, 0.070, 0.460, 0.0)
+    m.hold(false)
+    m.ink(BRASS)
+    m.heat_turn(lay_x(x, ENG_Y, ENG_Z), [pt(0.078, -w * 0.5 - 0.016), pt(0.112, -w * 0.5 - 0.016), pt(0.112, w * 0.5 + 0.016), pt(0.078, w * 0.5 + 0.016)], 13, 6, 0.0)
+    if !m.near() { return }
+    m.heat_turn(at(x, ENG_Y + 0.155, ENG_Z), [pt(0.024, 0.0), pt(0.045, 0.045), pt(0.049, 0.102), pt(0.0, 0.124)], 8, 5, 0.0)
+    m.ink(STEEL)
+    for i in 0..2 { m.prism(at(x, ENG_Y + 0.030, ENG_Z + heat_side(i) * 0.196), [pt(0.040, 0.0), pt(0.040, 0.034), pt(0.0, 0.050)], 4) }
+}
+
+/// Shaft, webs, crank pin, eccentric, bevel wheel and the flywheel: one piece, one spin.
+priv fn Model.engine_shaft(mut m: Model, beat: f32) {
+    m.spin(0.0, ENG_Y, ENG_Z, v(1.0, 0.0, 0.0), beat)
+    m.ink(STEEL)
+    if m.near() {
+        m.heat_turn(lay_x(0.0, ENG_Y, ENG_Z), [pt(0.0, -1.105), pt(0.075, -1.105), pt(0.075, ENG_X - 0.12)], 9, 6, 0.0)
+        m.heat_turn(lay_x(0.0, ENG_Y, ENG_Z), [pt(0.075, ENG_X + 0.12), pt(0.075, 1.200), pt(0.0, 1.206)], 9, 6, 0.0)
+    } else { m.hold(true); m.heat_turn(lay_x(0.0, ENG_Y, ENG_Z), [pt(0.075, -1.105), pt(0.075, 1.200)], 9, 6, 0.0); m.hold(false) }
+    // Webs with their counterweights hang opposite the pin.
+    for i in 0..2 {
+        let x = ENG_X + heat_side(i) * 0.115
+        m.ink(STEEL)
+        m.plate(west(x + 0.035, 0.0, 0.0), link_pts(ENG_Z, ENG_Y - 0.075, 0.250, ENG_Z, ENG_Y + ENG_R, 0.095, m.steps(5)), NO_HOLES, 0.070, if m.near() { 0.008 } else { 0.0 })
+        m.ink(RED)
+        if m.near() && i == 0 { m.plate(west(x - 0.034, 0.0, 0.0), heat_sector(ENG_Z, ENG_Y - 0.075, 0.115, 0.215, 3.55, 5.87, 4), NO_HOLES, 0.006, 0.0) }
+        m.ink(BRASS)
+        m.heat_turn(wall(x + heat_side(i) * 0.033, ENG_Y + ENG_R, ENG_Z, v(heat_side(i), 0.0, 0.0)), [pt(0.055, 0.0), pt(0.052, 0.012), pt(0.0, 0.014)], 10, 6, 0.0)
+    }
+    m.ink(GOLD)
+    m.heat_turn(lay_x(ENG_X, ENG_Y + ENG_R, ENG_Z), [pt(0.056, -0.085), pt(0.056, 0.085)], 18, 7, 0.0)
+    // Eccentric for the valve, set opposite the pin.
+    m.ink(BLUED)
+    m.heat_turn(lay_x(-0.980, ENG_Y - ENG_ECC, ENG_Z), [pt(0.0, -0.036), pt(0.143, -0.036), pt(0.143, 0.036), pt(0.0, 0.036)], 20, 8, 0.0)
+    m.ink(BRASS)
+    m.heat_turn(lay_x(-0.980, ENG_Y, ENG_Z), [pt(0.075, -0.060), pt(0.098, -0.060), pt(0.098, 0.066), pt(0.075, 0.066)], 16, 7, 0.0)
+    m.heat_bevel(lay_x(-1.200, ENG_Y, ENG_Z), 0.130, 0.065, 16, 0.0)
+    m.engine_wheel()
+    m.fixed()
+}
+/// Outline of a ring segment about (cx, cy) from angle a0 to a1.
+priv fn heat_sector(cx: f32, cy: f32, r0: f32, r1: f32, a0: f32, a1: f32, n: u64) -> Vec<bloodshot.Point2> {
+    let out: Vec<bloodshot.Point2> = []
+    for i in 0..(n + 1) { let a = a0 + (a1 - a0) * i.to_f32() / n.to_f32(); out.push(p2(cx + r1 * cosf(a), cy + r1 * sinf(a))) }
+    for i in 0..(n + 1) { let a = a1 - (a1 - a0) * i.to_f32() / n.to_f32(); out.push(p2(cx + r0 * cosf(a), cy + r0 * sinf(a))) }
+    out
+}
+/// Red flywheel: six curved arms, a deep rim, a polished tread for the belt.
+priv fn Model.engine_wheel(mut m: Model) {
+    let axle = lay_x(ENG_WHEEL, ENG_Y, ENG_Z)
+    m.ink(RED)
+    m.hold(true)
+    if m.near() {
+        for i in 0..2 {
+            let s = heat_side(i)
+            m.heat_turn(axle, heat_face([pt(0.850, 0.0), pt(0.866, 0.120), pt(0.990, 0.150), pt(1.000, 0.078)], s), 42, 20, 0.0)
+        }
+    } else { m.heat_turn(axle, [pt(0.860, -0.145), pt(0.984, -0.150), pt(0.984, 0.150), pt(0.860, 0.145)], 42, 20, 0.0) }
+    m.ink(STEEL)
+    if m.near() { m.heat_turn(axle, [pt(0.999, -0.079), pt(0.999, 0.079)], 42, 20, 0.0) }
+    m.ink(RED)
+    for i in 0..6 {
+        let a = TAU * i.to_f32() / 6.0
+        if m.near() {
+            let arm: Vec<bloodshot.Point2> = []
+            for k in 0..12 {
+                let up = k < 6
+                let t = (if up { k } else { 11 - k }).to_f32() / 5.0
+                let r = 0.120 + 0.745 * t
+                let b = a + 0.30 * sinf(PI * t) * (1.0 - 0.35 * t)
+                let w = (0.062 - 0.022 * t) / r
+                let g = b + (if up { -w } else { w })
+                arm.push(p2(ENG_Z + r * cosf(g), ENG_Y + r * sinf(g)))
+            }
+            m.plate(west(ENG_WHEEL + 0.038, 0.0, 0.0), arm, NO_HOLES, 0.076, 0.008)
+        } else {
+            let d = v(0.0, sinf(a + 0.13), cosf(a + 0.13))
+            m.beam(v(ENG_WHEEL, ENG_Y, ENG_Z).add(d.mul(0.12)), v(ENG_WHEEL, ENG_Y, ENG_Z).add(d.mul(0.87)), 0.076, 0.100, 0.0)
+        }
+    }
+    m.hold(false)
+    m.heat_turn(axle, [pt(0.075, -0.150), pt(0.140, -0.150), pt(0.165, -0.125), pt(0.165, 0.125), pt(0.140, 0.150), pt(0.075, 0.150)], 16, 8, 0.0)
+    m.ink(BRASS)
+    for i in 0..2 {
+        let s = heat_side(i)
+        if m.near() {
+            m.heat_turn(axle, heat_face([pt(0.075, 0.180), pt(0.106, 0.176), pt(0.108, 0.150)], s), 14, 7, 0.0)
+            m.heat_turn(axle, heat_face([pt(0.866, 0.1240), pt(0.894, 0.1310)], s), 42, 20, 0.0)
+            m.heat_dots(wall(ENG_WHEEL + s * 0.142, ENG_Y, ENG_Z, v(s, 0.0, 0.0)), 0.945, 5, 0.025, true)
+        }
+    }
+}
+
+/// Everything that goes to and fro with the crank pin: slotted yoke, connecting rod, crosshead, piston rod, tail rod.
+priv fn Model.engine_rods(mut m: Model, beat: f32) {
+    let _ = m.moving(.Bob { axis: v(0.0, 0.0, 1.0), rate: beat, amp: ENG_R })
+    let slot = heat_slot(ENG_Z, ENG_Y, 0.114, 0.660, 0.054, m.steps(3))
+    m.hold(true)
+    m.ink(BLUED)
+    m.plate(west(ENG_X + 0.058, 0.0, 0.0), heat_slot(ENG_Z, ENG_Y, 0.260, 0.850, 0.100, m.steps(3)), [heat_slot(ENG_Z, ENG_Y, 0.150, 0.700, 0.072, m.steps(3))], 0.116, if m.near() { 0.008 } else { 0.0 })
+    m.ink(BRASS)
+    if m.near() { m.plate(west(ENG_X + 0.066, 0.0, 0.0), heat_slot(ENG_Z, ENG_Y, 0.156, 0.706, 0.075, m.steps(3)), [slot], 0.132, 0.0) }
+    // Rod, with a strapped end at the yoke and a fork at the crosshead.
+    m.ink(STEEL)
+    m.heat_beam(v(ENG_X, ENG_Y, ENG_Z + 0.12), v(ENG_X, ENG_Y, -0.54), 0.078, 0.128, 0.014)
+    m.hold(false)
+    m.ink(BRASS)
+    m.heat_cast(at(ENG_X, ENG_Y, -1.105), 0.128, 0.176, 0.105, 0.012)
+    if m.near() {
+        m.ink(RED)
+        m.box_at(at(ENG_X, ENG_Y + 0.0645, -0.86), 0.030, 0.004, 0.32, 0.0)
+        for i in 0..2 { m.box_at(at(ENG_X + heat_side(i) * 0.0395, ENG_Y, -0.86), 0.003, 0.058, 0.32, 0.0) }
+        m.ink(STEEL)
+        for i in 0..2 { m.heat_dot(at(ENG_X, ENG_Y + 0.088, -1.130 + 0.05 * i.to_f32()), 0.018) }
+        // Oil cup on top of the yoke.
+        m.ink(GOLD)
+        m.heat_turn(at(ENG_X, ENG_Y + 0.420, ENG_Z), [pt(0.020, 0.0), pt(0.020, 0.018), pt(0.036, 0.028), pt(0.036, 0.062), pt(0.0, 0.072)], 10, 5, 0.0)
+    }
+    // Crosshead on two brass slippers.
+    m.hold(!m.near())
+    m.ink(STEEL)
+    m.heat_cast(at(ENG_X, ENG_Y, -0.45), 0.200, 0.220, 0.260, 0.020)
+    m.ink(BRASS)
+    for i in 0..2 {
+        let s = heat_side(i)
+        m.heat_cast(at(ENG_X + s * 0.170, 0.907, -0.45), 0.140, 0.056, 0.340, 0.012)
+        if !m.near() { continue }
+        m.heat_turn(wall(ENG_X + s * 0.098, ENG_Y, -0.45, v(s, 0.0, 0.0)), [pt(0.072, 0.0), pt(0.070, 0.022), pt(0.046, 0.028), pt(0.042, 0.050), pt(0.0, 0.052)], 10, 5, 0.0)
+        m.ink(STEEL)
+        m.box_at(at(ENG_X + s * 0.115, 0.955, -0.45), 0.040, 0.060, 0.22, 0.0)
+        m.ink(BRASS)
+    }
+    m.hold(false)
+    if m.near() {
+        m.heat_turn(at(ENG_X, ENG_Y + 0.108, -0.45), [pt(0.034, 0.0), pt(0.022, 0.020), pt(0.036, 0.036), pt(0.034, 0.062), pt(0.0, 0.074)], 8, 5, 0.0)
+        m.ink(IRON_HI)
+        for i in 0..4 { m.heat_dot(at(ENG_X + heat_side(i) * 0.072, ENG_Y + 0.109, -0.45 + (if i < 2 { -0.10 } else { 0.10 })), 0.017) }
+    }
+    m.ink(BRASS)
+    m.heat_turn(lay_z(ENG_X, ENG_Y, -0.33), [pt(0.082, 0.0), pt(0.082, 0.040), pt(0.062, 0.070), pt(0.044, 0.075)], 16, 7, 0.0)
+    m.ink(IRON_HI)
+    m.hold(true)
+    m.heat_turn(lay_z(ENG_X, ENG_Y, 0.0), [pt(0.043, -0.27), pt(0.043, 0.520)], 8, 5, 0.0)
+    m.heat_turn(lay_z(ENG_X, ENG_Y, 0.0), [pt(0.043, 1.48), pt(0.043, 2.090)], 10, 6, 0.0)
+    m.hold(false)
+    m.ink(GOLD)
+    m.heat_turn(lay_z(ENG_X, ENG_Y, 2.090), [pt(0.043, -0.03), pt(0.058, -0.028), pt(0.058, 0.004), pt(0.040, 0.022), pt(0.0, 0.034)], 10, 6, 0.0)
+    m.fixed()
+}
+
+/// Valve gear: the eccentric runs in a box strap on the valve rod, worked against the piston.
+priv fn Model.engine_valve(mut m: Model, beat: f32) {
+    let x = -0.980f32
+    let _ = m.moving(.Bob { axis: v(0.0, 0.0, -1.0), rate: beat, amp: ENG_ECC })
+    m.ink(BRASS)
+    m.hold(true)
+    m.plate(west(x + 0.042, 0.0, 0.0), heat_slot(ENG_Z, ENG_Y, 0.370, 0.500, 0.090, m.steps(3)), [heat_slot(ENG_Z, ENG_Y, 0.292, 0.424, 0.055, m.steps(2))], 0.084, if m.near() { 0.008 } else { 0.0 })
+    m.ink(STEEL)
+    m.heat_turn(lay_z(x, ENG_Y, 0.0), [pt(0.026, ENG_Z + 0.18), pt(0.026, 0.62)], 6, 4, 0.0)
+    m.hold(false)
+    m.ink(BRASS)
+    m.heat_turn(lay_z(x, ENG_Y, ENG_Z + 0.18), [pt(0.062, 0.0), pt(0.062, 0.020), pt(0.040, 0.050), pt(0.040, 0.120), pt(0.026, 0.135)], 12, 5, 0.0)
+    if m.near() {
+        // Turnbuckle that sets the valve.
+        m.heat_turn(lay_z(x, ENG_Y, -0.58), [pt(0.026, -0.112), pt(0.046, -0.090), pt(0.046, 0.090), pt(0.026, 0.112)], 9, 5, 0.0)
+        m.ink(STEEL)
+        for i in 0..4 { let a = TAU * i.to_f32() / 4.0 + 0.4; m.heat_dot(bloodshot.Transform3D.align_y(v(x + 0.046 * cosf(a), ENG_Y + 0.046 * sinf(a), -0.58), v(cosf(a), sinf(a), 0.0)), 0.016) }
+    }
+    m.fixed()
+    // Steady for the rod.
+    m.ink(ENAMEL)
+    m.heat_beam(v(-0.735, 0.700, -0.16), v(-0.930, 0.950, -0.16), 0.070, 0.090, 0.010)
+    m.ink(BRASS)
+    m.heat_turn(lay_z(x, ENG_Y, -0.16), [pt(0.030, -0.052), pt(0.070, -0.052), pt(0.070, 0.052), pt(0.030, 0.052)], 14, 6, 0.0)
+}
+
+/// Lagged cylinder with its covers, valve chest, saddle and tail guide.
+priv fn Model.engine_cylinder(mut m: Model) {
+    let c = lay_z(ENG_X, ENG_Y, 0.0)
+    m.ink(heat_tone(LAGGING, 0.45))
+    if m.near() { m.heat_turn(c, [pt(0.368, 0.34), pt(0.368, 1.56)], 22, 12, 0.0) }
+    if m.near() {
+        for i in 0..13 {
+            let a = -0.50 + (PI + 1.00) * i.to_f32() / 12.0
+            let r = v(cosf(a), sinf(a), 0.0)
+            let o = v(ENG_X, ENG_Y, 0.0).add(r.mul(0.355))
+            m.ink(heat_tone(LAGGING, spread(7, i, 0.92, 1.45)))
+            m.heat_strap([o.add(v(0.0, 0.0, 0.372)), o.add(v(0.0, 0.0, 1.513))], [r, r], v(r.y, -r.x, 0.0), 0.126, 0.032)
+        }
+    } else { m.ink(heat_tone(LAGGING, 1.2)); m.heat_turn(c, [pt(0.388, 0.34), pt(0.388, 1.54)], 22, 12, 0.0) }
+    m.ink(BRASS)
+    for i in 0..3 {
+        let z = 0.480 + 0.465 * i.to_f32()
+        if m.near() { m.heat_turn(c, [pt(0.386, z - 0.028), pt(0.403, z - 0.022), pt(0.403, z + 0.022), pt(0.386, z + 0.028)], 24, 12, 0.0) } else { m.hold(true); m.heat_turn(c, [pt(0.400, z - 0.030), pt(0.400, z + 0.030)], 24, 12, 0.0); m.hold(false) }
+    }
+    // Flanges and covers: the near one is the engine's bright face.
+    m.ink(BLUED)
+    if m.near() {
+        m.heat_turn(c, [pt(0.10, 0.285), pt(0.436, 0.290), pt(0.436, 0.370), pt(0.38, 0.375)], 24, 12, 0.0)
+        m.heat_turn(c, [pt(0.38, 1.510), pt(0.436, 1.515), pt(0.436, 1.590), pt(0.330, 1.600)], 24, 12, 0.0)
+    } else {
+        m.heat_turn(c, [pt(0.10, 0.285), pt(0.436, 0.290), pt(0.436, 0.370)], 24, 12, 0.0)
+        m.heat_turn(c, [pt(0.436, 1.515), pt(0.436, 1.590), pt(0.330, 1.600)], 24, 12, 0.0)
+    }
+    m.ink(STEEL)
+    m.heat_turn(c, [pt(0.345, 1.600), pt(0.338, 1.628), pt(0.255, 1.638), pt(0.110, 1.682)], 26, 10, 0.0)
+    m.ink(BRASS)
+    m.heat_dots(lay_z(ENG_X, ENG_Y, 1.596), 0.390, 11, 0.030, true)
+    m.heat_turn(c, [pt(0.125, 1.672), pt(0.122, 1.708), pt(0.082, 1.722), pt(0.076, 1.792), pt(0.045, 1.800)], 16, 7, 0.0)
+    m.heat_turn(c, [pt(0.045, 0.160), pt(0.080, 0.165), pt(0.092, 0.250), pt(0.125, 0.288)], 14, 7, 0.0)
+    m.ink(STEEL)
+    m.heat_dots(lay_z(ENG_X, ENG_Y, 0.288).pitch(PI), 0.390, 10, 0.028, true)
+    // Saddle.
+    m.ink(ENAMEL)
+    m.heat_cast(at(ENG_X, 0.700, 0.94), 0.56, 0.150, 0.86, 0.020)
+    // Valve chest on the left flank.
+    let x = -0.980f32
+    m.ink(BLUED)
+    m.heat_cast(at(x + 0.02, ENG_Y, 0.96), 0.330, 0.330, 0.780, 0.022)
+    m.box_at(at(-0.79, ENG_Y, 0.96), 0.12, 0.240, 0.560, 0.0)
+    m.ink(ENAMEL)
+    m.heat_cast(at(x + 0.02, ENG_Y + 0.178, 0.96), 0.350, 0.030, 0.800, 0.010)
+    if m.near() {
+        m.ink(BRASS)
+        for i in 0..2 {
+            m.heat_row(v(x + 0.02 + heat_side(i) * 0.145, ENG_Y + 0.193, 0.60), v(x + 0.02 + heat_side(i) * 0.145, ENG_Y + 0.193, 1.32), v(0.0, 1.0, 0.0), 4, 0.025)
+        }
+        m.box_at(at(x + 0.02, ENG_Y + 0.196, 0.96), 0.13, 0.010, 0.26, 0.0)
+        // Sight-feed lubricator.
+        m.heat_turn(at(x + 0.02, ENG_Y + 0.193, 0.68), [pt(0.042, 0.0), pt(0.030, 0.012), pt(0.030, 0.035), pt(0.048, 0.045), pt(0.048, 0.060)], 12, 5, 0.0)
+        m.ink(SEAGLASS)
+        m.heat_turn(at(x + 0.02, ENG_Y + 0.253, 0.68), [pt(0.042, 0.0), pt(0.042, 0.080)], 12, 5, 0.0)
+        m.ink(BRASS)
+        m.heat_turn(at(x + 0.02, ENG_Y + 0.333, 0.68), [pt(0.050, 0.0), pt(0.050, 0.014), pt(0.020, 0.030), pt(0.0, 0.050)], 12, 5, 0.0)
+    }
+    m.ink(BRASS)
+    m.heat_turn(lay_z(x, ENG_Y, 0.575), [pt(0.026, -0.100), pt(0.050, -0.095), pt(0.058, -0.035), pt(0.085, -0.028), pt(0.085, 0.0)], 14, 6, 0.0)
+    m.ink(ENAMEL)
+    for i in 0..2 { m.beam(v(-0.74, 0.60, 0.70 + 0.52 * i.to_f32()), v(-0.98, 0.885, 0.70 + 0.52 * i.to_f32()), 0.060, 0.080, 0.0) }
+}
+
+/// Flyball governor at the shaft's end, turned by bevel wheels at twice the engine's speed.
+priv fn Model.engine_governor(mut m: Model, rate: f32) {
+    let x = -1.200f32
+    let back = ENG_Z - 0.300
+    m.ink(ENAMEL)
+    if m.near() { m.heat_turn(at(x, 0.0, back), [pt(0.125, 0.155), pt(0.115, 0.205), pt(0.058, 0.260), pt(0.046, 1.450), pt(0.0, 1.475)], 9, 5, 0.0) } else { m.hold(true); m.heat_turn(at(x, 0.0, back), [pt(0.070, 0.155), pt(0.050, 1.450), pt(0.0, 1.475)], 9, 5, 0.0); m.hold(false) }
+    m.ink(BRASS)
+    m.heat_beam(v(x, 1.395, back), v(x, 1.395, ENG_Z - 0.02), 0.046, 0.060, 0.010)
+    m.heat_turn(at(x, 1.340, ENG_Z), [pt(0.018, 0.0), pt(0.048, 0.0), pt(0.048, 0.110), pt(0.018, 0.112)], 14, 6, 0.0)
+    if m.near() { m.heat_turn(at(x, 0.76, back), [pt(0.050, 0.0), pt(0.064, 0.008), pt(0.064, 0.032), pt(0.050, 0.040)], 14, 6, 0.0) }
+    m.spin(x, 0.0, ENG_Z, v(0.0, 1.0, 0.0), -rate)
+    m.ink(GOLD)
+    m.heat_bevel(at(x, ENG_Y, ENG_Z), 0.065, 0.130, 8, PI / 8.0)
+    m.ink(STEEL)
+    m.hold(true)
+    m.heat_turn(at(x, 0.0, ENG_Z), [pt(0.018, 1.10), pt(0.018, 1.93)], 5, 3, 0.0)
+    m.hold(false)
+    m.ink(BRASS)
+    m.heat_turn(at(x, 1.860, ENG_Z), [pt(0.026, 0.0), pt(0.054, 0.012), pt(0.050, 0.044), pt(0.018, 0.064), pt(0.034, 0.104), pt(0.0, 0.145)], 10, 5, 0.0)
+    m.heat_turn(at(x, 1.500, ENG_Z), [pt(0.018, 0.0), pt(0.048, 0.0), pt(0.048, 0.018), pt(0.032, 0.026), pt(0.032, 0.050), pt(0.048, 0.058), pt(0.048, 0.074), pt(0.018, 0.076)], 9, 5, 0.0)
+    m.hold(true)
+    for i in 0..2 {
+        let s = heat_side(i)
+        m.ink(STEEL)
+        m.beam(v(x + s * 0.038, 1.885, ENG_Z), v(x + s * 0.156, 1.655, ENG_Z), 0.018, 0.018, 0.0)
+        m.beam(v(x + s * 0.038, 1.535, ENG_Z), v(x + s * 0.118, 1.725, ENG_Z), 0.014, 0.014, 0.0)
+        m.ink(BRASS)
+        m.heat_ball(at(x + s * 0.158, 1.630, ENG_Z), 0.070, 9, 6)
+    }
+    m.hold(false)
+    m.fixed()
+}
+
+/// Two-pole dynamo with copper field coils, belt-driven from the flywheel, and its little switch desk.
+priv fn Model.engine_dynamo(mut m: Model, rate: f32) {
+    let y = ENG_DYN_Y
+    let z = ENG_DYN_Z
+    // Belt.
+    let dz = z - ENG_Z
+    let dy = y - ENG_Y
+    let big = 1.010f32
+    let small = 0.206f32
+    let gap = std.f32.sqrt(dz * dz + dy * dy)
+    let phi = std.f32.atan2(dy, dz)
+    let q = (big - small) / gap
+    let beta = std.f32.atan2(std.f32.sqrt(1.0 - q * q), q)
+    let path: Vec<bloodshot.V3> = []
+    let outs: Vec<bloodshot.V3> = []
+    let na: u64 = if m.near() { 20 } else { 13 }
+    let nb: u64 = if m.near() { 7 } else { 4 }
+    for i in 0..(na + 1) {
+        let a = phi + beta + (TAU - 2.0 * beta) * i.to_f32() / na.to_f32()
+        let d = v(0.0, sinf(a), cosf(a))
+        path.push(v(ENG_WHEEL, ENG_Y, ENG_Z).add(d.mul(big)))
+        outs.push(d)
+    }
+    for i in 0..(nb + 1) {
+        let a = phi - beta + 2.0 * beta * i.to_f32() / nb.to_f32()
+        let d = v(0.0, sinf(a), cosf(a))
+        path.push(v(ENG_WHEEL, y, z).add(d.mul(small)))
+        outs.push(d)
+    }
+    path.push(path[0])
+    outs.push(outs[0])
+    m.ink(HEAT_BELT)
+    m.heat_strap(path, outs, v(1.0, 0.0, 0.0), 0.125, 0.012)
+    // Bed rails, pole pieces, coils, keeper.
+    m.ink(GUN)
+    m.box_at(at(1.060, 0.190, z), 0.66, 0.070, 0.84, 0.0)
+    for i in 0..2 {
+        let s = heat_side(i)
+        m.ink(heat_tone(NAVY, 1.25))
+        let pole: Vec<bloodshot.Point2> = []
+        let n: u64 = if m.near() { 6 } else { 3 }
+        if i == 1 {
+            pole.push(p2(z + 0.070, 0.220)); pole.push(p2(z + 0.400, 0.220)); pole.push(p2(z + 0.400, 0.860)); pole.push(p2(z + 0.070, 0.860))
+            for k in 0..(n + 1) { let a = 1.23 - 2.46 * k.to_f32() / n.to_f32(); pole.push(p2(z + 0.208 * cosf(a), y + 0.208 * sinf(a))) }
+        } else {
+            pole.push(p2(z - 0.400, 0.220)); pole.push(p2(z - 0.070, 0.220))
+            for k in 0..(n + 1) { let a = PI + 1.23 - 2.46 * k.to_f32() / n.to_f32(); pole.push(p2(z + 0.208 * cosf(a), y + 0.208 * sinf(a))) }
+            pole.push(p2(z - 0.070, 0.860)); pole.push(p2(z - 0.400, 0.860))
+        }
+        m.plate(west(1.210, 0.0, 0.0), pole, NO_HOLES, 0.330, if m.near() { 0.012 } else { 0.0 })
+        let cz = z + s * 0.235
+        m.ink(COPPER)
+        if m.near() {
+            let turns_of: Vec<bloodshot.Profile3D> = []
+            for k in 0..4 { let h = 0.900 + 0.1175 * k.to_f32(); turns_of.push(pt(0.168, h)); turns_of.push(pt(0.191, h + 0.059)) }
+            turns_of.push(pt(0.168, 1.370))
+            m.heat_turn(at(1.045, 0.0, cz), turns_of, 14, 8, 0.0)
+        } else { m.heat_turn(at(1.045, 0.0, cz), [pt(0.185, 0.88), pt(0.185, 1.38)], 20, 8, 0.0) }
+        m.ink(BRASS)
+        m.hold(!m.near())
+        for k in (if m.near() { 0u64 } else { 1u64 })..2 { m.heat_turn(at(1.045, 0.860 + 0.510 * k.to_f32(), cz), [pt(0.206, 0.0), pt(0.206, 0.034), pt(0.0, 0.036)], 15, 7, 0.0) }
+        m.hold(false)
+    }
+    m.ink(BLUED)
+    m.hold(true)
+    m.heat_cast(at(1.045, 1.470, z), 0.165, 0.130, 0.660, 0.020)
+    m.hold(false)
+    m.ink(BRASS)
+    for i in 0..2 {
+        let p = at(1.045, 1.535, z + heat_side(i) * 0.235)
+        m.heat_turn(p, [pt(0.066, 0.0), pt(0.064, 0.020), pt(0.038, 0.030), pt(0.034, 0.074), pt(0.0, 0.082)], 8, 5, 0.0)
+        if m.near() { m.heat_dots(p.compose(at(0.0, 0.018, 0.0)), 0.052, 4, 0.012, true) }
+    }
+    if m.near() {
+        m.box_at(at(1.045, 1.539, z), 0.09, 0.010, 0.20, 0.0)
+        for i in 0..2 {
+            let s = heat_side(i)
+            m.box_at(at(1.045, 0.42, z + s * 0.402), 0.18, 0.13, 0.008, 0.0)
+            for k in 0..4 { m.heat_dot(bloodshot.Transform3D.align_y(v(1.045 + heat_side(k) * 0.125, if k < 2 { 0.30 } else { 0.78 }, z + s * 0.400), v(0.0, 0.0, s)), 0.019) }
+        }
+        m.ink(RUBBER)
+        m.wire([v(1.045, 1.600, z + 0.235), v(1.090, 1.680, z + 0.300), v(1.200, 1.480, z + 0.410), v(1.225, 0.520, z + 0.580)], 0.016)
+        m.wire([v(1.045, 1.600, z - 0.235), v(1.150, 1.690, z - 0.180), v(1.310, 1.500, z), v(1.345, 1.150, z + 0.260), v(1.285, 0.800, z + 0.460), v(1.285, 0.520, z + 0.580)], 0.016)
+    }
+    // Bearings either side of the armature.
+    m.ink(ENAMEL)
+    for i in 0..(if m.near() { 2u64 } else { 0u64 }) {
+        let x = if i == 0 { 0.795f32 } else { 1.375f32 }
+        m.plate(west(x + 0.030, 0.0, 0.0), [p2(z - 0.150, 0.220), p2(z + 0.150, 0.220), p2(z + 0.075, y), p2(z + 0.045, y + 0.070), p2(z - 0.045, y + 0.070), p2(z - 0.075, y)], NO_HOLES, 0.060, if m.near() { 0.010 } else { 0.0 })
+        m.ink(BRASS)
+        if m.near() { m.heat_turn(at(x, y + 0.065, z), [pt(0.018, 0.0), pt(0.030, 0.020), pt(0.030, 0.050), pt(0.0, 0.060)], 10, 5, 0.0) }
+        m.ink(ENAMEL)
+    }
+    // Brush gear.
+    if m.near() {
+        m.ink(BRASS)
+        for i in 0..2 {
+            let s = heat_side(i)
+            m.box_at(at(1.280, y + 0.020, z + s * 0.125), 0.070, 0.050, 0.070, 0.0)
+            m.wire([v(1.280, y + 0.03, z + s * 0.155), v(1.300, y + 0.16, z + s * 0.20), v(1.250, 0.86, z + s * 0.235), v(1.190, 0.93, z + s * 0.235)], 0.014)
+        }
+    }
+    m.spin(0.0, y, z, v(1.0, 0.0, 0.0), rate)
+    let axle = lay_x(0.0, y, z)
+    m.ink(STEEL)
+    m.heat_turn(axle, [pt(0.0, 0.500), pt(0.030, 0.500), pt(0.030, 1.400), pt(0.0, 1.400)], 10, 5, 0.0)
+    m.ink(RED)
+    if m.near() { m.heat_turn(axle, [pt(0.0, 0.550), pt(0.120, 0.550), pt(0.150, 0.524), pt(0.200, 0.526), pt(0.200, 0.714), pt(0.0, 0.716)], 15, 8, 0.0) } else { m.hold(true); m.heat_turn(axle, [pt(0.0, 0.530), pt(0.198, 0.530), pt(0.198, 0.712)], 15, 8, 0.0); m.hold(false) }
+    m.ink(BRASS)
+    if m.near() { for i in 0..5 { let a = TAU * i.to_f32() / 5.0; m.heat_dot(bloodshot.Transform3D.align_y(v(0.549, y + 0.085 * sinf(a), z + 0.085 * cosf(a)), v(-1.0, 0.0, 0.0)), 0.022) } }
+    m.heat_turn(axle, [pt(0.0, 0.505), pt(0.045, 0.505), pt(0.052, 0.552)], 12, 5, 0.0)
+    m.ink(COPPER)
+    m.heat_turn(axle, [pt(0.030, 0.850), pt(0.150, 0.860), pt(0.190, 0.885), pt(0.190, 1.200), pt(0.150, 1.222), pt(0.030, 1.226)], 13, 7, 0.0)
+    m.ink(BLACK)
+    if m.near() {
+        for i in 0..8 { let a = TAU * i.to_f32() / 8.0; let d = v(0.0, sinf(a), cosf(a)); m.box_at(bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: d, z: v(1.0, 0.0, 0.0).cross(d), origin: v(1.043, y, z).add(d.mul(0.189)) }, 0.312, 0.006, 0.030, 0.0) }
+    }
+    m.ink(BRASS)
+    m.heat_turn(axle, [pt(0.030, 1.236), pt(0.090, 1.238), pt(0.090, 1.322), pt(0.030, 1.326)], 13, 7, 0.0)
+    m.fixed()
+}
+
+/// Steam main from the south port, separator at the north port, copper exhaust.
+priv fn Model.engine_pipes(mut m: Model) {
+    m.port_flange(v(0.0, 0.200, 2.393), v(0.0, 0.0, 1.0))
+    m.port_flange(v(0.0, 0.200, -2.393), v(0.0, 0.0, -1.0))
+    let x = -0.960f32
+    m.ink(ENAMEL_LO)
+    m.hold(true)
+    m.heat_pipe([v(0.0, 0.200, 2.35), v(0.0, 0.200, 2.08), v(x, 0.200, 2.08), v(x, ENG_Y, 2.08), v(x, ENG_Y, 1.33)], 0.078, 0.17, 8, 2)
+    m.hold(false)
+    m.heat_flange(v(x, ENG_Y, 1.372), v(0.0, 0.0, 1.0), 0.080, BRASS)
+    if m.near() {
+        m.heat_flange(v(-0.46, 0.200, 2.08), v(1.0, 0.0, 0.0), 0.080, BRASS)
+        m.heat_flange(v(x, 0.58, 2.08), v(0.0, 1.0, 0.0), 0.080, BRASS)
+        m.ink(GUN)
+        m.box_at(at(-0.72, 0.150, 2.08), 0.06, 0.03, 0.20, 0.0)
+    }
+    // Stop valve.
+    m.ink(BRASS)
+    m.heat_turn(at(x, ENG_Y, 1.66), [pt(0.104, 0.0), pt(0.100, 0.070), pt(0.044, 0.110), pt(0.036, 0.222)], 14, 6, 0.0)
+    m.heat_wheel(at(x, ENG_Y + 0.225, 1.66), 0.125, RED)
+    // Exhaust.
+    m.ink(COPPER)
+    m.hold(true)
+    m.heat_pipe([v(-0.15, 0.560, 0.92), v(0.012, 0.560, 0.92), v(0.012, 0.560, 0.0), v(0.012, 1.850, 0.0)], 0.066, 0.13, 8, 2)
+    m.hold(false)
+    m.heat_flange(v(-0.055, 0.560, 0.92), v(1.0, 0.0, 0.0), 0.068, BRASS)
+    m.heat_flange(v(0.012, 0.92, 0.0), v(0.0, 1.0, 0.0), 0.068, BRASS)
+    let c = at(0.012, 0.0, 0.0)
+    m.ink(BRASS)
+    if m.near() { m.heat_turn(c, [pt(0.080, 1.766), pt(0.072, 1.800), pt(0.078, 1.865), pt(0.106, 1.922), pt(0.152, 1.960), pt(0.108, 1.946), pt(0.060, 1.850)], 16, 7, 0.0) } else { m.hold(true); m.heat_turn(c, [pt(0.070, 1.780), pt(0.155, 1.960), pt(0.060, 1.850)], 16, 7, 0.0); m.hold(false) }
+    m.ink(BLACK)
+    m.heat_turn(c, [pt(0.060, 1.840), pt(0.0, 1.835)], 10, 6, 0.0)
+    // Separator under the north port's main.
+    let s = at(0.0, 0.0, -2.080)
+    m.ink(ENAMEL)
+    if m.near() { m.heat_turn(s, [pt(0.190, 0.155), pt(0.184, 0.196), pt(0.160, 0.205), pt(0.160, 0.560), pt(0.130, 0.625), pt(0.0, 0.662)], 13, 7, 0.0) } else { m.heat_turn(s, [pt(0.165, 0.155), pt(0.160, 0.590), pt(0.0, 0.662)], 13, 7, 0.0) }
+    m.ink(BRASS)
+    m.heat_turn(s, [pt(0.046, 0.650), pt(0.034, 0.670), pt(0.034, 0.720), pt(0.0, 0.735)], 12, 5, 0.0)
+    m.ink(ENAMEL_LO)
+    m.heat_pipe([v(0.0, 0.200, -2.36), v(0.0, 0.200, -2.10)], 0.078, 0.1, 10, 1)
+    m.heat_pipe([v(-0.08, 0.470, -2.080), v(ENG_X, 0.470, -2.080), v(ENG_X, 0.470, -1.76)], 0.060, 0.12, 9, 3)
+    m.heat_flange(v(ENG_X, 0.470, -1.810), v(0.0, 0.0, -1.0), 0.062, BRASS)
+}
+
+/// What the engineer needs: teak duckboards, a brass rail round the wheel, and a slate switch desk.
+priv fn Model.engine_room(mut m: Model) {
+    let x = 0.310f32
+    if m.near() {
+        for i in 0..14 { m.ink(heat_tone(TEAK, spread(31, i, 0.95, 1.40))); m.box_at(at(x, 0.175, -0.085 + 0.1500 * i.to_f32()), 0.350, 0.028, 0.116, 0.0) }
+        // Rail.
+        m.ink(BRASS)
+        for i in 0..4 {
+            let z = -2.240 + 0.787 * i.to_f32()
+            m.heat_turn(at(1.345, 0.155, z), [pt(0.018, 0.0), pt(0.014, 0.480)], 5, 4, 0.0)
+            m.heat_dot(at(1.345, 0.628, z), 0.032)
+        }
+        m.wire([v(1.345, 0.620, -2.240), v(1.345, 0.620, 0.120)], 0.0125)
+        // Step up to the valve chest.
+        m.ink(heat_tone(TEAK, 1.2))
+        m.box_at(at(-1.235, 0.315, 0.96), 0.230, 0.034, 0.660, 0.0)
+        m.ink(heat_tone(TEAK, 0.75))
+        for i in 0..2 { m.box_at(at(-1.235, 0.230, 0.96 + heat_side(i) * 0.250), 0.200, 0.140, 0.040, 0.0) }
+    } else { m.ink(TEAK); m.box_at(at(x, 0.180, 0.895), 0.35, 0.05, 2.10, 0.0) }
+    // Oil drum with its tap and measuring can.
+    m.ink(COPPER)
+    m.heat_turn(at(1.120, 0.0, 0.420), [pt(0.165, 0.155), pt(0.165, 0.520), pt(0.140, 0.560), pt(0.0, 0.575)], 13, 7, 0.0)
+    if m.near() {
+        m.ink(BRASS)
+        m.heat_turn(at(1.120, 0.330, 0.420), [pt(0.164, 0.0), pt(0.180, 0.008), pt(0.180, 0.040), pt(0.164, 0.048)], 13, 7, 0.0)
+        m.heat_dot(at(1.120, 0.570, 0.420), 0.046)
+        m.bar(v(1.000, 0.285, 0.310), v(0.930, 0.285, 0.246), 0.017)
+        m.bar(v(0.944, 0.255, 0.258), v(0.944, 0.345, 0.258), 0.014)
+    }
+    // Desk: a cast wedge with a slate face tipped towards whoever reads it.
+    m.ink(ENAMEL)
+    m.plate(west(1.330, 0.0, 0.0), [p2(1.860, 0.150), p2(2.240, 0.150), p2(2.240, 0.300), p2(1.910, 0.560), p2(1.860, 0.560)], NO_HOLES, 0.900, if m.near() { 0.014 } else { 0.0 })
+    let f = bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, 0.7855, 0.6189), z: v(0.0, -0.6189, 0.7855), origin: v(0.880, 0.430, 2.075) }
+    m.ink(Ink { rgb: 0x30353C, rough: 95u8, kind: PAINT })
+    m.box_at(f.compose(at(0.0, 0.004, 0.0)), 0.820, 0.020, 0.350, 0.0)
+    m.heat_gauge(f.compose(at(-0.265, 0.030, 0.0)), 0.108, turns(19.0))
+    if !m.near() { return }
+    m.ink(BRASS)
+    for i in 0..4 { m.heat_dot(f.compose(at(heat_side(i) * 0.385, 0.014, if i < 2 { -0.150 } else { 0.150 })), 0.016) }
+    for i in 0..3 {
+        let q = f.compose(at(-0.045 + 0.125 * i.to_f32(), 0.014, 0.0))
+        m.ink(BRASS)
+        m.box_at(q.compose(at(0.0, 0.016, -0.090)), 0.050, 0.034, 0.030, 0.0)
+        m.box_at(q.compose(at(0.0, 0.016, 0.050)), 0.050, 0.034, 0.030, 0.0)
+        m.ink(COPPER)
+        m.box_at(q.compose(at(0.0, 0.034, -0.010)).pitch(if i == 1 { -0.55 } else { 0.0 }), 0.014, 0.024, 0.200, 0.0)
+        m.ink(RED)
+        m.box_at(q.compose(at(0.0, 0.034, -0.010)).pitch(if i == 1 { -0.55 } else { 0.0 }).compose(at(0.0, 0.0, 0.118)), 0.030, 0.034, 0.052, 0.0)
+    }
+    m.ink(BRASS)
+    m.heat_turn(f.compose(at(0.335, 0.012, 0.0)), [pt(0.046, 0.0), pt(0.044, 0.016), pt(0.034, 0.020)], 12, 5, 0.0)
+    m.ink(AMBER)
+    m.heat_dot(f.compose(at(0.335, 0.030, 0.0)), 0.036)
 }

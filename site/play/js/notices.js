@@ -5,6 +5,7 @@ export const Notices = Base => class extends Base {
   noticeMake() {
     this.notes = []; this.cards = []; this.alarms = new Map(); this.mute = new Set(); const a = this.alarmEl = el('div'); a.id = 'alarms'; $('hud').append(a);
   }
+  noticeReset() { this.notes = []; this.cards = []; for (const a of this.alarms.values()) a.e?.remove(); this.alarms.clear(); this.alarmEl.textContent = ''; this.mute.clear(); this.noteT = 0; }
   // title, one line under it, an icon, warn paints it red and lets it through, kind groups cards of one sort. `go` is what a click does.
   toast(t, s, item, warn, kind, go) { this.notes.push({ t, s, item, warn, kind, go }); if (!this.G.playing || warn) this.noticeTick(performance.now()); }
   covered() {

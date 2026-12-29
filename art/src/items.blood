@@ -17,7 +17,7 @@ pub fn sk_mix(a: Ink, b: Ink, t: f32) -> Ink {
     let r = a.r().to_f32() + (b.r().to_f32() - a.r().to_f32()) * k
     let g = a.g().to_f32() + (b.g().to_f32() - a.g().to_f32()) * k
     let l = a.b().to_f32() + (b.b().to_f32() - a.b().to_f32()) * k
-    Ink { rgb: ((r + 0.5).to_u32() << 16) | ((g + 0.5).to_u32() << 8) | (l + 0.5).to_u32(), ..a }
+    Ink { rgb: ((r + 0.5).to_u32() << 16) | ((g + 0.5).to_u32() << 8) | (l + 0.5).to_u32(), kind: a.class(), ..a }
 }
 pub fn sk_lit(a: Ink, t: f32) -> Ink { sk_mix(a, WHITE, t) }
 pub fn sk_dim(a: Ink, t: f32) -> Ink { sk_mix(a, BLACK, t) }
@@ -221,6 +221,7 @@ pub fn Model.sk_solid(mut m: Model, xf: bloodshot.Transform3D, cuts: [SkCut], lo
         let total = m.parts[k].mesh.positions.len()
         while m.parts[k].inks.len() < total { m.parts[k].inks.push(paint) }
         while m.parts[k].lanes.len() < total { m.parts[k].lanes.push(Lane {}) }
+        while m.parts[k].edges.len() < total { m.parts[k].edges.push(if i >= cuts.len { 1.0 } else { 0.0 }) }
     }
     m.pen = pen
 }
@@ -537,7 +538,7 @@ priv fn Model.it_heap(mut m: Model, a: Ink, alt: Ink, mix: f32, b: Ink, seam: In
         m.ink(if second { b } else { a })
         let big = i < 4
         let cuts = sk_shatter(if near { r[k] } else { r[k].mul(0.84) }, seed + k, if near { if big { faces } else { faces - 3 } } else { 5 })
-        let edge = if second { sk_lit(m.pen, 0.16) } else { seam }
+        let edge = if second { sk_lit(m.pen, 0.16) } else { sk_mix(a, seam, 0.55) }
         m.sk_solid(at(c[k].x, c[k].y, c[k].z).yaw(seed.to_f32() + 1.3 * k.to_f32()), cuts, SkLook {
             bevel: if near && k < 4 { 0.0036 } else { 0.0 }, alt: .Some(if second { sk_dim(b, 0.22) } else { alt }), mix, edge: .Some(edge), seed: seed + k
         })
@@ -737,11 +738,11 @@ priv fn Model.it_watch(mut m: Model, kind: u64) {
     let hands = if kind == 5 { BLUED } else if kind == 3 { BLACK } else if kind == 6 { GOLD } else { WHITE }
     // Case: caseback, coin-edged band, polished bezel, chapter ring, dial.
     m.ink(sk_dim(metal, 0.2))
-    m.sk_turn_lod(at(0.0, 0.0, 0.0), [pt(0.112, 0.0), pt(0.130, 0.014), pt(0.130, 0.048)], [pt(0.130, 0.0), pt(0.130, 0.048)], 24, 10)
+    m.sk_turn_lod(at(0.0, 0.0, 0.0), [pt(0.112, 0.0), pt(0.130, 0.014), pt(0.130, 0.048)], [pt(0.130, 0.0), pt(0.130, 0.048)], 20, 10)
     m.ink(if kind == 5 { sk_lit(STEEL, 0.3) } else { GOLD })
-    m.sk_turn_lod(at(0.0, 0.0, 0.0), [pt(0.130, 0.048), pt(0.137, 0.052), pt(0.134, 0.064), pt(0.124, 0.072), pt(0.112, 0.070), pt(0.108, 0.060)], [pt(0.130, 0.048), pt(0.122, 0.072), pt(0.108, 0.060)], 24, 10)
+    m.sk_turn_lod(at(0.0, 0.0, 0.0), [pt(0.130, 0.048), pt(0.137, 0.052), pt(0.134, 0.064), pt(0.124, 0.072), pt(0.112, 0.070), pt(0.108, 0.060)], [pt(0.130, 0.048), pt(0.122, 0.072), pt(0.108, 0.060)], 20, 10)
     m.ink(face)
-    m.sk_turn(at(0.0, 0.0, 0.0), [pt(0.108, 0.060), pt(0.0, 0.060)], 24, 10)
+    m.sk_turn(at(0.0, 0.0, 0.0), [pt(0.108, 0.060), pt(0.0, 0.060)], 20, 10)
     if near {
         // Lugs and coin edge.
         m.ink(metal)
@@ -886,10 +887,7 @@ pub fn item(mut m: Model, id: str) {
             m.it_heap(ink(0xBF6440, 0u8, 212u8), ink(0xD07A55, 0u8, 212u8), 0.4, ink(0xCC7650, 0u8, 212u8), ink(0xD8906C, 0u8, 212u8), 53, 11)
             m.ink(ink(0xF0C7A2, 0u8, 205u8))
             let grains = [v(-0.080, 0.118, 0.040), v(-0.040, 0.126, 0.050), v(-0.100, 0.082, 0.062), v(-0.058, 0.088, 0.086), v(0.060, 0.106, 0.052), v(0.092, 0.080, 0.080), v(0.016, 0.154, 0.022), v(0.048, 0.108, -0.046), v(-0.020, 0.150, -0.022)]
-            for i in 0..(if near { 7u64 } else { 1u64 }) {
-                if near { m.sk_ball(at(grains[i].x, grains[i].y, grains[i].z), 0.018, 0.016, -0.7, 7, 0) }
-                else { m.sk_solid(at(grains[i * 6].x, grains[i * 6].y - 0.01, grains[i * 6].z), sk_shatter(v(0.03, 0.03, 0.03), 4 + i, 5), SkLook {}) }
-            }
+            for i in 0..7 { m.sk_ball(at(grains[i].x, grains[i].y, grains[i].z), 0.018, 0.016, -0.7, 7, 0) }
         }
         "rutile" => {
             // Needles crossing in a dull matrix.
@@ -910,7 +908,7 @@ pub fn item(mut m: Model, id: str) {
             m.ink(hot)
             // Cubes of pitchblende glow where the rock has split.
             let c = [(v(0.004, 0.150, 0.026), 0.034f32), (v(-0.070, 0.108, 0.076), 0.032f32), (v(0.078, 0.092, 0.092), 0.028f32), (v(-0.028, 0.142, 0.048), 0.022f32), (v(0.092, 0.090, -0.050), 0.026f32), (v(-0.104, 0.080, 0.050), 0.018f32), (v(0.044, 0.108, 0.078), 0.018f32)]
-            for i in 0..(if near { 6u64 } else { 2u64 }) { let (p, s) = c[i]; m.sk_slab(at(p.x, p.y, p.z).yaw(0.5 + i.to_f32()).pitch(0.6), s, s, s, if near { 0.004 } else { 0.0 }) }
+            for i in 0..(if near { 5u64 } else { 1u64 }) { let (p, w) = c[i]; let s = if near { w } else { 0.052 }; m.sk_slab(at(p.x, p.y, p.z).yaw(0.5 + i.to_f32()).pitch(0.6), s, s, s, if near { 0.004 } else { 0.0 }) }
         }
         "moonshard" => {
             let pale = Ink { rgb: 0xCBD9FF, rough: 48u8, glow: 130u8 }
@@ -923,8 +921,8 @@ pub fn item(mut m: Model, id: str) {
                 m.sk_solid(at(p.x, p.y, p.z).yaw(turn).pitch(lean), sk_shard(r * 0.86, h, 0.42, if near { 5 } else { 4 }, 15 + i), SkLook { alt: .Some(if i % 2 == 0 { blue } else { pale }), mix: 0.45, seed: i })
             }
             let rock = ink(0x81838E, 0u8, 208u8)
-            for i in 0..(if near { 6u64 } else { 3u64 }) {
-                let a = TAU * i.to_f32() / (if near { 6.0 } else { 3.0 }) + 0.4
+            for i in 0..(if near { 6u64 } else { 2u64 }) {
+                let a = TAU * i.to_f32() / (if near { 6.0 } else { 2.6 }) + 0.4
                 m.ink(if i % 2 == 0 { rock } else { ink(0x5F616C, 0u8, 208u8) })
                 m.sk_solid(at(0.076 * cosf(a), 0.018, 0.070 * sinf(a)), sk_shatter(v(0.052, 0.034, 0.046), 90 + i, if near { 8 } else { 4 }), SkLook { bevel: if near { 0.004 } else { 0.0 }, edge: .Some(ink(0xA8AAB6, 0u8, 208u8)) })
             }
@@ -1078,8 +1076,8 @@ pub fn item(mut m: Model, id: str) {
                 m.sk_solid(xf, c, SkLook { bevel: if near { 0.008 } else { 0.0 }, alt: .Some(cutf), mix: 0.48, edge: .Some(ink(0xF3C6D8, 50u8, 100u8)), seed: 2 + i })
                 if near {
                     // Saw lines across the top.
-                    m.ink(ink(0xF7DCE7, 50u8, 100u8))
-                    for k in 0..3 { m.sk_tile(xf.compose(at(0.0, 0.5 * s.y + 0.001, 0.2 * s.z * (k.to_f32() - 1.0))), s.x * 0.56, 0.0022, 0.005) }
+                    m.ink(ink(0xF9E6EE, 50u8, 100u8))
+                    for k in 0..2 { m.sk_tile(xf.compose(at(0.0, 0.5 * s.y + 0.001, 0.26 * s.z * (k.to_f32() - 0.5))), s.x * 0.50, 0.0016, 0.004) }
                 }
             }
         }
@@ -1088,7 +1086,7 @@ pub fn item(mut m: Model, id: str) {
             m.sk_wheel(at(0.0, 0.004, 0.0), SkWheel { r: 0.140, h: 0.046, teeth: if near { 12 } else { 8 }, spokes: if near { 5 } else { 0 }, hub: 0.34, rim: 0.80, deep: 0.17 })
             if near {
                 m.ink(GOLD)
-                m.sk_turn(at(0.0, 0.0495, 0.0), [pt(0.108, 0.0), pt(0.105, 0.004), pt(0.097, 0.004)], 20, 0)
+                m.sk_turn(at(0.0, 0.0495, 0.0), [pt(0.108, 0.0), pt(0.105, 0.004), pt(0.097, 0.004)], 15, 0)
                 m.ink(BRASS_LO)
                 m.sk_turn(at(0.0, 0.046, 0.0), [pt(0.046, 0.0), pt(0.046, 0.020), pt(0.040, 0.026), pt(0.026, 0.026), pt(0.022, 0.020), pt(0.022, 0.004)], 14, 0)
                 m.ink(STEEL)
@@ -1105,12 +1103,12 @@ pub fn item(mut m: Model, id: str) {
             for i in 0..2 {
                 let y: f32 = if i == 0 { 0.0 } else { 0.196 }
                 m.ink(wood)
-                m.sk_turn_lod(q.compose(at(0.0, y, 0.0)), [pt(0.0, 0.0), pt(0.080, 0.0), pt(0.090, 0.006), pt(0.090, 0.020), pt(0.080, 0.026), pt(0.030, 0.026)], [pt(0.0, 0.0), pt(0.090, 0.0), pt(0.090, 0.026), pt(0.060, 0.026)], 16, 8)
+                m.sk_turn_lod(q.compose(at(0.0, y, 0.0)), [pt(0.0, 0.0), pt(0.080, 0.0), pt(0.090, 0.006), pt(0.090, 0.020), pt(0.080, 0.026), pt(0.030, 0.026)], [pt(0.0, 0.0), pt(0.090, 0.0), pt(0.090, 0.026), pt(0.060, 0.026)], 14, 8)
             }
             m.ink(wire)
             if near {
                 let path: Vec<bloodshot.Profile3D> = []
-                for i in 0..8 { let y = 0.026 + 0.0213 * i.to_f32(); path.push(pt(0.060, y)); path.push(pt(0.0700, y + 0.0055)); path.push(pt(0.0700, y + 0.0155)) }
+                for i in 0..7 { let y = 0.026 + 0.0243 * i.to_f32(); path.push(pt(0.060, y)); path.push(pt(0.0700, y + 0.0062)); path.push(pt(0.0700, y + 0.0178)) }
                 path.push(pt(0.060, 0.196))
                 m.add(bloodshot.Mesh3D.lathe_profile(path, bloodshot.LatheOptions { segments: 12u32, crease_deg: 80.0 }), q)
                 m.sk_tube(sk_flow([sk_k(0.052, 0.040, 0.066, 0.0062), sk_k(0.070, 0.012, 0.096, 0.0062), sk_k(0.108, 0.010, 0.106, 0.0062), sk_k(0.124, 0.016, 0.078, 0.0062), sk_k(0.112, 0.030, 0.062, 0.0056)], 4), 5)
@@ -1215,7 +1213,7 @@ pub fn item(mut m: Model, id: str) {
             m.it_can(0.070, 0.022, 0.050, 0.021, 0.064, ink(0x2A2D33, 20u8, 90u8), GOLD)
             m.it_can(0.070, 0.022, 0.000, 0.021, 0.064, ink(0x2A2D33, 20u8, 90u8), GOLD)
             m.ink(TEAL)
-            for i in 0..(if near { 4u64 } else { 1u64 }) { m.sk_crate(if near { -0.092 + 0.029 * i.to_f32() } else { -0.048 }, 0.022, -0.074, if near { 0.018 } else { 0.10 }, 0.014, 0.018, 0.003) }
+            for i in 0..(if near { 4u64 } else { 1u64 }) { if near { m.sk_crate(-0.092 + 0.029 * i.to_f32(), 0.022, -0.074, 0.018, 0.014, 0.018, 0.003) } else { m.sk_tile(at(-0.048, 0.024, -0.074), 0.10, 0.0, 0.020) } }
             if near {
                 m.ink(BRASS)
                 for i in 0..4 {
@@ -1312,7 +1310,7 @@ pub fn item(mut m: Model, id: str) {
                 if near { m.sk_crate(s, 0.0, 0.0, w * 0.9, 0.024, 0.202, 0.0); m.sk_crate(0.0, 0.0, s, 0.202, 0.024, w * 0.9, 0.0) }
             }
             m.ink(BRASS)
-            m.sk_wheel(at(0.0, 0.092, 0.0), SkWheel { r: 0.092, h: 0.030, teeth: if near { 10 } else { 5 }, spokes: if near { 4 } else { 0 }, hub: 0.32 })
+            m.sk_wheel(at(0.0, 0.092, 0.0), SkWheel { r: 0.092, h: 0.030, teeth: if near { 9 } else { 4 }, spokes: if near { 4 } else { 0 }, hub: 0.32 })
             if near {
                 m.ink(RED)
                 for i in 0..4 { let q = o.yaw(PI * 0.5 * i.to_f32()); m.sk_bar(q.point(v(-0.098, 0.030, 0.114)), q.point(v(0.098, 0.170, 0.114)), 0.010, 0.012, 0.0) }
@@ -1585,11 +1583,11 @@ priv fn it_grand(mut m: Model, id: str) {
         "thruster" => {
             // Bell with cooling ribs, gimbal ring, enamel injector head.
             m.ink(COPPER)
-            m.sk_turn_lod(o, [pt(0.112, 0.004), pt(0.124, 0.0), pt(0.130, 0.006), pt(0.122, 0.030), pt(0.104, 0.062), pt(0.078, 0.092), pt(0.054, 0.112), pt(0.048, 0.126), pt(0.054, 0.138)], [pt(0.130, 0.0), pt(0.108, 0.060), pt(0.050, 0.124)], 16, 9)
+            m.sk_turn_lod(o, [pt(0.112, 0.004), pt(0.124, 0.0), pt(0.130, 0.006), pt(0.122, 0.030), pt(0.104, 0.062), pt(0.078, 0.092), pt(0.054, 0.112), pt(0.048, 0.126), pt(0.054, 0.138)], [pt(0.130, 0.0), pt(0.108, 0.060), pt(0.050, 0.124)], 14, 9)
             if near {
                 m.ink(ink(0xDD8D5C, 210u8, 80u8))
-                for i in 0..14 {
-                    let a = TAU * i.to_f32() / 14.0
+                for i in 0..12 {
+                    let a = TAU * i.to_f32() / 12.0
                     let c = cosf(a)
                     let s = sinf(a)
                     m.sk_bar(v(0.124 * c, 0.028, 0.124 * s), v(0.082 * c, 0.092, 0.082 * s), 0.006, 0.008, 0.0)
@@ -1612,7 +1610,7 @@ priv fn it_grand(mut m: Model, id: str) {
         "turbopump" => {
             // A snail: the volute grows as it turns, then leaves as a pipe.
             m.ink(ENAMEL)
-            let n = m.sk_n(13, 5)
+            let n = m.sk_n(11, 4)
             let path: Vec<SkKnot> = []
             for i in 0..(n + 1) {
                 let t = i.to_f32() / n.to_f32()
@@ -1632,26 +1630,26 @@ priv fn it_grand(mut m: Model, id: str) {
             m.ink(BLUED)
             m.sk_turn_lod(at(-0.014, 0.0, 0.0), [pt(0.052, 0.060), pt(0.052, 0.104), pt(0.044, 0.112), pt(0.044, 0.150), pt(0.036, 0.158), pt(0.0, 0.158)], [pt(0.052, 0.060), pt(0.044, 0.158)], 12, 6)
             m.ink(BRASS)
-            m.sk_wheel(at(-0.014, 0.170, 0.0), SkWheel { r: 0.080, h: 0.020, teeth: if near { 11 } else { 6 }, spokes: if near { 4 } else { 0 }, hub: 0.30 })
+            m.sk_wheel(at(-0.014, 0.170, 0.0), SkWheel { r: 0.080, h: 0.020, teeth: if near { 9 } else { 5 }, spokes: if near { 4 } else { 0 }, hub: 0.30 })
             if near {
                 m.ink(STEEL)
                 m.sk_turn(at(-0.014, 0.156, 0.0), [pt(0.016, 0.0), pt(0.016, 0.040), pt(0.010, 0.046), pt(0.0, 0.046)], 8, 0)
                 m.ink(COPPER)
-                for i in 0..3 { m.sk_turn(at(-0.014, 0.114 + 0.011 * i.to_f32(), 0.0), [pt(0.043, 0.0), pt(0.051, 0.0035), pt(0.043, 0.007)], 12, 0) }
+                for i in 0..3 { m.sk_turn(at(-0.014, 0.114 + 0.011 * i.to_f32(), 0.0), [pt(0.043, 0.0), pt(0.051, 0.0035), pt(0.043, 0.007)], 10, 0) }
             }
         }
         "astrolabe" => {
             // Limb, plate, pierced rete and a rule across it.
             m.ink(GOLD)
-            m.sk_turn_lod(o, [pt(0.130, 0.0), pt(0.138, 0.006), pt(0.138, 0.020), pt(0.130, 0.028), pt(0.108, 0.028), pt(0.104, 0.018)], [pt(0.138, 0.0), pt(0.134, 0.028), pt(0.102, 0.022)], 24, 11)
+            m.sk_turn_lod(o, [pt(0.130, 0.0), pt(0.138, 0.006), pt(0.138, 0.020), pt(0.130, 0.028), pt(0.108, 0.028), pt(0.104, 0.018)], [pt(0.138, 0.0), pt(0.134, 0.028), pt(0.102, 0.022)], 20, 11)
             m.ink(BLUED)
             m.sk_turn(o, [pt(0.106, 0.015), pt(0.0, 0.015)], 16, 8)
             if near {
                 m.ink(BRASS_LO)
                 for i in 0..18 { m.sk_tile(o.yaw(TAU * i.to_f32() / 18.0).compose(at(0.119, 0.028, 0.0)), if i % 6 == 0 { 0.018 } else { 0.010 }, 0.0015, 0.004) }
                 m.ink(GOLD)
-                m.sk_hoop(at(0.0, 0.024, 0.024), 0.066, 0.0058, 18, 0)
-                m.sk_hoop(at(0.0, 0.024, 0.0), 0.098, 0.0045, 22, 0)
+                m.sk_hoop(at(0.0, 0.024, 0.024), 0.066, 0.0058, 14, 0)
+                m.sk_hoop(at(0.0, 0.024, 0.0), 0.098, 0.0045, 18, 0)
                 m.sk_slab(at(0.0, 0.024, 0.0), 0.196, 0.008, 0.009, 0.0)
                 // Star pointers: little flames.
                 for i in 0..7 {

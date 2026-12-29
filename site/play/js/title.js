@@ -21,7 +21,7 @@ export async function titleMenu() {
   if (list.length) { const g = list[0], b = btn('', '', () => openGame(g.key), 'go cont'), p = el('i', 'pic'), w = el('span'); if (g.pic) p.style.backgroundImage = picture(g); else p.classList.add('none'); w.append(el('b', '', 'Continue'), el('span', '', `${g.meta?.name || 'Your works'}, ${clock((g.meta?.tick || 0) / 60)}`), el('small', '', story(g.meta) || onDay(g.at))); b.append(p, w); b.title = `Left ${onDay(g.at)}`; }
   btn('New game', '', () => list.length ? G.ui.show('seabed') : beginGame(), list.length ? '' : 'go'); if (list.length) btn('Load', `${list.length} saved`, page('saves')); btn('Walk around a finished works', '', demo);
   const f = el('div', 'foot'); for (const [t, k] of [['How to play', page('help')], ['Settings', page('settings')], ['Import a save', () => G.importSave()]]) { const b = el('button', '', t); b.type = 'button'; b.onclick = () => { G.snd.wake(); G.emit('ui', { what: 'click', name: t }); k(); }; f.append(b); } m.append(f);
-  const won = list.map(g => g.meta?.left).filter(Boolean).sort((a, b) => a - b)[0]; if (won) m.append(el('p', 'won', `Left on time: ${clock(won / 60)}`)); const tc = el('p', '', 'Best with a keyboard and a mouse.'); tc.id = 'touch'; m.append(tc);
+  const won = list.map(g => g.meta?.left).filter(Boolean).sort((a, b) => a - b)[0]; if (won) m.append(el('p', 'won', `Left on time: ${clock(won / 60)}`)); const tc = el('p', '', 'Best with a mouse. Touch works too.'); tc.id = 'touch'; m.append(tc);
   m.querySelector('.go')?.focus({ preventScroll: true, focusVisible: false }); behind(list).catch(e => { console.warn('no backdrop', e); });
 }
 
@@ -47,6 +47,6 @@ function pocket() {
     const film = el('figure', 'film'), v = el('video'), play = el('button', 'play'); Object.assign(v, { src: '../assets/trailer.mp4', poster: '../assets/trailer-poster.webp', preload: 'none', playsInline: true, controls: false }); play.type = 'button'; play.setAttribute('aria-label', 'Watch the film'); play.onclick = () => { play.remove(); v.controls = true; v.play(); }; film.append(v, play);
     const send = el('button', 'btn go', 'Send it to my computer'), any = el('button', '', 'Open it anyway'), foot = el('div', 'foot'); send.type = any.type = 'button'; const said = t => { send.textContent = t; setTimeout(() => { send.textContent = 'Send it to my computer'; }, 2200); };
     send.onclick = async () => { if (navigator.share) { try { await navigator.share({ title: 'Escapement', text: 'Build a clockwork factory and leave before the Moon lands.', url: home }); return; } catch (e) { if (e.name === 'AbortError') return; } } try { await navigator.clipboard.writeText(home); said('Link copied'); } catch { said(home.replace(/^https?:\/\//, '')); } };
-    any.onclick = () => { v.pause(); root.classList.remove('phone'); m.innerHTML = load; go(); }; foot.append(any); m.append(el('p', 'why', 'It needs a mouse, a keyboard and more room than this. It is free, and there is no account.'), film, send, foot);
+    any.onclick = () => { v.pause(); root.classList.remove('phone'); m.innerHTML = load; go(); }; foot.append(any); m.append(el('p', 'why', 'It is best with a mouse and a bigger screen than this. It is free, and there is no account.'), film, send, foot);
   });
 }

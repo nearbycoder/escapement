@@ -10,6 +10,7 @@
     node tools/checks/planner.mjs  # the planner's arithmetic, no browser needed
     node tools/checks/saves.mjs    # closed tabs, damage, a full disk, two tabs, files
     node tools/checks/title.mjs    # direct start, panels over the title, postcard, lost graphics, telephones
+    node tools/checks/rough.mjs    # a crashed tab, a full disk, a hidden tab, no network
     python3 tools/checks/imports.py  # every name a file uses is imported
 
 `OUT=folder/` keeps the pictures they take. `node tools/guide.mjs` takes the pictures in the guide again.

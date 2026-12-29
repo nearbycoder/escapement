@@ -21,9 +21,10 @@ let up = false, age = 0, acc = 0, seen = 0, slow = 0;
 // `rise` climbs here from wherever the camera is.
 export function stand(v, { gone = null, rise = false } = {}) {
   const r = G.r, e = r.eye, from = rise && !still() && e && Math.hypot(e[0] - v.eye[0], e[2] - v.eye[2]) < 150 ? towards([...e], e.map((q, i) => q + r.fwd[i] * 10), r.fov) : null; let k = from ? 0 : 1;
+  // In a narrow window the Moon goes up into the corner, clear of the words.
   up = G.bare = true; age = acc = seen = slow = 0; G.pose = (cam, dt, t) => {
     age += dt; try { acc += dt * 60; const n = Math.min(3, Math.floor(acc)); acc -= n; if (acc > 3) acc = 0; if (n) G.e.tick(n, 0, 0, 0); G.acc = acc % 1; if (t - seen > 250) { seen = t; G.e.events(); G.refresh(); } } catch { stepOff(); gone?.(); return; } G.simTime = ((G.simTime ?? 0) + dt) % 64; G.light = { sun: G.hud.sun, day: G.hud.tick / 25200 };
-    const s = still() ? 0 : Math.sin(age * .07), at = { ...v, eye: [v.eye[0] + s * 2.2, v.eye[1] + s * s * .5, v.eye[2]], yaw: v.yaw - s * .05 }, moon = moonAt(v.yaw + .085, .252, .17); if (k < 1) k = Math.min(1, k + dt / 2.6); const e = ease(k); setView(k < 1 ? blend(from, at, e) : at); G.r.moon = k < 1 ? moonMix(moon, e) : moon; cam.x = at.eye[0]; cam.y = at.eye[2] - 30; cam.dist = 48;
+    const s = still() ? 0 : Math.sin(age * .07), at = { ...v, eye: [v.eye[0] + s * 2.2, v.eye[1] + s * s * .5, v.eye[2]], yaw: v.yaw - s * .05 }, n = Math.min(1, Math.max(0, 2.7 - 2 * innerWidth / innerHeight)), moon = moonAt(v.yaw + .085 + n * .125, .252 + n * .12, .17 - n * .045); if (k < 1) k = Math.min(1, k + dt / 2.6); const e = ease(k); setView(k < 1 ? blend(from, at, e) : at); G.r.moon = k < 1 ? moonMix(moon, e) : moon; cam.x = at.eye[0]; cam.y = at.eye[2] - 30; cam.dist = 48;
     if (G.fps > 32) G.slowAt = 0; slow = age > 5 && G.fps < 21 ? slow + dt : 0; if (slow > 3 && gone) { stepOff(); gone(); }
   };
 }

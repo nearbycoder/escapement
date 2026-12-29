@@ -5,10 +5,10 @@ import { ASSETS } from './load.js';
 // {name} prints the key for an action, {#id} an item with its picture, {hold} the button that gathers.
 const TOPICS = [
   ['First steps', [
-    ['begin', 'What do I do first?', ['Walk to a dead kelp tree with {up} {left} {down} {right}. {hold} on it for driftwood, then on a boulder for stone.', 'The card at the top left always holds the next thing worth doing. The brass marker points at it.'], 'start begin move walk wood tree goal lost'],
-    ['gather', 'How do I gather and mine?', ['{hold} on a tree, a boulder, ore or a wreck, from close by. Ore never runs out: richer ground only digs faster.', 'Hands are slow on purpose. A {#119} on the ore patch is the first thing worth making.'], 'mine dig harvest chop rock ore wood stone hand'],
+    ['begin', 'What do I do first?', ['Walk to a dead kelp tree with {up} {left} {down} {right}. Hold a mouse button on it for driftwood, then on a boulder for stone.', 'The card at the top left always holds the next thing worth doing. The brass marker points at it.'], 'start begin move walk wood tree goal lost'],
+    ['gather', 'How do I gather and mine?', ['Hold a mouse button on a tree, a boulder, ore or a wreck. If it is out of reach the diver walks over first. Ore never runs out: richer ground only digs faster.', 'Hands are slow on purpose. A {#119} on the ore patch is the first thing worth making.'], 'mine dig harvest chop rock ore wood stone hand'],
     ['craft', 'How do I make things by hand?', ['Press {pack}. Click something under Craft by hand to make one, with Shift for five, with Ctrl for all you can.', 'Parts that are missing are made first, if you carry what they need. Plates are the exception: those come out of a furnace.'], 'craft make build recipe pack inventory'],
-    ['place', 'How do I put something down, and take it up again?', ['Click it in the pack or press its number, then click the ground. {turn} turns it, before or after. {pick} takes a copy of whatever is under the cursor into your hand.', '{undo} undoes. {hold} on a building takes it apart and gives everything back.'], 'build place rotate turn remove delete dismantle undo wrong hotbar'],
+    ['place', 'How do I put something down, and take it up again?', ['Click it in the pack or press its number, then click the ground. {turn} turns it, before or after. {pick} takes a copy of whatever is under the cursor into your hand.', '{hold} on a building takes it apart and gives everything back. {move} lifts one with all it holds, to set down somewhere else. {undo} undoes any of it.'], 'build place rotate turn move lift remove delete dismantle undo wrong hotbar'],
     ['smelt', 'How do I get iron plates?', ['Put down a {#123}, click it, and give it nodules and something that burns: driftwood, then coal.', 'Better: point a {#119} at the furnace and it feeds itself.'], 'furnace smelt plate iron copper fuel coal burn'],
   ]],
   ['Belts and arms', [
@@ -19,9 +19,10 @@ const TOPICS = [
   ]],
   ['Machines', [
     ['lights', 'Why is this machine not working?', ['Look at its lamp. Green works, amber waits for parts, blue is full, orange is short of power, red needs you.', 'Point at it to see what it is missing. The ledger ({ledger}) lists every shortage in one place.'], 'lamp status idle not working stopped amber red missing broken'],
-    ['ratio', 'How many machines do I need?', ['Open one: it says what it makes and needs a minute at full speed. Divide what you want by what one makes.', 'When unsure, build one more of whatever is waiting. Nothing you build is wasted.'], 'ratio rate minute speed enough calculate amount'],
+    ['ratio', 'How many machines do I need?', ['Open one: it says what it makes and needs a minute at full speed. Divide what you want by what one makes.', 'Or let the planner ({planner}) do the sum: name a thing and how many a minute, and it lists every machine on the way.'], 'planner plan ratio rate minute speed enough calculate amount'],
     ['fill', 'What is the quick way to fill and empty machines?', ['Ctrl and click a machine: it gives you what is ready, or takes what it needs from your pack.', 'Shift and right click copies its settings. Shift and left click puts them on another.'], 'fill take empty ctrl shift copy settings recipe quick'],
     ['jewels', 'How do I make a machine faster?', ['Regulators run it past its limit, for power. Jewels sit in its settings: {#43} for speed, {#44} for thrift, {#45} for free output.', 'A {#147} beats time for every machine within four tiles.'], 'jewel regulator metronome speed overclock faster ruby module beacon'],
+    ['wind', 'Can I make time go faster?', ['Hold {wind}. The whole works runs up to four times faster on a stored spring, which holds a minute and winds itself again in five. Regulators teach it.', 'Once an Ark has left, the spring never runs out, and every ship after it makes the works a tenth faster for good.'], 'time fast forward speed overwind spring wait slow boring ship'],
   ]],
   ['Power', [
     ['steam', 'How do I make electricity?', ['A {#135} on the edge of a brine pool, a pipe to a {#139}, and a {#140} behind it. Burn coal in the boiler.', 'One pump serves a whole power station. One boiler feeds two engines.'], 'power electricity steam boiler engine pump water pipe generator'],
@@ -31,16 +32,17 @@ const TOPICS = [
   ]],
   ['Going further', [
     ['study', 'How does research work?', ['Press {tree} and choose. An {#134} reads dials: seven colours, one for each era. Bring them by belt, and let observatories pass them on through inserters.', 'You can line up several and they are studied in turn.'], 'research study dial observatory lab tree tech science era'],
-    ['ark', 'What is the Ark for?', ['Leaving. It is built in six stages on a {#150}. From the third era on, each stage finished opens the next ring of research.', 'Belts and arms can load the Cradle directly.'], 'ark rocket win end stage cradle launch goal'],
+    ['ark', 'What is the Ark for?', ['Leaving. It is built in six stages on a {#150}. From the third era on, each stage finished opens the next ring of research.', 'Belts and arms can load the Cradle directly. Once it has gone you may build another: each ship is heavier than the last.'], 'ark rocket win end stage cradle launch goal'],
     ['oil', 'What do I do with oil?', ['A {#122} on a black seep lifts crude. A {#130} splits it into naphtha and residue. Use both, or it fills up with one and stops.', 'Cracking turns spare residue into naphtha, and ends the problem.'], 'oil crude refinery naphtha residue seep pumpjack plastic chemical'],
     ['wrecks', 'What is inside the wrecks?', ['Parts, and a {#67}. Decode it from the pack and it offers three better ways to make something. Keep one.', 'The others go back in the pool for next time.'], 'wreck ship salvage core memory alternate recipe'],
     ['prints', 'Can I copy a part of my works?', ['After the Drafting Table: {copy} and drag a box, {paste} to put it down, {turn} to turn it. Missing pieces are left as ghosts that build themselves as you walk by with the parts.', '{prints} keeps them, and turns each into a line of text you can send to a friend.'], 'blueprint copy paste ghost share plan'],
     ['drones', 'How do couriers work?', ['Put {#118} in a {#117}. They carry from supply chests to demand chests within 28 tiles.', 'Tell a demand chest what it should hold, and stop thinking about it.'], 'drone courier port supply demand chest fly logistics'],
   ]],
   ['The game itself', [
-    ['lose', 'Can I lose?', ['No. The Moon takes its time, nothing attacks, nothing breaks and nothing decays. Taking things apart gives everything back.'], 'lose die enemy danger time limit fail moon fall'],
+    ['lose', 'Can I lose?', ['No. The Moon takes its time, nothing attacks, nothing breaks and nothing decays. Taking things apart gives everything back.', 'Hold {look} to look up at it.'], 'lose die enemy danger time limit fail moon fall'],
     ['saves', 'Where are my saves?', ['In this browser, on this computer. The works save themselves every minute and whenever you close the page, and keep three earlier copies ten minutes of play apart.', 'Clearing the browser’s data clears them too. Export to a file from the pause room to keep one safe or move it to another computer.'], 'save load export import file lost backup autosave copy'],
     ['away', 'Do the works run while I am gone?', ['While the page is open in another tab, yes. When you come back you are told what was made.', 'With the page closed they wait for you.'], 'background away hidden tab idle offline'],
+    ['touch', 'Can I play with my fingers?', ['Yes, on a tablet. Hold the ground and slide to walk, tap for a click, hold a tree or a rock to gather and hold a machine to lift it. Two fingers zoom.', 'Belts draw under a sliding finger. A mouse is still quicker.'], 'touch tablet finger phone ipad stylus tap'],
     ['keys', 'Can I change the keys?', ['Yes: Keys, in the pause room (Esc). Hints everywhere follow what you choose, and the letters are the ones printed on your keyboard.'], 'keys rebind remap keyboard azerty layout controls left hand'],
   ]],
 ];

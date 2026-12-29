@@ -139,6 +139,7 @@ export class Renderer {
     this.eye = e; this.right = v.x; this.up = v.y; this.fwd = v.z.map(q => -q); this.fov = F?.fov || c.fov; this.near = F ? .3 : Math.min(Math.max(1, c.dist * .12), Math.max(.3, e[1] * .3)); this.vp = mul(persp(this.fov, a, this.near, 900), v.m); this.aspect = a;
     // The ground in view. A camera that sees the horizon stops at what is worth drawing.
     const most = Math.max(110, c.dist * 1.9); let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const [nx, ny] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const p = this.pick(nx, ny), dx = p[0] - e[0], dz = p[1] - e[2], k = Math.min(1, most / (Math.hypot(dx, dz) + .01)), x = e[0] + dx * k, z = e[2] + dz * k; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, z); y1 = Math.max(y1, z); }
+    if (F) { x0 = Math.min(x0, e[0]); x1 = Math.max(x1, e[0]); y0 = Math.min(y0, e[2]); y1 = Math.max(y1, e[2]); } // looking up, what stands between here and the horizon still counts
     this.rect = [x0, y0, x1, y1]; return this.rect;
   }
   pick(nx, ny, h = 0) { const t = Math.tan(this.fov / 2); const d = [0, 1, 2].map(i => this.fwd[i] + this.right[i] * nx * t * this.aspect + this.up[i] * ny * t); const k = d[1] < -0.02 ? (h - this.eye[1]) / d[1] : 300; return [this.eye[0] + d[0] * k, this.eye[2] + d[2] * k]; }

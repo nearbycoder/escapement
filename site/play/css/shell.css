@@ -50,6 +50,21 @@
 @media (hover:none) and (pointer:coarse){#touch{display:block}}
 #load{background:#fffaf0f2;border:1px solid var(--line);border-radius:8px;padding:12px 16px;position:relative;overflow:hidden}
 #load b{position:absolute;left:0;bottom:0;height:4px;width:0;background:var(--steel);transition:width .2s}
+/* a telephone: the painting, the film, and the address to take home */
+.phone #art{background-image:url(../../assets/keyart-mobile.webp);background-position:center top}
+.phone #title{align-items:stretch}.phone #title::before{background:linear-gradient(#16243a66,#16243a00 30%,#16243a00 45%,#16243ad9);opacity:1}
+.phone #card{margin:0 auto;padding:max(26px,env(safe-area-inset-top)) 0 calc(18px + env(safe-area-inset-bottom));display:flex;flex-direction:column}
+.phone #card h1{font-size:clamp(44px,15vw,64px)}.phone #card .lead{font-size:18px;margin:2px 0 0}
+.phone #menu{flex:1;justify-content:flex-end;gap:12px;max-width:none}
+.phone .why{color:#fff8e8;font-size:16.5px;line-height:1.4;text-shadow:0 1px 10px #0e1722}
+.phone #menu .btn{justify-content:center;min-height:54px;font-size:19px}
+.phone #menu .foot{justify-content:center}.phone #menu .foot button{min-height:44px;font-size:16px;border:0;text-decoration:underline;text-underline-offset:4px;text-decoration-color:#fff8e877}
+.film{position:relative;margin:4px;aspect-ratio:16/9;border-radius:7px;overflow:hidden;background:#10161c;box-shadow:0 0 0 1px #6d4f1c,0 0 0 4px #d8b466,0 0 0 5px #7d5c20,0 8px 24px #0e172277}
+.film video{display:block;width:100%;height:100%;object-fit:cover}
+.film .play{position:absolute;inset:0;margin:auto;width:76px;height:76px;border-radius:50%;background:radial-gradient(circle at 34% 28%,#fff3cf,#dcb466 42%,#8f6a26);box-shadow:0 0 0 1px #6d4f1c,0 0 0 5px #fffaf0,0 0 0 6px #7d5c20,0 6px 18px #0e172299}
+.film .play::before{content:"";position:absolute;left:30px;top:24px;border:14px solid #0000;border-left:22px solid #1b3252;border-right:0}
+.film .play:active{transform:scale(.96)}
+@media (orientation:landscape){.phone #card{width:min(720px,calc(100vw - 40px))}.phone #menu{display:grid;grid-template-columns:1.2fr 1fr;gap:12px 20px;align-content:end}.phone .film{grid-row:1/4}}
 /* arriving from "Play": no second title, only the dark, the name and the spring being wound */
 .fresh #title{background:#10161c;align-items:center;justify-content:center;transition:opacity .9s,visibility 0s .9s}
 .fresh #art,.fresh #title::before,.fresh .lead{display:none}

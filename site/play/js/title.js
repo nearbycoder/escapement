@@ -38,4 +38,15 @@ async function behind(list) {
 export function wireTitle() {
   // Walk down into the works that were behind the title; cut to any others.
   G.on('begin', e => { G.still = false; G.begun = true; const same = shown && shown === (e.visit ? 'works' : G.slot); shown = null; if (same && !e.fresh) descend(); else stepOff(); });
+  if (matchMedia('(hover:none) and (pointer:coarse)').matches && !matchMedia('(any-pointer:fine)').matches && Math.min(screen.width, screen.height) < 700) return pocket();
+}
+// A telephone cannot play this, and would fetch four megabytes to find that out. It gets the film and a way to carry the address home.
+function pocket() {
+  return new Promise(go => {
+    const m = $('menu'), root = document.documentElement, load = m.innerHTML, home = new URL('..', location.href).href; root.classList.add('phone'); root.classList.remove('fresh'); m.textContent = '';
+    const film = el('figure', 'film'), v = el('video'), play = el('button', 'play'); Object.assign(v, { src: '../assets/trailer.mp4', poster: '../assets/trailer-poster.webp', preload: 'none', playsInline: true, controls: false }); play.type = 'button'; play.setAttribute('aria-label', 'Watch the film'); play.onclick = () => { play.remove(); v.controls = true; v.play(); }; film.append(v, play);
+    const send = el('button', 'btn go', 'Send it to my computer'), any = el('button', '', 'Open it anyway'), foot = el('div', 'foot'); send.type = any.type = 'button'; const said = t => { send.textContent = t; setTimeout(() => { send.textContent = 'Send it to my computer'; }, 2200); };
+    send.onclick = async () => { if (navigator.share) { try { await navigator.share({ title: 'Escapement', text: 'Build a clockwork factory and leave before the Moon lands.', url: home }); return; } catch (e) { if (e.name === 'AbortError') return; } } try { await navigator.clipboard.writeText(home); said('Link copied'); } catch { said(home.replace(/^https?:\/\//, '')); } };
+    any.onclick = () => { v.pause(); root.classList.remove('phone'); m.innerHTML = load; go(); }; foot.append(any); m.append(el('p', 'why', 'It needs a mouse, a keyboard and more room than this. It is free, and there is no account.'), film, send, foot);
+  });
 }

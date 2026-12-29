@@ -424,6 +424,8 @@ test "power that could be made is told apart from power used" {
     let _ = dbg((g.power_cap, g.power_rated, g.power_made))
     assert g.power_cap > 700.0 && g.power_cap < 901.0
     assert g.power_rated == night && night > 500.0
+    g.tick = 100
+    run(mut g, 130)
     // Trouble is found and placed: an arm with a load and no pole, a boiler with no coal.
     let c = add(mut g, b(CHEST_WOOD, 20, 24, 0))
     let _ = add(mut g, b(INS_BASIC, 21, 24, 1))

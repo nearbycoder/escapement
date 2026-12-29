@@ -110,6 +110,9 @@ pub fn step_belts(mut g: Game) {
     }
 }
 
+/// Ticks since a building was put down. The clock can be set back by a developer grant, so never assume it only runs on.
+@inline pub fn age_of(g: Game, i: u64) -> u64 { if g.tick > g.ents[i].born { g.tick - g.ents[i].born } else { 0 } }
+
 /// Turns counts into items a minute. Each belt and arm is looked at once a second, a sixtieth of them each tick.
 pub fn step_flow(mut g: Game) {
     let b = g.tick % 60
@@ -123,7 +126,7 @@ pub fn step_flow(mut g: Game) {
     let i = g.tick % 60
     while i < g.ents.len() {
         if g.ents[i].kind != 0 {
-            let age = std.num.clamp((g.tick - g.ents[i].born) / 60, 1, 10).to_f64()
+            let age = std.num.clamp(age_of(g, i) / 60, 1, 10).to_f64()
             g.ents[i].flow = g.ents[i].flow + (g.ents[i].cnt.to_f64() * 60.0 - g.ents[i].flow) / age
             g.ents[i].cnt = 0
         }

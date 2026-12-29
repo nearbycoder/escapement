@@ -42,7 +42,7 @@ void place(out vec3 p, out mat3 M){
 }`;
 const VS_MESH = HEAD + PLACE + `
 uniform mat4 uSunVP; uniform float uStill; flat out float vMove; out vec3 vP; out vec3 vN; out vec4 vCol; out vec4 vMat; out vec2 vUV; flat out vec4 vI; flat out vec2 vJ; out vec3 vS; out vec4 vO; out vec3 vON; flat out vec3 vX; flat out vec3 vY;
-void main(){ vec3 p; mat3 M; place(p,M); vec3 n=M*aN.xyz; vP=p; vMove=uStill<.5||uAnim!=0?1.:0.; vN=n; vCol=aCol; vMat=aMat; vUV=aUV; vI=uHero>0.?vec4(1.):iB; vJ=vec2(iC.y,iC.w); vX=M[0]; vY=M[1];
+void main(){ vec3 p; mat3 M; place(p,M); vec3 n=M*aN.xyz; vP=p; vMove=uStill<.5||uAnim!=0||iC.w>5.5||fract(iC.w)>.1?1.:0.; /* a quarter on the flag: this one is on the move */ vN=n; vCol=aCol; vMat=aMat; vUV=aUV; vI=uHero>0.?vec4(1.):iB; vJ=vec2(iC.y,iC.w); vX=M[0]; vY=M[1];
   vO=vec4(aPos*iC.z*uMini+vec3(iA.x*.37,iA.x*.11+iA.z*.23,iA.z*.41)*uStill,aPos.y); vON=aN.xyz; vS=(uSunVP*vec4(p+n*.03,1.)).xyz*.5+.5; gl_Position=uVP*vec4(p,1.); }`;
 const VS_SHADOW = HEAD + PLACE + `
 flat out float vF; void main(){ vec3 p; mat3 M; place(p,M); vF=iC.w; gl_Position=uVP*vec4(p,1.); }`;

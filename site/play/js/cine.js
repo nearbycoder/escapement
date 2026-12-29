@@ -2,7 +2,7 @@ import { $, el, fmt, clock } from './util.js';
 import { G } from './state.js';
 // ---- Films: moments when a shot has the camera. The interface steps aside, the works keep running.
 let reel = null; const said = {};
-function roll(name, shot) { if (reel) cut(); reel = { name, t: 0, ...shot }; G.cine = name; G.clear(); G.ui.closeAll(); G.keys.clear(); G.mine = false; document.body.classList.add('film'); const c = $('cine'); c.hidden = false; c.innerHTML = '<p class="say"></p>'; said.now = ''; G.emit('cine', { name, on: true }); reel.start?.(); }
+export function roll(name, shot) { if (reel) cut(); reel = { name, t: 0, ...shot }; G.cine = name; G.clear(); G.ui.closeAll(); G.keys.clear(); G.mine = false; document.body.classList.add('film'); const c = $('cine'); c.hidden = false; c.innerHTML = '<p class="say"></p>'; said.now = ''; G.emit('cine', { name, on: true }); reel.start?.(); }
 function cut() { const r = reel; if (!r) return; reel = null; G.cine = 0; document.body.classList.remove('film'); $('cine').hidden = true; r.end?.(); G.emit('cine', { name: r.name, on: false }); }
 function say(text) { if (text === said.now) return; said.now = text; const p = document.querySelector('#cine .say'); if (p) p.textContent = text; }
 export function skip() { reel?.skip?.(); }

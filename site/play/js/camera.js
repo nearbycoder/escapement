@@ -1,6 +1,6 @@
 import { pref } from './store.js';
 import { G, TPS } from './state.js';
-import { wireCine, cineFrame, skip } from './cine.js';
+import { wireCine, cineFrame, skip, roll } from './cine.js';
 // Where the picture is taken from. The walk, the wheel, a trip across the map, a glance at the Moon, a knock and a film
 // are each worked out on their own and added up once a frame, so none of them ever leaves a trace in another.
 export const ss = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -69,7 +69,7 @@ export function cameraFrame(dt, t) {
   } else { const a = t / 40000; cam.x = h.px + Math.sin(a) * 9; cam.y = h.py + Math.cos(a * .7) * 5; cam.dist = 30; cam.tilt = .8; cam.lift = 0; cam.fov = .5; }
   knocks(dt);
 }
-G.cam = { kick, rumble, glide, look, zoom, skip, settle, busy: () => !!(G.cine || L.p > 0 || T.on && !T.out && T.k < 1), looking: () => L.on };
+G.cam = { kick, rumble, glide, look, zoom, skip, settle, roll, busy: () => !!(G.cine || L.p > 0 || T.on && !T.out && T.k < 1), looking: () => L.on };
 export function wireCamera() {
   swaying(); G.on('setting', e => { if (e.key === 'shake') swaying(); }); calm.addEventListener?.('change', swaying); G.on('begin', settle);
   G.on('staged', () => rumble(.55, 1.6)); G.on('impact', e => { const m = G.me; if (e.near > .3) { kick((m?.x ?? 0) - e.x, (m?.z ?? 0) - e.y, .25 * e.near); rumble(.4 * e.near, .5); } }); G.on('felled', e => kick(G.me.x - e.x, G.me.z - e.y, .05));

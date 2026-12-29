@@ -1,491 +1,1944 @@
 /// Everything that rides a belt: about 0.26 wide, on y = 0, each with its own silhouette.
+///
+/// The first half is the sculpting bench (`sk_` / `Sk`) that items, world and ark share:
+/// plane-cut stones, tubes that follow curves, stamped plates, toothed wheels and paint.
+/// Near meshes are `detail` 2 and up; `detail` 1 is the far mesh and keeps only the shape.
 namespace bloodshot.escapement
 
-priv fn o(x: f32, y: f32, z: f32) -> bloodshot.Transform3D { at(x, y, z) }
+// ---------------------------------------------------------------- the bench
 
-/// Three nuggets in a heap.
-priv fn Model.heap(mut m: Model, a: Ink, b: Ink, seed: u64, rough: f32) {
-    m.ink(a)
-    m.rock(o(-0.045, 0.065, 0.02), v(0.095, 0.075, 0.09), seed, rough, 1u32)
-    m.ink(b)
-    m.rock(o(0.07, 0.05, 0.045), v(0.068, 0.055, 0.066), seed + 1, rough, 0u32)
-    m.ink(a)
-    m.rock(o(0.04, 0.052, -0.07), v(0.066, 0.058, 0.062), seed + 2, rough, 0u32)
+pub fn Model.sk_near(m: Model) -> bool { m.detail > 1 }
+/// A count for the near mesh, and for the far one. Films and icons get half as much again.
+pub fn Model.sk_n(m: Model, near: u64, far: u64) -> u64 { if m.detail > 2 { near + near / 2 } else if m.detail > 1 { near } else { far } }
+
+/// Colour part way between two inks; the finish stays that of the first.
+pub fn sk_mix(a: Ink, b: Ink, t: f32) -> Ink {
+    let k = std.f32.clamp(t, 0.0, 1.0)
+    let r = a.r().to_f32() + (b.r().to_f32() - a.r().to_f32()) * k
+    let g = a.g().to_f32() + (b.g().to_f32() - a.g().to_f32()) * k
+    let l = a.b().to_f32() + (b.b().to_f32() - a.b().to_f32()) * k
+    Ink { rgb: ((r + 0.5).to_u32() << 16) | ((g + 0.5).to_u32() << 8) | (l + 0.5).to_u32(), ..a }
 }
-/// Stack of two rolled plates, slightly askew.
-priv fn Model.sheets(mut m: Model, a: Ink, b: Ink) {
-    m.ink(b)
-    m.box_at(o(0.0, 0.022, 0.0).yaw(-0.12), 0.27, 0.044, 0.20, 0.012)
-    m.ink(a)
-    m.box_at(o(0.0, 0.066, 0.0).yaw(0.10), 0.27, 0.044, 0.20, 0.012)
+pub fn sk_lit(a: Ink, t: f32) -> Ink { sk_mix(a, WHITE, t) }
+pub fn sk_dim(a: Ink, t: f32) -> Ink { sk_mix(a, BLACK, t) }
+
+/// Repaint what was drawn into the current part since `from` (see `sk_mark`).
+pub fn Model.sk_mark(m: Model) -> u64 { m.parts[m.cur].mesh.positions.len() }
+pub fn Model.sk_paint(mut m: Model, from: u64, shade: (bloodshot.V3, bloodshot.V3) -> Ink) {
+    let k = m.cur
+    for i in from..m.parts[k].mesh.positions.len() {
+        let c = shade(m.parts[k].mesh.positions[i], m.parts[k].mesh.normals[i])
+        m.parts[k].inks[i] = c
+    }
 }
-/// Cast bar with sloped sides.
-priv fn Model.ingot(mut m: Model, a: Ink, xf: bloodshot.Transform3D, w: f32, d: f32, h: f32) {
-    m.ink(a)
+
+/// A point on a limb: where, and how thick.
+@derive(Copy)
+pub struct SkKnot { pub p: bloodshot.V3, pub r: f32 }
+pub fn sk_k(x: f32, y: f32, z: f32, r: f32) -> SkKnot { SkKnot { p: v(x, y, z), r } }
+
+/// Smooth curve through the knots, `per` steps to a span.
+pub fn sk_flow(knots: [SkKnot], per: u64) -> Vec<SkKnot> {
+    let out: Vec<SkKnot> = []
+    let last = knots.len - 1
+    for i in 0..last {
+        let a = knots[if i > 0 { i - 1 } else { 0 }]
+        let b = knots[i]
+        let c = knots[i + 1]
+        let d = knots[if i + 2 <= last { i + 2 } else { last }]
+        for j in 0..per {
+            let t = j.to_f32() / per.to_f32()
+            let t2 = t * t
+            let t3 = t2 * t
+            let wa = -0.5 * t3 + t2 - 0.5 * t
+            let wb = 1.5 * t3 - 2.5 * t2 + 1.0
+            let wc = -1.5 * t3 + 2.0 * t2 + 0.5 * t
+            let wd = 0.5 * t3 - 0.5 * t2
+            out.push(SkKnot { p: a.p.mul(wa).add(b.p.mul(wb)).add(c.p.mul(wc)).add(d.p.mul(wd)), r: b.r + (c.r - b.r) * t2 * (3.0 - 2.0 * t) })
+        }
+    }
+    out.push(knots[last])
+    out
+}
+
+/// Tube along a path. `lobes` ridges of height `amp` run along it and wind by `twist` a step;
+/// grooves are darker. With twice as many sides as lobes every other edge is a ridge.
+pub fn Model.sk_bark(mut m: Model, path: [SkKnot], sides: u64, amp: f32, lobes: f32, twist: f32, ends: Ink) {
     let q = bloodshot.Mesh3D {}
-    let lo = [v(-w, 0.0, -d), v(w, 0.0, -d), v(w, 0.0, d), v(-w, 0.0, d)]
-    let k: f32 = 0.74
-    let hi = [v(-w * 0.86, h, -d * k), v(w * 0.86, h, -d * k), v(w * 0.86, h, d * k), v(-w * 0.86, h, d * k)]
-    q.push_quad([hi[3], hi[2], hi[1], hi[0]], bloodshot.UV3D { u: 0.0, v: 0.0 }, bloodshot.UV3D { u: 1.0, v: 1.0 })
-    for i in 0..4 {
-        let j = (i + 1) % 4
-        q.push_quad([lo[j], lo[i], hi[i], hi[j]], bloodshot.UV3D { u: 0.0, v: 0.0 }, bloodshot.UV3D { u: 1.0, v: 1.0 })
+    let last = path.len - 1
+    let side = v(0.0, 0.0, 0.0)
+    for i in 0..path.len {
+        let d0 = if i > 0 { path[i].p.sub(path[i - 1].p).unit() } else { path[1].p.sub(path[0].p).unit() }
+        let d1 = if i < last { path[i + 1].p.sub(path[i].p).unit() } else { d0 }
+        let t = d0.add(d1).unit()
+        if i == 0 { side = t.cross(if std.f32.abs(t.y) > 0.9 { v(1.0, 0.0, 0.0) } else { v(0.0, 1.0, 0.0) }).unit() }
+        side = side.sub(t.mul(side.dot(t))).unit()
+        let up = t.cross(side)
+        for j in 0..(sides + 1) {
+            let b = (j % sides).to_f32() * TAU / sides.to_f32()
+            let a = b + twist * i.to_f32()
+            let d = side.mul(cosf(a)).add(up.mul(sinf(a)))
+            let g = 1.0 + amp * cosf(b * lobes)
+            let lean = d.mul(g).add(side.mul(-sinf(a)).add(up.mul(cosf(a))).mul(amp * lobes * 0.5 * sinf(b * lobes)))
+            q.vertex(path[i].p.add(d.mul(path[i].r * g)), lean.unit(), 0.0, 0.0)
+        }
+        if i > 0 {
+            let o = (i - 1) * (sides + 1)
+            for j in 0..sides {
+                oriented(mut q, o + j, o + j + 1, o + j + sides + 1)
+                oriented(mut q, o + j + 1, o + j + sides + 2, o + j + sides + 1)
+            }
+        }
+    }
+    let from = m.sk_mark()
+    m.add(q, bloodshot.Transform3D {})
+    if amp > 0.0 {
+        let k = m.cur
+        let pen = m.pen
+        for i in 0..path.len { for j in 0..(sides + 1) {
+            let b = (j % sides).to_f32() * TAU / sides.to_f32()
+            let t = 0.5 - 0.5 * cosf(b * lobes) + 0.5 * (chance(i * 7 + sides, j % sides) - 0.5)
+            m.parts[k].inks[from + i * (sides + 1) + j] = sk_mix(sk_mix(pen, WHITE, 0.10), BLACK, 0.42 * t)
+        } }
+    }
+    let caps = bloodshot.Mesh3D {}
+    for e in 0..2 {
+        let i = if e == 0 { 0 } else { last }
+        if path[i].r < 0.003 { continue }
+        let d = if e == 0 { path[0].p.sub(path[1].p).unit() } else { path[last].p.sub(path[last - 1].p).unit() }
+        let c = caps.positions.len()
+        caps.vertex(path[i].p.sub(d.mul(path[i].r * 0.12)), d, 0.0, 0.0)
+        for j in 0..sides { let p = q.positions[i * (sides + 1) + j]; caps.vertex(p, d, 0.0, 0.0) }
+        for j in 0..sides { oriented(mut caps, c, c + 1 + j, c + 1 + (j + 1) % sides) }
+    }
+    let keep = m.pen
+    m.ink(ends)
+    m.add(caps, bloodshot.Transform3D {})
+    m.ink(keep)
+}
+pub fn Model.sk_tube(mut m: Model, path: [SkKnot], sides: u64) { let c = m.pen; m.sk_bark(path, sides, 0.0, 1.0, 0.0, c) }
+/// Straight round bar.
+pub fn Model.sk_rod(mut m: Model, a: bloodshot.V3, b: bloodshot.V3, r: f32, sides: u64) { m.sk_tube([SkKnot { p: a, r }, SkKnot { p: b, r }], sides) }
+
+/// A half space to cut a solid with: outward direction and distance.
+@derive(Copy)
+pub struct SkCut { pub n: bloodshot.V3, pub d: f32 }
+pub fn sk_cut(x: f32, y: f32, z: f32, d: f32) -> SkCut { SkCut { n: v(x, y, z).unit(), d } }
+
+/// `alt` paints some faces at random, `edge` the chamfers.
+@derive(Copy)
+pub struct SkLook {
+    pub bevel: f32 = 0.0
+    pub alt: Option<Ink> = .None
+    pub mix: f32 = 0.0
+    pub edge: Option<Ink> = .None
+    pub seed: u64 = 1
+}
+
+/// The part of plane `i` that no other plane cuts away.
+priv fn sk_facet(cuts: [SkCut], i: u64, big: f32, eps: f32) -> Vec<bloodshot.V3> {
+    let c = cuts[i]
+    let t = c.n.cross(if std.f32.abs(c.n.y) < 0.9 { v(0.0, 1.0, 0.0) } else { v(1.0, 0.0, 0.0) }).unit()
+    let b = c.n.cross(t)
+    let o = c.n.mul(c.d)
+    let poly: Vec<bloodshot.V3> = [
+        o.add(t.mul(big)).add(b.mul(big)), o.sub(t.mul(big)).add(b.mul(big))
+        o.sub(t.mul(big)).sub(b.mul(big)), o.add(t.mul(big)).sub(b.mul(big))
+    ]
+    for j in 0..cuts.len {
+        if j == i { continue }
+        let k = cuts[j]
+        let next: Vec<bloodshot.V3> = []
+        let n = poly.len()
+        for a in 0..n {
+            let p = poly[a]
+            let q = poly[(a + 1) % n]
+            let dp = k.n.dot(p) - k.d
+            let dq = k.n.dot(q) - k.d
+            if dp <= 0.0 { next.push(p) }
+            if (dp < 0.0 && dq > 0.0) || (dp > 0.0 && dq < 0.0) { next.push(p.lerp(q, dp / (dp - dq))) }
+        }
+        poly = move next
+        if poly.len() < 3 { return poly }
+    }
+    let tidy: Vec<bloodshot.V3> = []
+    for a in 0..poly.len() {
+        let p = poly[a]
+        let q = poly[(a + 1) % poly.len()]
+        if p.distance(q) > eps { tidy.push(p) }
+    }
+    tidy
+}
+
+/// Convex solid cut out of space by planes, every edge chamfered and shaded soft.
+pub fn Model.sk_solid(mut m: Model, xf: bloodshot.Transform3D, cuts: [SkCut], look: SkLook) {
+    let far = 0.0f32
+    for c in cuts { far = maxf(far, std.f32.abs(c.d)) }
+    let eps = far * 2.0e-4
+    let all: Vec<SkCut> = []
+    for c in cuts { all.push(c) }
+    if look.bevel > 0.0 {
+        let faces: Vec<Vec<bloodshot.V3>> = []
+        for i in 0..cuts.len { faces.push(sk_facet(cuts, i, far * 9.0, eps)) }
+        for i in 0..cuts.len {
+            let n = faces[i].len()
+            for a in 0..n {
+                let p = faces[i][a]
+                let q = faces[i][(a + 1) % n]
+                let mid = p.add(q).mul(0.5)
+                for j in (i + 1)..cuts.len {
+                    if faces[j].len() < 3 || std.f32.abs(cuts[j].n.dot(p) - cuts[j].d) > eps || std.f32.abs(cuts[j].n.dot(q) - cuts[j].d) > eps { continue }
+                    if cuts[i].n.dot(cuts[j].n) > 0.96 { continue }
+                    let u = cuts[i].n.cross(q.sub(p)).unit()
+                    if u.dot(cuts[j].n) > 0.0 { u = u.mul(-1.0) }
+                    let w = cuts[i].n.add(cuts[j].n).unit()
+                    all.push(SkCut { n: w, d: w.dot(mid.add(u.mul(look.bevel))) })
+                }
+            }
+        }
+    }
+    let pen = m.pen
+    let k = m.cur
+    let place = bloodshot.Transform3D.compose(m.frame, xf)
+    for i in 0..all.len() {
+        let poly = sk_facet(all.view_of(), i, far * 9.0, eps * 0.5)
+        if poly.len() < 3 { continue }
+        let q = bloodshot.Mesh3D {}
+        for p in poly {
+            let n = all[i].n
+            if i >= cuts.len {
+                let s = v(0.0, 0.0, 0.0)
+                for c in cuts { if std.f32.abs(c.n.dot(p) - c.d) < eps { s = s.add(c.n) } }
+                if s.length() > 0.1 { n = s.unit() }
+            }
+            q.vertex(p, n, 0.0, 0.0)
+        }
+        for a in 1..(poly.len() - 1) { oriented(mut q, 0, a, a + 1) }
+        m.pen = pen
+        if i >= cuts.len { if look.edge is .Some(e) { m.pen = e } } else if look.alt is .Some(e) { if chance(look.seed * 31 + 7, i) < look.mix { m.pen = e } }
+        let paint = m.pen
+        m.parts[k].mesh.push_mesh(q, place)
+        let total = m.parts[k].mesh.positions.len()
+        while m.parts[k].inks.len() < total { m.parts[k].inks.push(paint) }
+        while m.parts[k].lanes.len() < total { m.parts[k].lanes.push(Lane {}) }
+    }
+    m.pen = pen
+}
+
+/// Broken stone: an uneven handful of planes round an ellipsoid.
+pub fn sk_shatter(r: bloodshot.V3, seed: u64, faces: u64) -> Vec<SkCut> {
+    let cuts: Vec<SkCut> = []
+    for i in 0..(faces + 6) {
+        let d = v(0.0, 0.0, 0.0)
+        let far: f32 = 1.0
+        if i < faces {
+            let y = 1.0 - 2.0 * (i.to_f32() + 0.5) / faces.to_f32()
+            let s = std.f32.sqrt(maxf(0.0, 1.0 - y * y))
+            let a = 2.39996 * i.to_f32() + seed.to_f32()
+            d = v(s * cosf(a) + spread(seed, i * 3, -0.3, 0.3), y + spread(seed, i * 3 + 1, -0.25, 0.25), s * sinf(a) + spread(seed, i * 3 + 2, -0.3, 0.3)).unit()
+            far = spread(seed + 5, i, 0.72, 1.0)
+        } else {
+            let e = i - faces
+            let s: f32 = if e < 3 { 1.0 } else { -1.0 }
+            d = v(if e % 3 == 0 { s } else { 0.11 }, if e % 3 == 1 { s } else { -0.07 }, if e % 3 == 2 { s } else { 0.09 }).unit()
+            far = 1.06
+        }
+        // Squash the plane along with the ball it touches.
+        let n = v(d.x / r.x, d.y / r.y, d.z / r.z)
+        let l = n.length()
+        cuts.push(SkCut { n: n.mul(1.0 / l), d: far / l })
+    }
+    cuts
+}
+/// Natural crystal: `sides` uneven walls and as many tip faces that meet off centre.
+pub fn sk_shard(r: f32, h: f32, tip: f32, sides: u64, seed: u64) -> Vec<SkCut> {
+    let cuts: Vec<SkCut> = [sk_cut(0.0, -1.0, 0.0, 0.0)]
+    for i in 0..sides {
+        let a = TAU * i.to_f32() / sides.to_f32() + spread(seed, i, -0.10, 0.10)
+        cuts.push(sk_cut(cosf(a), 0.0, sinf(a), r * spread(seed + 1, i, 0.80, 1.05)))
+        let up = sinf(tip)
+        cuts.push(SkCut { n: v(cosf(tip) * cosf(a), up, cosf(tip) * sinf(a)), d: h * up * spread(seed + 2, i, 0.93, 1.05) })
+    }
+    cuts
+}
+
+/// Box centred on the frame; near ones have soft chamfers.
+pub fn Model.sk_slab(mut m: Model, xf: bloodshot.Transform3D, w: f32, h: f32, d: f32, bevel: f32) {
+    let q = bloodshot.Mesh3D {}
+    if m.detail <= 1 || bevel <= 0.0 { q.push_box(v(-0.5 * w, -0.5 * h, -0.5 * d), v(0.5 * w, 0.5 * h, 0.5 * d), 1.0) }
+    else {
+        let b = minf(bevel, 0.45 * minf(w, minf(h, d)))
+        let hs = [0.5 * w, 0.5 * h, 0.5 * d]
+        for f in 0..6 {
+            let k = f % 3
+            let a = (k + 1) % 3
+            let c = (k + 2) % 3
+            let s: f32 = if f < 3 { 1.0 } else { -1.0 }
+            for e in 0..4 {
+                let p = [0.0f32, 0.0f32, 0.0f32]
+                let n = [0.0f32, 0.0f32, 0.0f32]
+                p[k] = s * hs[k]
+                p[a] = (if e % 2 == 0 { -1.0 } else { 1.0 }) * (hs[a] - b)
+                p[c] = (if e < 2 { -1.0 } else { 1.0 }) * (hs[c] - b)
+                n[k] = s
+                q.vertex(v(p[0], p[1], p[2]), v(n[0], n[1], n[2]), 0.0, 0.0)
+            }
+            oriented(mut q, f * 4, f * 4 + 1, f * 4 + 3)
+            oriented(mut q, f * 4, f * 4 + 3, f * 4 + 2)
+        }
+        for k in 0..3 {
+            let a = (k + 1) % 3
+            for sk in 0..2 { for sa in 0..2 {
+                let f = 4 * (k + 3 * (1 - sk))
+                let g = 4 * (a + 3 * (1 - sa))
+                // On face k, `sa` picks the first index bit; on face a, `sk` picks the second.
+                oriented(mut q, f + sa, g + 2 * sk, f + sa + 2)
+                oriented(mut q, f + sa + 2, g + 2 * sk, g + 2 * sk + 1)
+            } }
+        }
+        for i in 0..8 {
+            let s = [i % 2, (i / 2) % 2, i / 4]
+            let c = [0u64, 0u64, 0u64]
+            for k in 0..3 { c[k] = 4 * (k + 3 * (1 - s[k])) + s[(k + 1) % 3] + 2 * s[(k + 2) % 3] }
+            oriented(mut q, c[0], c[1], c[2])
+        }
     }
     m.add(q, xf)
 }
-/// Brilliant-cut stone: table, crown, girdle and pavilion, eight sided.
-priv fn Model.jewel(mut m: Model, c: Ink, hi: Ink, s: f32, setting: bool) {
-    let lift: f32 = if setting { 0.045 } else { 0.0 }
-    m.ink(c)
-    m.prism(o(0.0, lift, 0.0), [pt(0.0, 0.0), pt(0.125 * s, 0.095 * s), pt(0.125 * s, 0.108 * s), pt(0.085 * s, 0.155 * s)], 8)
-    m.ink(hi)
-    m.prism(o(0.0, lift, 0.0), [pt(0.085 * s, 0.155 * s), pt(0.0, 0.158 * s)], 8)
-    if setting {
-        m.ink(GOLD)
-        m.lathe(o(0.0, 0.0, 0.0), [pt(0.12, 0.0), pt(0.12, 0.03), pt(0.07, 0.06), pt(0.0, 0.06)], 10)
-        for i in 0..4 {
-            let a = PI * 0.5 * i.to_f32() + PI * 0.25
-            m.beam(v(0.09 * cosf(a), 0.02, 0.09 * sinf(a)), v(0.128 * cosf(a), 0.16, 0.128 * sinf(a)), 0.024, 0.02, 0.0)
-        }
-    }
+/// Box standing on (x, y, z).
+pub fn Model.sk_crate(mut m: Model, x: f32, y: f32, z: f32, w: f32, h: f32, d: f32, bevel: f32) { m.sk_slab(at(x, y + 0.5 * h, z), w, h, d, bevel) }
+/// Rectangular beam between two points.
+pub fn Model.sk_bar(mut m: Model, a: bloodshot.V3, b: bloodshot.V3, w: f32, h: f32, bevel: f32) {
+    let d = b.sub(a)
+    m.sk_slab(bloodshot.Transform3D.look_at(a.add(b).mul(0.5), b, if std.f32.abs(d.unit().y) > 0.95 { v(0.0, 0.0, 1.0) } else { v(0.0, 1.0, 0.0) }), w, h, d.length(), bevel)
 }
-/// Rough crystal: a cluster of upright prisms.
-priv fn Model.shards(mut m: Model, a: Ink, b: Ink) {
-    m.ink(a)
-    m.prism(o(-0.02, 0.0, 0.0).pitch(0.12), [pt(0.045, 0.0), pt(0.055, 0.13), pt(0.0, 0.21)], 6)
-    m.ink(b)
-    m.prism(o(0.065, 0.0, 0.03).pitch(0.3).yaw(0.4), [pt(0.032, 0.0), pt(0.038, 0.08), pt(0.0, 0.14)], 6)
-    m.prism(o(-0.075, 0.0, 0.045).pitch(0.45).yaw(-0.8), [pt(0.03, 0.0), pt(0.036, 0.06), pt(0.0, 0.115)], 6)
-    m.prism(o(0.03, 0.0, -0.065).pitch(-0.4), [pt(0.03, 0.0), pt(0.034, 0.07), pt(0.0, 0.125)], 6)
-}
-priv fn Model.board(mut m: Model, green: Ink, chip: Ink, big: bool) {
-    m.ink(green)
-    m.box(0.0, 0.0, 0.0, 0.27, 0.028, 0.21, 0.006)
-    m.ink(chip)
-    if big { m.box(0.0, 0.028, 0.0, 0.12, 0.034, 0.12, 0.01) } else { m.box(-0.035, 0.028, -0.01, 0.09, 0.03, 0.08, 0.0) }
-}
-priv fn Model.can(mut m: Model, body: Ink, trim: Ink, r: f32, h: f32) {
-    m.ink(body)
-    m.lathe(o(0.0, 0.0, 0.0), [pt(r, 0.0), pt(r, h * 0.84), pt(r * 0.7, h), pt(0.0, h)], 12)
-    m.ink(trim)
-    m.band(o(0.0, h * 0.12, 0.0), r * 0.9, r * 1.1, h * 0.12, 12)
-    m.band(o(0.0, h * 0.66, 0.0), r * 0.9, r * 1.1, h * 0.12, 12)
-}
-/// Enamel clock face on a brass puck.
-priv fn Model.watch(mut m: Model, face: Ink, hands: Ink) {
-    m.ink(BRASS)
-    m.lathe(o(0.0, 0.0, 0.0), [pt(0.125, 0.0), pt(0.135, 0.018), pt(0.135, 0.058), pt(0.118, 0.074), pt(0.108, 0.066)], 14)
-    m.ink(face)
-    m.lathe(o(0.0, 0.0, 0.0), [pt(0.110, 0.066), pt(0.0, 0.066)], 14)
-    m.ink(hands)
-    for i in 0..4 {
-        let a = PI * 0.5 * i.to_f32()
-        m.box_at(o(0.088 * cosf(a), 0.069, 0.088 * sinf(a)), 0.02, 0.006, 0.02, 0.0)
-    }
-    m.box_at(o(0.0, 0.074, 0.0).yaw(-0.7).compose(o(0.0, 0.0, -0.034)), 0.018, 0.008, 0.082, 0.0)
-    m.box_at(o(0.0, 0.080, 0.0).yaw(1.25).compose(o(0.0, 0.0, -0.026)), 0.022, 0.008, 0.06, 0.0)
-    m.ink(BRASS)
-    m.box_at(o(0.0, 0.034, -0.145), 0.04, 0.04, 0.03, 0.0)
-}
-priv fn Model.coilwire(mut m: Model, a: Ink) {
-    m.ink(a)
-    m.lathe(o(0.0, 0.0, 0.0), [pt(0.075, 0.03), pt(0.118, 0.045), pt(0.125, 0.075), pt(0.118, 0.105), pt(0.075, 0.12)], 14)
+/// Raised rectangle on a surface: five faces, no underside.
+pub fn Model.sk_tile(mut m: Model, xf: bloodshot.Transform3D, w: f32, h: f32, d: f32) {
+    let q = bloodshot.Mesh3D {}
+    let p = [v(-0.5 * w, 0.0, 0.5 * d), v(0.5 * w, 0.0, 0.5 * d), v(0.5 * w, 0.0, -0.5 * d), v(-0.5 * w, 0.0, -0.5 * d)]
+    let up = v(0.0, h, 0.0)
+    let a = bloodshot.UV3D { u: 0.0, v: 0.0 }
+    let b = bloodshot.UV3D { u: 1.0, v: 1.0 }
+    q.push_quad([p[0].add(up), p[1].add(up), p[2].add(up), p[3].add(up)], a, b)
+    if m.detail > 1 { for i in 0..4 { q.push_quad([p[i], p[(i + 1) % 4], p[(i + 1) % 4].add(up), p[i].add(up)], a, b) } }
+    m.add(q, xf)
 }
 
+/// Turned part about Y, bottom-up profile. A zero count leaves it out of that mesh.
+pub fn Model.sk_turn(mut m: Model, xf: bloodshot.Transform3D, path: [bloodshot.Profile3D], near: u64, far: u64) {
+    let n = m.sk_n(near, far)
+    if n == 0 { return }
+    m.add(bloodshot.Mesh3D.lathe_profile(path, bloodshot.LatheOptions { segments: n.to_u32(), crease_deg: 38.0 }), xf)
+}
+/// Same with flat sides.
+pub fn Model.sk_turn_flat(mut m: Model, xf: bloodshot.Transform3D, path: [bloodshot.Profile3D], sides: u64) {
+    m.add(bloodshot.Mesh3D.lathe_profile(path, bloodshot.LatheOptions { segments: sides.to_u32(), crease_deg: 10.0 }).creased_normals(18.0), xf)
+}
+/// The two meshes drawn from profiles of their own.
+pub fn Model.sk_turn_lod(mut m: Model, xf: bloodshot.Transform3D, fine: [bloodshot.Profile3D], plain: [bloodshot.Profile3D], near: u64, far: u64) {
+    if m.detail > 1 { m.sk_turn(xf, fine, near, 0) } else { m.sk_turn(xf, plain, 0, far) }
+}
+pub fn Model.sk_turn_flat_lod(mut m: Model, xf: bloodshot.Transform3D, fine: [bloodshot.Profile3D], plain: [bloodshot.Profile3D], sides: u64) {
+    if m.detail > 1 { m.sk_turn_flat(xf, fine, sides) } else { m.sk_turn_flat(xf, plain, sides) }
+}
+/// Ball or dome: `low` is the latitude it starts from, -90 degrees for the whole ball.
+pub fn Model.sk_ball(mut m: Model, xf: bloodshot.Transform3D, r: f32, h: f32, low: f32, near: u64, far: u64) {
+    let n = m.sk_n(near, far)
+    if n == 0 { return }
+    let bands = maxf(2.0, n.to_f32() * (0.5 * PI - low) / TAU + 0.3).to_u64()
+    let path: Vec<bloodshot.Profile3D> = []
+    for i in 0..(bands + 1) {
+        let a = low + (0.5 * PI - low) * i.to_f32() / bands.to_f32()
+        path.push(pt(if i == bands || (i == 0 && low < -1.57) { 0.0 } else { r * cosf(a) }, h * sinf(a)))
+    }
+    m.add(bloodshot.Mesh3D.lathe_profile(path, bloodshot.LatheOptions { segments: n.to_u32(), crease_deg: 180.0 }), xf)
+}
+/// Round wire ring about Y.
+pub fn Model.sk_hoop(mut m: Model, xf: bloodshot.Transform3D, r: f32, t: f32, near: u64, far: u64) {
+    let n = m.sk_n(near, far)
+    if n == 0 { return }
+    m.add(bloodshot.mesh_torus(r, t, n, m.sk_n(6, 3)), xf)
+}
+/// Domed rivet standing on the frame. Near mesh only.
+pub fn Model.sk_rivet(mut m: Model, xf: bloodshot.Transform3D, r: f32) {
+    if m.detail > 1 { m.sk_turn(xf, [pt(r, 0.0), pt(r * 0.72, r * 0.55), pt(0.0, r * 0.7)], 6, 0) }
+}
+/// Six-sided bolt head on a washer. Near mesh only.
+pub fn Model.sk_bolt(mut m: Model, xf: bloodshot.Transform3D, r: f32) {
+    if m.detail > 1 { m.sk_turn_flat(xf, [pt(r, 0.0), pt(r, r * 0.55), pt(r * 0.8, r * 0.75), pt(0.0, r * 0.75)], 6) }
+}
+/// Bolts on a circle about the frame.
+pub fn Model.sk_bolts(mut m: Model, xf: bloodshot.Transform3D, r: f32, n: u64, size: f32) {
+    for i in 0..n {
+        let a = (i.to_f32() + 0.5) * TAU / n.to_f32()
+        m.sk_bolt(xf.compose(at(r * cosf(a), 0.0, r * sinf(a))), size)
+    }
+}
+
+/// Outline of a rounded rectangle, `n` steps to a corner.
+pub fn sk_round(w: f32, d: f32, r: f32, n: u64) -> Vec<bloodshot.Point2> {
+    let out: Vec<bloodshot.Point2> = []
+    for c in 0..4 {
+        let sx: f32 = if c == 0 || c == 3 { 1.0 } else { -1.0 }
+        let sy: f32 = if c < 2 { 1.0 } else { -1.0 }
+        for i in 0..(n + 1) {
+            let a = PI * 0.5 * (c.to_f32() + i.to_f32() / n.to_f32())
+            out.push(bloodshot.pt2(sx * (0.5 * w - r) + r * cosf(a), sy * (0.5 * d - r) + r * sinf(a)))
+        }
+    }
+    out
+}
+/// Convex plate from an outline (x, -z), standing on the frame, with a chamfered top edge.
+pub fn Model.sk_coin(mut m: Model, xf: bloodshot.Transform3D, rim: [bloodshot.Point2], h: f32, bevel: f32) {
+    let q = bloodshot.Mesh3D {}
+    let n = rim.len
+    let rows: u64 = if bevel > 0.0 { 3 } else { 2 }
+    let sum = 0.0f32
+    for i in 0..n { let a = rim[i]; let b = rim[(i + 1) % n]; sum += a.x * b.y - a.y * b.x }
+    let way: f32 = if sum > 0.0 { 1.0 } else { -1.0 }
+    for k in 0..rows {
+        for i in 0..n {
+            let a = rim[(i + n - 1) % n]
+            let b = rim[i]
+            let c = rim[(i + 1) % n]
+            let e = v(b.x - a.x, b.y - a.y, 0.0).unit()
+            let f = v(c.x - b.x, c.y - b.y, 0.0).unit()
+            let o = v(e.y + f.y, -(e.x + f.x), 0.0).unit().mul(way)
+            let s = if k == 2 { bevel / maxf(0.4, v(e.y, -e.x, 0.0).mul(way).dot(o)) } else { 0.0 }
+            let y = if k == 0 { 0.0 } else if k == 1 && rows == 3 { h - bevel } else { h }
+            q.vertex(v(b.x - o.x * s, y, -(b.y - o.y * s)), v(o.x, if k == 2 { 1.0 } else { 0.0 }, -o.y).unit(), 0.0, 0.0)
+        }
+    }
+    for k in 1..rows { for i in 0..n {
+        let a = (k - 1) * n + i
+        let b = (k - 1) * n + (i + 1) % n
+        oriented(mut q, a, b, a + n)
+        oriented(mut q, b, b + n, a + n)
+    } }
+    let o = q.positions.len()
+    for i in 0..n { let p = q.positions[(rows - 1) * n + i]; q.vertex(p, v(0.0, 1.0, 0.0), 0.0, 0.0) }
+    for i in 1..(n - 1) { oriented(mut q, o, o + i, o + i + 1) }
+    m.add(q.creased_normals(33.0), xf)
+}
+/// Plate with holes, standing on the frame.
+pub fn Model.sk_plate(mut m: Model, xf: bloodshot.Transform3D, outer: [bloodshot.Point2], holes: [Vec<bloodshot.Point2>], h: f32, bevel: f32) {
+    let b = if m.detail > 1 { bevel } else { 0.0 }
+    let q = bloodshot.Mesh3D.extrude_polygon(outer, holes, bloodshot.ExtrudeOptions { depth: h, bevel: b, hole_bevel: .Some(0.0), centered: false })
+    m.add(q, bloodshot.Transform3D.compose(xf, bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, 0.0, -1.0), z: v(0.0, 1.0, 0.0), origin: v(0.0, 0.0, 0.0) }))
+}
+/// Stamped frame: a rectangular rib `t` wide on top of a plate.
+pub fn Model.sk_frame(mut m: Model, xf: bloodshot.Transform3D, w: f32, d: f32, t: f32, h: f32) {
+    for i in 0..2 {
+        let s: f32 = if i == 0 { -1.0 } else { 1.0 }
+        m.sk_tile(xf.compose(at(0.0, 0.0, s * 0.5 * (d - t))), w, h, t)
+        m.sk_tile(xf.compose(at(s * 0.5 * (w - t), 0.0, 0.0)), t, h, d - 2.0 * t)
+    }
+}
+
+/// Wheel about Y standing on the frame: cycloid-like teeth, a rim and tapered spokes.
+@derive(Copy)
+pub struct SkWheel { pub r: f32, pub h: f32, pub teeth: u64 = 12, pub spokes: u64 = 0, pub hub: f32 = 0.28, pub rim: f32 = 0.78, pub bore: f32 = 0.0, pub deep: f32 = 0.16 }
+pub fn Model.sk_wheel(mut m: Model, xf: bloodshot.Transform3D, w: SkWheel) {
+    let rim: Vec<bloodshot.Point2> = []
+    let step = TAU / w.teeth.to_f32()
+    let deep = w.deep * w.r
+    let full = m.detail > 1
+    for i in 0..w.teeth {
+        let a = i.to_f32() * step
+        let marks = [(0.00f32, 0.0f32), (0.30f32, 0.0f32), (0.40f32, 0.62f32), (0.52f32, 1.0f32), (0.78f32, 1.0f32), (0.90f32, 0.62f32)]
+        for k in 0..6 {
+            if (!full || w.r < 0.065) && (k == 2 || k == 5) { continue }
+            let (f, g) = marks[k]
+            let r = w.r - deep + deep * g
+            rim.push(bloodshot.pt2(r * cosf(a + step * f), r * sinf(a + step * f)))
+        }
+    }
+    let holes: Vec<Vec<bloodshot.Point2>> = []
+    let r1 = (w.r - deep) * w.rim
+    let r0 = w.r * w.hub
+    if w.spokes > 0 {
+        let sweep = TAU / w.spokes.to_f32()
+        let arc: u64 = if full { maxf(2.0, 14.0 / w.spokes.to_f32() + 0.5).to_u64() } else { 2 }
+        for s in 0..w.spokes {
+            let hole: Vec<bloodshot.Point2> = []
+            let b = s.to_f32() * sweep
+            let g1 = 0.055 * w.r / r1
+            let g0 = 0.085 * w.r / r0
+            for i in 0..(arc + 1) {
+                let a = b + g1 + (sweep - 2.0 * g1) * i.to_f32() / arc.to_f32()
+                hole.push(bloodshot.pt2(r1 * cosf(a), r1 * sinf(a)))
+            }
+            for i in 0..2 {
+                let a = b + sweep - g0 - (sweep - 2.0 * g0) * i.to_f32()
+                hole.push(bloodshot.pt2(r0 * cosf(a), r0 * sinf(a)))
+            }
+            holes.push(move hole)
+        }
+    }
+    if w.bore > 0.0 { holes.push(ring_pts(w.r * w.bore, if full { 10 } else { 5 }, 0.0)) }
+    m.sk_plate(xf, rim, holes, w.h, if w.r < 0.065 { 0.0 } else { minf(w.r * 0.03, w.h * 0.25) })
+}
+
+/// Coil about Y with round wire.
+pub fn Model.sk_coil(mut m: Model, xf: bloodshot.Transform3D, r0: f32, r1: f32, wire: f32, h: f32, turns: f32, near: u64, far: u64, sides: u64) {
+    let n = m.sk_n(near, far)
+    if n == 0 { return }
+    let path: Vec<SkKnot> = []
+    for i in 0..(n + 1) {
+        let t = i.to_f32() / n.to_f32()
+        // Closed ends: the first and last half turns lie flat.
+        let e = 0.45 / turns
+        let u = std.f32.clamp((t - e) / (1.0 - 2.0 * e), 0.0, 1.0)
+        let a = t * turns * TAU
+        let r = r0 + (r1 - r0) * t
+        path.push(SkKnot { p: xf.point(v(r * cosf(a), u * h, r * sinf(a))), r: wire })
+    }
+    m.sk_tube(path, m.sk_n(sides, 3))
+}
+
+/// Curved sheet given as rows of points; both faces, no rim. `lift` parts the two faces.
+pub fn Model.sk_sheet(mut m: Model, pts: [bloodshot.V3], across: u64, lift: f32) {
+    let rows = pts.len / across
+    let q = bloodshot.Mesh3D {}
+    for f in 0..2 {
+        let s: f32 = if f == 0 { 1.0 } else { -1.0 }
+        let o = q.positions.len()
+        for i in 0..rows { for j in 0..across {
+            let a = pts[(if i > 0 { i - 1 } else { i }) * across + j]
+            let b = pts[(if i + 1 < rows { i + 1 } else { i }) * across + j]
+            let c = pts[i * across + (if j > 0 { j - 1 } else { j })]
+            let d = pts[i * across + (if j + 1 < across { j + 1 } else { j })]
+            let n = b.sub(a).cross(d.sub(c)).unit().mul(s)
+            q.vertex(pts[i * across + j].add(n.mul(0.5 * lift)), n, 0.0, 0.0)
+        } }
+        for i in 1..rows { for j in 1..across {
+            let k = o + i * across + j
+            oriented(mut q, k - across - 1, k - across, k - 1)
+            oriented(mut q, k - across, k, k - 1)
+        } }
+    }
+    m.add(q, bloodshot.Transform3D {})
+}
+/// Frame whose +Y is `d`, standing at `p`.
+pub fn sk_on(p: bloodshot.V3, d: bloodshot.V3) -> bloodshot.Transform3D { bloodshot.Transform3D.align_y(p, d) }
+
+// ---------------------------------------------------------------- shared castings
+
+priv const IT_WOOD: Ink = Ink { rgb: 0xA98659, rough: 185u8 }
+
+/// Six broken lumps in a heap. The two small ones are the second mineral.
+priv fn Model.it_heap(mut m: Model, a: Ink, alt: Ink, mix: f32, b: Ink, seam: Ink, seed: u64, faces: u64) {
+    let c = [v(-0.052, 0.062, 0.012), v(0.066, 0.050, 0.044), v(0.044, 0.054, -0.064), v(0.004, 0.122, -0.008), v(-0.030, 0.030, 0.098), v(-0.062, 0.034, -0.086)]
+    let r = [v(0.088, 0.074, 0.080), v(0.070, 0.060, 0.064), v(0.072, 0.064, 0.062), v(0.060, 0.044, 0.054), v(0.050, 0.038, 0.038), v(0.044, 0.040, 0.040)]
+    let near = m.detail > 1
+    for i in 0..(if near { 6u64 } else { 4u64 }) {
+        let k = if near { i } else { [0u64, 1u64, 2u64, 4u64][i] }
+        let second = k == 1 || k == 4
+        m.ink(if second { b } else { a })
+        let big = i < 4
+        let cuts = sk_shatter(if near { r[k] } else { r[k].mul(0.84) }, seed + k, if near { if big { faces } else { faces - 3 } } else { 5 })
+        let edge = if second { sk_lit(m.pen, 0.16) } else { seam }
+        m.sk_solid(at(c[k].x, c[k].y, c[k].z).yaw(seed.to_f32() + 1.3 * k.to_f32()), cuts, SkLook {
+            bevel: if near && k < 4 { 0.0036 } else { 0.0 }, alt: .Some(if second { sk_dim(b, 0.22) } else { alt }), mix, edge: .Some(edge), seed: seed + k
+        })
+    }
+    if !near { return }
+    // Splinters at the foot of the heap.
+    for i in 0..4 {
+        let t = 0.5 + 1.62 * i.to_f32() + seed.to_f32()
+        m.ink(if i % 2 == 0 { b } else { alt })
+        m.sk_solid(at(0.122 * cosf(t), 0.010, 0.112 * sinf(t)).yaw(t), sk_shatter(v(0.022, 0.015, 0.017), seed + 40 + i, 5), SkLook {})
+    }
+}
+/// Cast bar: sloped sides, a shrunken top and a stamped panel.
+priv fn Model.it_ingot(mut m: Model, a: Ink, xf: bloodshot.Transform3D, w: f32, h: f32, d: f32, mark: Ink) {
+    m.ink(a)
+    let s: f32 = 0.34
+    let c = cosf(s)
+    let cuts = [sk_cut(0.0, 1.0, 0.0, h), sk_cut(0.0, -1.0, 0.0, 0.0), SkCut { n: v(c, sinf(s), 0.0), d: 0.5 * w * c }, SkCut { n: v(-c, sinf(s), 0.0), d: 0.5 * w * c }, SkCut { n: v(0.0, sinf(s), c), d: 0.5 * d * c }, SkCut { n: v(0.0, sinf(s), -c), d: 0.5 * d * c }]
+    m.sk_solid(xf, cuts, SkLook { bevel: if m.detail > 1 { 0.009 } else { 0.0 }, edge: .Some(sk_lit(a, 0.35)) })
+    let tw = w - 0.72 * h
+    let td = d - 0.72 * h
+    if m.detail > 1 {
+        m.ink(sk_lit(a, 0.2))
+        m.sk_frame(xf.compose(at(0.0, h - 0.0005, 0.0)), tw * 0.84, td * 0.70, 0.007, 0.004)
+        m.ink(mark)
+        for i in 0..3 { m.sk_tile(xf.compose(at(tw * 0.2 * (i.to_f32() - 1.0), h, 0.0)), tw * 0.08, 0.003, td * 0.34) }
+    }
+}
+/// Rolled plates in a stack, each stamped on top.
+priv fn Model.it_stack(mut m: Model, a: Ink, b: Ink, round: f32) {
+    let near = m.detail > 1
+    for i in 0..3 {
+        if !near && i == 1 { continue }
+        let y = 0.0295 * i.to_f32()
+        let xf = at(0.006 * (i.to_f32() - 1.0), y, 0.004 * (1.0 - i.to_f32())).yaw([-0.13f32, 0.03f32, 0.12f32][i])
+        m.ink(if i == 1 { b } else { sk_mix(b, a, 0.5 * i.to_f32()) })
+        m.sk_coin(xf, sk_round(0.268, 0.200, round, m.sk_n(2, 1)), if near { 0.027 } else if i == 0 { 0.056 } else { 0.029 }, if near { 0.006 } else { 0.0 })
+    }
+}
+/// Printed board with a gold edge, holes, traces and a few parts.
+priv fn Model.it_board(mut m: Model, mask: Ink, trace: Ink) {
+    let near = m.detail > 1
+    m.ink(mask)
+    m.sk_coin(at(0.0, 0.0, 0.0), sk_round(0.272, 0.214, 0.014, m.sk_n(2, 1)), 0.022, if near { 0.004 } else { 0.0 })
+    m.ink(GOLD)
+    for i in 0..(if near { 7u64 } else { 1u64 }) { m.sk_tile(at(if near { -0.093 + 0.031 * i.to_f32() } else { 0.0 }, 0.0215, 0.094), if near { 0.019 } else { 0.2 }, 0.003, 0.024) }
+    if !near { return }
+    m.ink(trace)
+    // Traces run in steps, as if routed.
+    for i in 0..4 {
+        let z = -0.086 + 0.014 * i.to_f32()
+        m.sk_tile(at(0.052, 0.0215, z), 0.118 - 0.02 * i.to_f32(), 0.002, 0.005)
+        m.sk_tile(at(-0.007 + 0.010 * i.to_f32(), 0.0215, z + 0.016), 0.005, 0.002, 0.032)
+    }
+    for i in 0..3 { m.sk_tile(at(-0.062 + 0.031 * i.to_f32(), 0.0215, 0.070), 0.005, 0.002, 0.03) }
+    m.ink(sk_lit(trace, 0.3))
+    for i in 0..4 {
+        let sx: f32 = if i % 2 == 0 { -0.121 } else { 0.121 }
+        let sz: f32 = if i < 2 { -0.093 } else { 0.070 }
+        m.sk_turn(at(sx, 0.0215, sz), [pt(0.0095, 0.0), pt(0.0095, 0.004), pt(0.005, 0.004)], 7, 0)
+    }
+}
+/// Black package with legs down two sides and a dimple by pin one.
+priv fn Model.it_chip(mut m: Model, x: f32, y: f32, z: f32, w: f32, d: f32, legs: u64, body: Ink) {
+    if m.detail > 1 {
+        m.ink(STEEL)
+        for i in 0..legs { for s in 0..2 {
+            let e: f32 = if s == 0 { -1.0 } else { 1.0 }
+            m.sk_tile(at(x + w * (-0.40 + 0.80 * i.to_f32() / (legs - 1).to_f32()), y, z + e * (0.5 * d + 0.006)), w * 0.42 / legs.to_f32(), 0.011, 0.014)
+        } }
+    }
+    m.ink(body)
+    m.sk_crate(x, y + 0.003, z, w, 0.024, d, 0.004)
+    if m.detail > 1 {
+        m.ink(sk_lit(body, 0.45))
+        m.sk_turn(at(x - w * 0.36, y + 0.027, z + d * 0.3), [pt(0.006, 0.0), pt(0.0, 0.0008)], 6, 0)
+        m.sk_tile(at(x + w * 0.06, y + 0.0268, z), w * 0.5, 0.0012, 0.005)
+        m.sk_tile(at(x + w * 0.02, y + 0.0268, z - d * 0.2), w * 0.4, 0.0012, 0.005)
+    }
+}
+/// Upright capacitor can with a sleeve stripe.
+priv fn Model.it_can(mut m: Model, x: f32, y: f32, z: f32, r: f32, h: f32, body: Ink, top: Ink) {
+    m.ink(body)
+    m.sk_turn(at(x, y, z), [pt(r, 0.0), pt(r, h - 0.006), pt(r * 0.84, h)], 10, 5)
+    m.ink(top)
+    m.sk_turn(at(x, y, z), [pt(r * 0.84, h), pt(r * 0.74, h - 0.003), pt(0.0, h - 0.003)], 10, 5)
+}
+
+/// Ring of facets for a round stone: count, start angle in steps, elevation, reach.
+priv fn it_facets(mut cuts: Vec<SkCut>, n: u64, turn: f32, tilt: f32, d: f32, stretch: f32) {
+    for i in 0..n {
+        let a = TAU * (i.to_f32() + turn) / n.to_f32()
+        let q = v(cosf(tilt) * cosf(a) / stretch, sinf(tilt), cosf(tilt) * sinf(a))
+        let l = q.length()
+        cuts.push(SkCut { n: q.mul(1.0 / l), d: d / l })
+    }
+}
+/// One step of a step cut: eight facets rising from `inset` at height `y`.
+priv fn it_steps(mut cuts: Vec<SkCut>, tilt: f32, inset: f32, y: f32, skip: u64) {
+    for k in 0..8 {
+        if k % skip != 0 { continue }
+        let a = PI * 0.25 * k.to_f32()
+        let reach: f32 = if k % 4 == 0 { 1.12 } else if k % 2 == 0 { 0.80 } else { 1.13 }
+        cuts.push(SkCut { n: v(cosf(tilt) * cosf(a), sinf(tilt), cosf(tilt) * sinf(a)), d: cosf(tilt) * (reach - inset) + sinf(tilt) * y })
+    }
+}
+/// kind 0 round brilliant, 1 six-fold oval, 2 step cut. Set stones sit in a gold claw mount.
+priv fn Model.it_gem(mut m: Model, kind: u64, deep: Ink, lit: Ink, set: bool) {
+    let near = m.detail > 1
+    let s: f32 = if set { 0.112 } else { 0.128 }
+    // Loose stones rest on the pavilion, table tipped towards the camera.
+    let xf = if set { at(0.0, 0.122, 0.004).pitch(0.18) } else { at(0.0, 0.092, 0.0).yaw(0.3).pitch(0.26) }.scaled(s, s, s)
+    let cuts: Vec<SkCut> = [sk_cut(0.0, -1.0, 0.0, 0.66), sk_cut(0.0, 1.0, 0.0, if kind == 2 { 0.37 } else { 0.40 })]
+    if kind == 2 {
+        if near {
+            it_steps(mut cuts, 0.80, 0.0, 0.03, 1)
+            it_steps(mut cuts, 1.03, 0.14, 0.175, 1)
+            it_steps(mut cuts, 1.20, 0.30, 0.273, 1)
+            it_steps(mut cuts, 0.0, 0.0, 0.0, 1)
+            it_steps(mut cuts, -0.75, 0.0, -0.03, 1)
+        } else {
+            it_steps(mut cuts, 1.0, 0.0, 0.04, 1)
+            it_steps(mut cuts, -0.6, 0.0, 0.0, 2)
+        }
+    } else {
+        let n: u64 = if kind == 0 { 8 } else { 6 }
+        let wide: f32 = if kind == 0 { 1.0 } else { 1.12 }
+        it_facets(mut cuts, n, 0.0, 0.93, 0.645, wide)
+        if near {
+            it_facets(mut cuts, n, 0.5, 1.20, 0.560, wide)
+            it_facets(mut cuts, 2 * n, 0.5, 0.72, 0.755, wide)
+            it_facets(mut cuts, 2 * n, 0.5, 0.0, 0.985, wide)
+            it_facets(mut cuts, n, 0.5, -0.80, 0.70, wide)
+        }
+        it_facets(mut cuts, n, 0.0, -0.86, 0.665, wide)
+    }
+    let k = m.sk_mark()
+    m.ink(deep)
+    m.sk_solid(xf, cuts, SkLook {})
+    // Every facet throws back a different piece of the sky.
+    m.sk_paint(k) { p, n =>
+        let h = sinf(n.x * 127.1 + n.y * 311.7 + n.z * 74.7 + kind.to_f32()) * 437.58
+        let t = h - std.f32.floor(h)
+        let up = maxf(0.0, n.y)
+        if n.dot(xf.y.unit()) > 0.995 { sk_mix(deep, lit, 0.42) } else if t > 0.80 { sk_mix(lit, WHITE, 0.55) } else { sk_mix(sk_dim(deep, 0.25), lit, t * 0.9 + 0.25 * up) }
+    }
+    if near {
+        // A glint lying on the table.
+        m.ink(sk_mix(lit, WHITE, 0.45))
+        let y: f32 = if kind == 2 { 0.371 } else { 0.401 }
+        m.sk_tile(xf.compose(at(-0.12, y, 0.0).yaw(0.7)), 0.10, 0.004, 0.50)
+        m.sk_tile(xf.compose(at(0.06, y, 0.02).yaw(0.7)), 0.035, 0.004, 0.48)
+    }
+    if !set { return }
+    m.ink(GOLD)
+    m.sk_turn_lod(at(0.0, 0.0, 0.0), [pt(0.122, 0.0), pt(0.126, 0.008), pt(0.118, 0.018), pt(0.092, 0.026), pt(0.066, 0.052), pt(0.070, 0.062), pt(0.088, 0.078), pt(0.076, 0.078), pt(0.03, 0.05)], [pt(0.126, 0.0), pt(0.118, 0.018), pt(0.070, 0.058)], 14, 8)
+    let claws: u64 = if near { 6 } else { 4 }
+    for i in 0..claws {
+        let a = TAU * (i.to_f32() + 0.5) / claws.to_f32()
+        let c = cosf(a)
+        let z = sinf(a)
+        if near {
+            m.sk_tube(sk_flow([sk_k(0.074 * c, 0.055, 0.074 * z, 0.011), sk_k(0.122 * c, 0.095, 0.122 * z, 0.0095), sk_k(0.132 * c, 0.142, 0.132 * z, 0.0085), sk_k(0.104 * c, 0.166, 0.104 * z + 0.003, 0.0085)], 2), 5)
+            m.sk_rivet(at(0.106 * c, 0.020, 0.106 * z), 0.011)
+        } else { m.sk_bar(v(0.08 * c, 0.05, 0.08 * z), v(0.128 * c, 0.15, 0.128 * z), 0.02, 0.02, 0.0) }
+    }
+}
+
+/// Long hand on a dial frame, turned `a` clockwise from twelve (-Z).
+priv fn Model.it_hand(mut m: Model, x: f32, y: f32, z: f32, len: f32, w: f32, a: f32) {
+    let xf = at(x, y, z).yaw(-a)
+    if m.detail <= 1 { m.sk_tile(xf.compose(at(0.0, 0.0, -0.36 * len)), w * 1.3, 0.003, len * 1.2); return }
+    m.sk_coin(xf, [bloodshot.pt2(-w * 0.35, -len * 0.24), bloodshot.pt2(w * 0.35, -len * 0.24), bloodshot.pt2(w * 0.7, len * 0.45), bloodshot.pt2(0.0, len), bloodshot.pt2(-w * 0.7, len * 0.45)], 0.004, 0.0)
+}
+/// A small register let into the dial.
+priv fn Model.it_register(mut m: Model, x: f32, z: f32, r: f32, face: Ink, mark: Ink, a: f32) {
+    let y: f32 = 0.0610
+    if m.detail <= 1 { m.ink(if face.same(WHITE) { WHITE } else { sk_mix(face, mark, 0.35) }); m.sk_turn(at(x, y + 0.001, z), [pt(r, 0.0), pt(0.0, 0.0)], 0, 6); return }
+    m.ink(mark)
+    m.sk_turn(at(x, y, z), [pt(r, 0.0), pt(r * 0.95, 0.003), pt(r * 0.84, 0.0018)], 12, 6)
+    m.ink(face)
+    m.sk_turn(at(x, y, z), [pt(r * 0.84, 0.0018), pt(0.0, 0.0018)], 12, 6)
+    if m.detail > 1 {
+        m.ink(mark)
+        for i in 0..4 { m.sk_tile(at(x, y + 0.0018, z).yaw(PI * 0.5 * i.to_f32()).compose(at(0.0, 0.0, -r * 0.66)), r * 0.10, 0.001, r * 0.22) }
+        m.it_hand(x, y + 0.003, z, r * 0.68, r * 0.15, a)
+    }
+}
+/// The seven dials: one case, seven movements.
+priv fn Model.it_watch(mut m: Model, kind: u64) {
+    let near = m.detail > 1
+    let faces = [ink(0xC8412C, 0u8, 80u8), ink(0x3F8F55, 0u8, 80u8), ink(0x2B5CAB, 0u8, 80u8), ink(0xF0A22A, 0u8, 80u8), ink(0x7A46A6, 0u8, 80u8), ink(0xF8F5EA, 0u8, 80u8), ink(0x22252B, 0u8, 70u8)]
+    let face = faces[kind]
+    let pale = kind == 3 || kind == 5
+    let mark = if pale { BLACK } else if kind == 6 { GOLD } else { WHITE }
+    let metal = if kind == 5 { STEEL } else { BRASS }
+    let hands = if kind == 5 { BLUED } else if kind == 3 { BLACK } else if kind == 6 { GOLD } else { WHITE }
+    // Case: caseback, coin-edged band, polished bezel, chapter ring, dial.
+    m.ink(sk_dim(metal, 0.2))
+    m.sk_turn_lod(at(0.0, 0.0, 0.0), [pt(0.112, 0.0), pt(0.130, 0.014), pt(0.130, 0.048)], [pt(0.130, 0.0), pt(0.130, 0.048)], 24, 10)
+    m.ink(if kind == 5 { sk_lit(STEEL, 0.3) } else { GOLD })
+    m.sk_turn_lod(at(0.0, 0.0, 0.0), [pt(0.130, 0.048), pt(0.137, 0.052), pt(0.134, 0.064), pt(0.124, 0.072), pt(0.112, 0.070), pt(0.108, 0.060)], [pt(0.130, 0.048), pt(0.122, 0.072), pt(0.108, 0.060)], 24, 10)
+    m.ink(face)
+    m.sk_turn(at(0.0, 0.0, 0.0), [pt(0.108, 0.060), pt(0.0, 0.060)], 24, 10)
+    if near {
+        // Lugs and coin edge.
+        m.ink(metal)
+        for i in 0..4 {
+            let a = PI * 0.5 * i.to_f32() + PI * 0.25
+            m.sk_slab(at(0.128 * cosf(a), 0.026, 0.128 * sinf(a)).yaw(-a), 0.030, 0.026, 0.026, 0.006)
+        }
+        m.ink(mark)
+        for i in 0..12 {
+            let a = TAU * i.to_f32() / 12.0
+            let long = i % 3 == 0
+            // Nothing is printed under a register or window.
+            if (kind == 0 || kind == 3 || kind == 6) && i == 6 { continue }
+            m.sk_tile(at(0.0, 0.060, 0.0).yaw(-a).compose(at(0.0, 0.0, if long { -0.091 } else { -0.096 })), if long { 0.012 } else { 0.006 }, 0.0028, if long { 0.026 } else { 0.016 })
+        }
+    } else {
+        m.ink(mark)
+        m.sk_tile(at(0.0, 0.0615, -0.088), 0.02, 0.0, 0.03)
+        m.sk_tile(at(0.088, 0.0615, 0.0), 0.03, 0.0, 0.02)
+        m.sk_tile(at(-0.088, 0.0615, 0.0), 0.03, 0.0, 0.02)
+    }
+    // Crown and stem at twelve, chronograph pushers on the red one.
+    m.ink(GOLD)
+    let stem = sk_on(v(0.0, 0.034, -0.130), v(0.0, 0.0, -1.0))
+    if near { m.sk_turn_flat(stem, [pt(0.010, 0.0), pt(0.010, 0.006), pt(0.021, 0.008), pt(0.022, 0.024), pt(0.015, 0.030), pt(0.0, 0.031)], 10) } else { m.sk_crate(0.0, 0.016, -0.144, 0.040, 0.036, 0.030, 0.0) }
+    if kind == 0 && near {
+        for i in 0..2 {
+            let a: f32 = if i == 0 { 0.62 } else { -0.62 }
+            m.sk_turn(sk_on(v(0.128 * sinf(a), 0.034, -0.128 * cosf(a)), v(sinf(a), 0.0, -cosf(a))), [pt(0.008, 0.0), pt(0.008, 0.010), pt(0.013, 0.011), pt(0.013, 0.020), pt(0.0, 0.022)], 7, 0)
+        }
+    }
+    match kind {
+        0 => {
+            // Chronograph: two registers and a sweep hand.
+            m.it_register(-0.046, 0.030, 0.034, sk_dim(face, 0.35), mark, 0.9)
+            m.it_register(0.046, 0.030, 0.034, sk_dim(face, 0.35), mark, -2.0)
+            if near { m.ink(GOLD); m.it_hand(0.0, 0.074, 0.0, 0.094, 0.006, 3.5) }
+        }
+        1 => {
+            // Power reserve: a graded arc and its needle.
+            for i in 0..(if near { 6u64 } else { 2u64 }) {
+                let a = PI + (if near { -0.75 + 0.30 * i.to_f32() } else { -0.4 + 0.8 * i.to_f32() })
+                m.ink(if i < 2 { RED } else { GOLD })
+                m.sk_tile(at(0.0, 0.0605, 0.0).yaw(-a).compose(at(0.0, 0.0, -0.062)), if near { 0.016 } else { 0.04 }, 0.003, 0.016)
+            }
+            if near { m.ink(WHITE); m.it_hand(0.0, 0.0635, 0.0, 0.058, 0.007, PI + 0.42) }
+        }
+        2 => {
+            // Moon phase: gold moon and stars in a night window.
+            m.ink(ink(0x14284F, 0u8, 80u8))
+            m.sk_turn(at(0.0, 0.0605, 0.044), [pt(0.043, 0.0015), pt(0.0, 0.002)], 16, 7)
+            m.ink(GOLD)
+            if near { m.sk_hoop(at(0.0, 0.062, 0.044), 0.043, 0.0032, 16, 0) }
+            m.sk_ball(at(-0.010, 0.0615, 0.046), 0.022, 0.012, if near { 0.0 } else { 0.8 }, 10, 5)
+            for i in 0..4 { if near { m.sk_tile(at(0.018 + 0.006 * (i % 2).to_f32(), 0.0625, 0.024 + 0.013 * i.to_f32()).yaw(0.78), 0.005, 0.001, 0.005) } }
+        }
+        3 => {
+            // Regulator: rays of a sun, the hours on a register of their own.
+            m.ink(ink(0xD9791E, 0u8, 80u8))
+            for i in 0..(if near { 12u64 } else { 0u64 }) { m.sk_tile(at(0.0, 0.0602, 0.0).yaw(TAU * i.to_f32() / 12.0 + 0.26).compose(at(0.0, 0.0, -0.054)), 0.009, 0.0015, 0.044) }
+            m.it_register(0.0, 0.052, 0.040, WHITE, BLACK, 1.2)
+        }
+        4 => {
+            // Open heart: the escapement shows through the dial.
+            m.ink(BLACK)
+            m.sk_turn(at(0.0, 0.0605, 0.038), [pt(0.047, 0.0), pt(0.0, 0.001)], 14, 7)
+            m.ink(GOLD)
+            if near {
+                m.sk_wheel(at(0.0, 0.0615, 0.038), SkWheel { r: 0.041, h: 0.005, teeth: 12, spokes: 4, rim: 0.80, deep: 0.2 })
+                m.ink(RED)
+                m.sk_ball(at(0.0, 0.066, 0.038), 0.007, 0.006, 0.0, 6, 0)
+            } else { m.sk_turn_flat(at(0.0, 0.0615, 0.038), [pt(0.038, 0.0), pt(0.0, 0.002)], 7) }
+        }
+        5 => {
+            // Perpetual calendar: three registers.
+            m.it_register(-0.050, 0.004, 0.030, ink(0xDCE6EE, 0u8, 90u8), BLUED, 0.5)
+            m.it_register(0.050, 0.004, 0.030, ink(0xDCE6EE, 0u8, 90u8), BLUED, 2.2)
+            m.it_register(0.0, 0.054, 0.030, ink(0xDCE6EE, 0u8, 90u8), RED, 4.0)
+        }
+        _ => {
+            // Tourbillon under a gold bridge, with a sky of set stars.
+            m.ink(ink(0x3A414E, 0u8, 70u8))
+            m.sk_turn(at(0.0, 0.0605, 0.044), [pt(0.045, 0.0), pt(0.0, 0.001)], 14, 7)
+            m.ink(GOLD)
+            m.sk_hoop(at(0.0, 0.064, 0.044), 0.036, 0.0042, 14, 0)
+            m.sk_slab(at(0.0, 0.069, 0.044).yaw(0.5), 0.092, 0.006, 0.010, 0.0)
+            if near {
+                for i in 0..3 { m.sk_slab(at(0.0, 0.0655, 0.044).yaw(TAU * i.to_f32() / 6.0), 0.070, 0.003, 0.005, 0.0) }
+                m.ink(RED)
+                m.sk_ball(at(0.0, 0.071, 0.044), 0.007, 0.006, 0.0, 6, 0)
+                m.ink(WHITE)
+                for i in 0..5 { m.sk_tile(at(-0.05 + 0.026 * i.to_f32(), 0.0602, -0.026 - 0.024 * sinf(2.1 * i.to_f32())).yaw(0.78), 0.006, 0.001, 0.006) }
+            }
+        }
+    }
+    m.ink(hands)
+    m.it_hand(0.0, 0.069, 0.0, 0.058, 0.017, -0.85)
+    m.it_hand(0.0, 0.0725, 0.0, 0.088, 0.012, 0.95)
+    m.ink(GOLD)
+    m.sk_ball(at(0.0, 0.072, 0.0), 0.009, 0.007, 0.0, 6, 0)
+}
+
+// ---------------------------------------------------------------- the catalogue
+
 pub fn item(mut m: Model, id: str) {
+    let near = m.detail > 1
+    let o = at(0.0, 0.0, 0.0)
     match id {
         "driftwood" => {
-            m.ink(KELP_HI)
-            m.limb([v(-0.13, 0.035, 0.05), v(0.0, 0.045, 0.03), v(0.13, 0.03, 0.045)], [0.033, 0.036, 0.024], 6)
-            m.ink(KELP)
-            m.limb([v(-0.12, 0.03, -0.04), v(0.02, 0.035, -0.055), v(0.12, 0.03, -0.03)], [0.026, 0.03, 0.026], 6)
-            m.ink(ink(0xC7AE86, 0u8, 190u8))
-            m.limb([v(-0.09, 0.08, -0.03), v(0.02, 0.088, 0.01), v(0.10, 0.082, 0.02)], [0.022, 0.026, 0.02], 6)
+            let pale = ink(0xE6D3AC, 0u8, 190u8)
+            m.ink(ink(0xB59468, 0u8, 187u8))
+            m.sk_bark(sk_flow([sk_k(-0.132, 0.036, 0.062, 0.034), sk_k(-0.05, 0.040, 0.050, 0.030), sk_k(0.03, 0.036, 0.058, 0.032), sk_k(0.128, 0.032, 0.036, 0.022)], m.sk_n(4, 1)), m.sk_n(10, 5), if near { 0.13 } else { 0.0 }, 5.0, 0.05, pale)
+            m.sk_bark(sk_flow([sk_k(-0.112, 0.030, -0.062, 0.026), sk_k(-0.01, 0.040, -0.050, 0.033), sk_k(0.07, 0.036, -0.066, 0.028), sk_k(0.136, 0.044, -0.040, 0.022)], m.sk_n(4, 1)), m.sk_n(10, 5), if near { 0.13 } else { 0.0 }, 5.0, -0.06, pale)
+            m.sk_bark(sk_flow([sk_k(-0.098, 0.082, -0.030, 0.021), sk_k(-0.02, 0.090, 0.004, 0.026), sk_k(0.05, 0.086, 0.012, 0.025), sk_k(0.116, 0.094, 0.052, 0.015)], m.sk_n(3, 1)), m.sk_n(8, 4), if near { 0.13 } else { 0.0 }, 4.0, 0.07, pale)
+            if near {
+                // A snapped fork and two knots.
+                m.sk_bark(sk_flow([sk_k(0.022, 0.094, 0.006, 0.017), sk_k(0.052, 0.116, -0.030, 0.013), sk_k(0.064, 0.128, -0.062, 0.009)], 2), 6, 0.12, 3.0, 0.05, pale)
+                m.sk_bark([sk_k(-0.060, 0.058, 0.058, 0.015), sk_k(-0.070, 0.078, 0.076, 0.010)], 6, 0.0, 1.0, 0.0, pale)
+            }
         }
-        "stone" => m.heap(STONE, SALT, 11, 0.35)
-        "coal" => m.heap(ink(0x2B2C30, 20u8, 90u8), ink(0x3D3F45, 20u8, 80u8), 23, 0.5)
-        "iron_ore" => m.heap(ink(0x7E93A8, 60u8, 130u8), ink(0xA9593E, 20u8, 170u8), 31, 0.45)
-        "copper_ore" => m.heap(ink(0xD07A45, 70u8, 120u8), ink(0x4FA08A, 10u8, 150u8), 47, 0.45)
-        "quartz" => m.shards(ink(0xF4F1F4, 0u8, 40u8), ink(0xDCD6E6, 0u8, 50u8))
-        "bauxite" => m.heap(ink(0xC9744F, 0u8, 210u8), ink(0xE0A27E, 0u8, 210u8), 53, 0.22)
+        "stone" => m.it_heap(ink(0xA39C90, 0u8, 205u8), ink(0x8B857B, 0u8, 205u8), 0.35, SALT, ink(0xC6BFB2, 0u8, 205u8), 11, 14)
+        "coal" => m.it_heap(ink(0x24262B, 20u8, 78u8), ink(0x3F444F, 20u8, 66u8), 0.35, ink(0x2E3037, 20u8, 78u8), ink(0x5C6474, 20u8, 60u8), 23, 14)
+        "iron_ore" => m.it_heap(ink(0x5E7389, 60u8, 130u8), ink(0x7F96AC, 60u8, 120u8), 0.35, ink(0xB0532F, 20u8, 175u8), ink(0x9A6A58, 60u8, 150u8), 31, 14)
+        "copper_ore" => m.it_heap(ink(0xCF7440, 70u8, 120u8), ink(0xE79A62, 70u8, 110u8), 0.35, ink(0x3FA38A, 0u8, 150u8), ink(0x74A084, 70u8, 130u8), 47, 14)
+        "quartz" => {
+            let clear = ink(0xF1EDF6, 0u8, 34u8)
+            let lilac = ink(0xCFC5E2, 0u8, 40u8)
+            // Position, lean, radius, height.
+            let set = [(v(-0.012, 0.0, -0.004), 0.08f32, 0.2f32, 0.046f32, 0.215f32), (v(0.052, 0.0, 0.018), 0.42f32, 1.9f32, 0.032f32, 0.155f32), (v(-0.052, 0.0, 0.030), 0.55f32, -1.0f32, 0.030f32, 0.140f32), (v(0.020, 0.0, -0.046), 0.45f32, 2.9f32, 0.030f32, 0.150f32), (v(0.012, 0.0, 0.052), 0.62f32, 0.25f32, 0.024f32, 0.110f32), (v(-0.056, 0.0, -0.030), 0.62f32, -2.1f32, 0.022f32, 0.105f32), (v(0.074, 0.0, -0.026), 0.75f32, 2.2f32, 0.018f32, 0.082f32)]
+            for i in 0..(if near { 7u64 } else { 4u64 }) {
+                let (p, lean, turn, r, h) = set[i]
+                m.ink(if i % 2 == 0 { clear } else { lilac })
+                m.sk_solid(at(p.x, p.y, p.z).yaw(turn).pitch(lean), sk_shard(r, h, 0.62, if near { 6 } else { 4 }, 5 + i), SkLook { bevel: if near && i < 3 { 0.0035 } else { 0.0 }, alt: .Some(if i % 2 == 0 { lilac } else { clear }), mix: 0.35, edge: .Some(WHITE), seed: i })
+            }
+            if near {
+                m.ink(ink(0x9C948C, 0u8, 205u8))
+                m.sk_solid(at(0.0, 0.012, 0.0), sk_shatter(v(0.108, 0.032, 0.094), 8, 9), SkLook { alt: .Some(ink(0xB6AEA4, 0u8, 205u8)), mix: 0.4 })
+            }
+        }
+        "bauxite" => {
+            // Pisolites: round grains frozen in red clay.
+            m.it_heap(ink(0xBF6440, 0u8, 212u8), ink(0xD07A55, 0u8, 212u8), 0.4, ink(0xCC7650, 0u8, 212u8), ink(0xD8906C, 0u8, 212u8), 53, 11)
+            m.ink(ink(0xF0C7A2, 0u8, 205u8))
+            let grains = [v(-0.080, 0.118, 0.040), v(-0.040, 0.126, 0.050), v(-0.100, 0.082, 0.062), v(-0.058, 0.088, 0.086), v(0.060, 0.106, 0.052), v(0.092, 0.080, 0.080), v(0.016, 0.154, 0.022), v(0.048, 0.108, -0.046), v(-0.020, 0.150, -0.022)]
+            for i in 0..(if near { 7u64 } else { 1u64 }) {
+                if near { m.sk_ball(at(grains[i].x, grains[i].y, grains[i].z), 0.018, 0.016, -0.7, 7, 0) }
+                else { m.sk_solid(at(grains[i * 6].x, grains[i * 6].y - 0.01, grains[i * 6].z), sk_shatter(v(0.03, 0.03, 0.03), 4 + i, 5), SkLook {}) }
+            }
+        }
         "rutile" => {
-            m.heap(ink(0x6A3340, 60u8, 80u8), ink(0x8E4552, 60u8, 70u8), 61, 0.3)
-            m.ink(ink(0xC98F9A, 120u8, 50u8))
-            m.box_at(o(0.0, 0.12, 0.0).pitch(0.5).yaw(0.4), 0.028, 0.028, 0.13, 0.0)
+            // Needles crossing in a dull matrix.
+            let deep = ink(0x6E2434, 90u8, 62u8)
+            let hot = ink(0xB5475C, 100u8, 52u8)
+            m.ink(ink(0x7B6A6C, 0u8, 205u8))
+            m.sk_solid(at(0.0, 0.030, 0.0), sk_shatter(v(0.120, 0.052, 0.102), 61, if near { 12 } else { 7 }), SkLook { bevel: if near { 0.005 } else { 0.0 }, alt: .Some(ink(0x5E5052, 0u8, 205u8)), mix: 0.4 })
+            let rods = [(0.030f32, 0.010f32, 1.15f32, 0.80f32, 0.023f32, 0.245f32), (-0.030f32, 0.020f32, -1.20f32, 0.72f32, 0.021f32, 0.235f32), (0.000f32, -0.030f32, 0.15f32, 0.30f32, 0.022f32, 0.235f32), (0.040f32, 0.040f32, -2.5f32, 0.85f32, 0.015f32, 0.180f32), (-0.040f32, 0.045f32, 2.6f32, 0.80f32, 0.014f32, 0.180f32), (-0.045f32, -0.040f32, 0.9f32, 0.55f32, 0.013f32, 0.200f32)]
+            for i in 0..(if near { 6u64 } else { 3u64 }) {
+                let (x, z, turn, lean, r, h) = rods[i]
+                m.ink(if i % 2 == 0 { deep } else { hot })
+                m.sk_solid(at(x, 0.02, z).yaw(turn).pitch(-lean).compose(at(0.0, -0.25 * h, 0.0)), sk_shard(r, h, 0.7, 4, 70 + i), SkLook { bevel: if near { 0.0032 } else { 0.0 }, alt: .Some(if i % 2 == 0 { hot } else { deep }), mix: 0.4, edge: .Some(ink(0xE79AA6, 110u8, 50u8)), seed: i + 2 })
+            }
         }
         "uranium_ore" => {
-            m.heap(ink(0x5E6B4A, 0u8, 180u8), ink(0x4A5540, 0u8, 180u8), 71, 0.4)
-            m.ink(Ink { rgb: 0xA8F04A, rough: 100u8, glow: 180u8 })
-            m.rock(o(0.02, 0.105, 0.035), v(0.045, 0.04, 0.04), 5, 0.3, 0u32)
-            m.rock(o(-0.09, 0.05, 0.085), v(0.032, 0.03, 0.03), 6, 0.3, 0u32)
+            let hot = Ink { rgb: 0xA8F04A, rough: 100u8, glow: 180u8 }
+            m.it_heap(ink(0x55613F, 0u8, 190u8), ink(0x6E7A55, 0u8, 190u8), 0.35, ink(0x3F4838, 0u8, 190u8), ink(0x8A9A5E, 0u8, 190u8), 71, 12)
+            m.ink(hot)
+            // Cubes of pitchblende glow where the rock has split.
+            let c = [(v(0.004, 0.150, 0.026), 0.034f32), (v(-0.070, 0.108, 0.076), 0.032f32), (v(0.078, 0.092, 0.092), 0.028f32), (v(-0.028, 0.142, 0.048), 0.022f32), (v(0.092, 0.090, -0.050), 0.026f32), (v(-0.104, 0.080, 0.050), 0.018f32), (v(0.044, 0.108, 0.078), 0.018f32)]
+            for i in 0..(if near { 6u64 } else { 2u64 }) { let (p, s) = c[i]; m.sk_slab(at(p.x, p.y, p.z).yaw(0.5 + i.to_f32()).pitch(0.6), s, s, s, if near { 0.004 } else { 0.0 }) }
         }
         "moonshard" => {
-            m.shards(Ink { rgb: 0xC9D8FF, rough: 60u8, glow: 130u8 }, Ink { rgb: 0x9FB6F0, rough: 60u8, glow: 90u8 })
-            m.ink(ink(0x8D8F98, 0u8, 200u8))
-            m.rock(o(0.0, 0.015, 0.0), v(0.12, 0.035, 0.11), 9, 0.3, 0u32)
+            let pale = Ink { rgb: 0xCBD9FF, rough: 48u8, glow: 130u8 }
+            let blue = Ink { rgb: 0x96AEF2, rough: 48u8, glow: 130u8 }
+            let set = [(v(-0.012, 0.0, 0.0), 0.16f32, 0.6f32, 0.044f32, 0.215f32), (v(0.044, 0.0, 0.026), 0.58f32, 1.5f32, 0.030f32, 0.165f32), (v(-0.050, 0.0, 0.026), 0.62f32, -1.2f32, 0.028f32, 0.150f32), (v(0.016, 0.0, -0.048), 0.50f32, 2.8f32, 0.028f32, 0.165f32), (v(-0.004, 0.0, 0.056), 0.85f32, 0.0f32, 0.020f32, 0.110f32)]
+            for i in 0..(if near { 5u64 } else { 3u64 }) {
+                let (p, lean, turn, r, h) = set[i]
+                m.ink(if i % 2 == 0 { pale } else { blue })
+                // Blades, not prisms: three walls and a chisel tip.
+                m.sk_solid(at(p.x, p.y, p.z).yaw(turn).pitch(lean), sk_shard(r * 0.86, h, 0.42, if near { 5 } else { 4 }, 15 + i), SkLook { alt: .Some(if i % 2 == 0 { blue } else { pale }), mix: 0.45, seed: i })
+            }
+            let rock = ink(0x81838E, 0u8, 208u8)
+            for i in 0..(if near { 6u64 } else { 3u64 }) {
+                let a = TAU * i.to_f32() / (if near { 6.0 } else { 3.0 }) + 0.4
+                m.ink(if i % 2 == 0 { rock } else { ink(0x5F616C, 0u8, 208u8) })
+                m.sk_solid(at(0.076 * cosf(a), 0.018, 0.070 * sinf(a)), sk_shatter(v(0.052, 0.034, 0.046), 90 + i, if near { 8 } else { 4 }), SkLook { bevel: if near { 0.004 } else { 0.0 }, edge: .Some(ink(0xA8AAB6, 0u8, 208u8)) })
+            }
         }
-        "iron_plate" => m.sheets(ink(0xAEB6BD, 180u8, 90u8), ink(0x8A9299, 180u8, 100u8))
-        "copper_plate" => m.sheets(ink(0xDD8350, 200u8, 80u8), ink(0xB4663C, 200u8, 90u8))
+        "iron_plate" => {
+            let a = ink(0xB3BBC3, 180u8, 90u8)
+            m.it_stack(a, ink(0x838C95, 180u8, 104u8), 0.016)
+            if near {
+                // Pressed cross ribs and a rivet hole at each corner.
+                let top = at(0.006, 0.0855, -0.004).yaw(0.12)
+                m.ink(sk_lit(a, 0.25))
+                m.sk_frame(top, 0.232, 0.164, 0.010, 0.005)
+                for i in 0..2 { m.sk_tile(top.yaw(if i == 0 { 0.60 } else { -0.60 }), 0.215, 0.005, 0.010) }
+                m.sk_turn(top, [pt(0.034, 0.0), pt(0.030, 0.007), pt(0.020, 0.007), pt(0.016, 0.003), pt(0.0, 0.003)], 12, 0)
+                m.ink(DARK)
+                for i in 0..4 { m.sk_turn(top.compose(at((if i % 2 == 0 { -0.122 } else { 0.122 }), 0.0006, (if i < 2 { -0.088 } else { 0.088 }))), [pt(0.0055, 0.0), pt(0.0, 0.0002)], 6, 0) }
+            } else { m.ink(sk_lit(a, 0.3)); m.sk_tile(at(0.006, 0.089, 0.0).yaw(0.12), 0.18, 0.0, 0.014); m.sk_tile(at(0.006, 0.0895, 0.0).yaw(0.12), 0.014, 0.0, 0.14) }
+        }
+        "copper_plate" => {
+            let a = ink(0xE08850, 200u8, 80u8)
+            m.it_stack(a, ink(0xAE6038, 200u8, 95u8), 0.044)
+            if near {
+                // A sun, hammered in: rings and rays.
+                let top = at(0.006, 0.0855, -0.004).yaw(0.12)
+                m.ink(sk_lit(a, 0.22))
+                m.sk_turn(top, [pt(0.076, 0.0), pt(0.072, 0.005), pt(0.064, 0.005), pt(0.060, 0.0)], 18, 0)
+                m.sk_ball(top, 0.030, 0.010, 0.0, 12, 0)
+                for i in 0..10 { m.sk_tile(top.yaw(TAU * i.to_f32() / 10.0).compose(at(0.046, 0.0, 0.0)), 0.020, 0.004, 0.006) }
+                for i in 0..2 { m.sk_tile(top.compose(at(if i == 0 { -0.106 } else { 0.106 }, 0.0, 0.0)), 0.007, 0.004, 0.10) }
+            } else { m.ink(sk_lit(a, 0.35)); m.sk_turn(at(0.006, 0.087, -0.004), [pt(0.055, 0.0), pt(0.0, 0.008)], 0, 8) }
+        }
         "brick" => {
-            m.ink(BRICK)
-            m.box_at(o(-0.03, 0.04, 0.055).yaw(0.06), 0.21, 0.08, 0.10, 0.012)
-            m.ink(ink(0xC4745A, 0u8, 200u8))
-            m.box_at(o(0.02, 0.04, -0.06).yaw(-0.08), 0.21, 0.08, 0.10, 0.012)
-            m.ink(ink(0xB4654C, 0u8, 200u8))
-            m.box_at(o(0.0, 0.12, 0.0).yaw(0.5), 0.21, 0.08, 0.10, 0.012)
+            let clay = [BRICK, ink(0xC2694C, 0u8, 200u8), ink(0xB25A40, 0u8, 200u8)]
+            let where = [at(-0.028, 0.0, 0.056).yaw(0.07), at(0.018, 0.0, -0.058).yaw(-0.09), at(-0.002, 0.080, 0.002).yaw(0.48)]
+            for i in 0..3 {
+                m.ink(clay[i])
+                if !near { m.sk_slab(where[i].compose(at(0.0, 0.039, 0.0)), 0.216, 0.078, 0.102, 0.0); continue }
+                m.sk_coin(where[i], sk_round(0.216, 0.102, 0.010, 2), 0.066, 0.004)
+                // The frog: a pressed hollow with the maker's bar.
+                m.sk_plate(where[i].compose(at(0.0, 0.064, 0.0)), sk_round(0.208, 0.094, 0.008, 1), [sk_round(0.150, 0.050, 0.012, 1)], 0.014, 0.004)
+                m.ink(sk_dim(clay[i], 0.25))
+                m.sk_tile(where[i].compose(at(0.0, 0.0665, 0.0)), 0.150, 0.0005, 0.050)
+                m.ink(sk_lit(clay[i], 0.12))
+                m.sk_tile(where[i].compose(at(-0.022, 0.067, 0.0)), 0.05, 0.006, 0.012)
+                m.sk_tile(where[i].compose(at(0.030, 0.067, 0.0)), 0.024, 0.006, 0.024)
+            }
         }
         "steel" => {
-            m.ink(STEEL)
-            let ib = [bloodshot.pt2(-0.075, 0.0), bloodshot.pt2(0.075, 0.0), bloodshot.pt2(0.075, 0.03), bloodshot.pt2(0.018, 0.04), bloodshot.pt2(0.018, 0.11), bloodshot.pt2(0.075, 0.12), bloodshot.pt2(0.075, 0.15), bloodshot.pt2(-0.075, 0.15), bloodshot.pt2(-0.075, 0.12), bloodshot.pt2(-0.018, 0.11), bloodshot.pt2(-0.018, 0.04), bloodshot.pt2(-0.075, 0.03)]
+            // Rolled joists: two below, one across.
+            let beam = [bloodshot.pt2(-0.050, 0.0), bloodshot.pt2(0.050, 0.0), bloodshot.pt2(0.050, 0.013), bloodshot.pt2(0.018, 0.020), bloodshot.pt2(0.010, 0.030), bloodshot.pt2(0.010, 0.064), bloodshot.pt2(0.018, 0.074), bloodshot.pt2(0.050, 0.081), bloodshot.pt2(0.050, 0.094), bloodshot.pt2(-0.050, 0.094), bloodshot.pt2(-0.050, 0.081), bloodshot.pt2(-0.018, 0.074), bloodshot.pt2(-0.010, 0.064), bloodshot.pt2(-0.010, 0.030), bloodshot.pt2(-0.018, 0.020), bloodshot.pt2(-0.050, 0.013)]
+            let plain = [bloodshot.pt2(-0.050, 0.0), bloodshot.pt2(0.050, 0.0), bloodshot.pt2(0.050, 0.016), bloodshot.pt2(0.010, 0.022), bloodshot.pt2(0.010, 0.072), bloodshot.pt2(0.050, 0.078), bloodshot.pt2(0.050, 0.094), bloodshot.pt2(-0.050, 0.094), bloodshot.pt2(-0.050, 0.078), bloodshot.pt2(-0.010, 0.072), bloodshot.pt2(-0.010, 0.022), bloodshot.pt2(-0.050, 0.016)]
             let none: Vec<Vec<bloodshot.Point2>> = []
-            m.add(bloodshot.Mesh3D.extrude_polygon(ib, none, bloodshot.ExtrudeOptions { depth: 0.27 }), o(0.0, 0.0, 0.0).yaw(1.05))
+            let spots = [at(-0.030, 0.0, 0.054).yaw(1.32), at(0.028, 0.0, -0.056).yaw(1.32), at(0.0, 0.094, 0.0).yaw(0.95).scaled(0.62, 0.62, 1.0)]
+            for i in 0..3 {
+                if !near && i == 2 { continue }
+                m.ink([STEEL, ink(0x9EA8B2, 210u8, 88u8), ink(0xCCD4DB, 210u8, 70u8)][i])
+                let q = if near { bloodshot.Mesh3D.extrude_polygon(beam, none, bloodshot.ExtrudeOptions { depth: 0.262, bevel: 0.003 }).creased_normals(35.0) } else { bloodshot.Mesh3D.extrude_polygon(plain, none, bloodshot.ExtrudeOptions { depth: 0.262 }) }
+                m.add(q, spots[i])
+                if near {
+                    // Mill marks and bolt holes on the flange.
+                    m.ink(DARK)
+                    for k in 0..4 { m.sk_turn(spots[i].compose(at((if k % 2 == 0 { -0.030 } else { 0.030 }), 0.0945, (if k < 2 { -0.104 } else { 0.104 }))), [pt(0.007, 0.0), pt(0.0, 0.0003)], 6, 0) }
+                    m.ink(RED)
+                    m.sk_tile(spots[i].compose(at(0.0, 0.0942, 0.0)), 0.098, 0.0012, 0.022)
+                }
+            }
         }
         "glass" => {
-            m.ink(ink(0xBFE6DC, 0u8, 20u8))
-            m.box_at(o(0.0, 0.02, 0.0).yaw(0.1), 0.26, 0.03, 0.22, 0.008)
-            m.ink(ink(0xE2F6F0, 0u8, 16u8))
-            m.box_at(o(0.01, 0.055, 0.0).yaw(-0.14), 0.24, 0.03, 0.20, 0.008)
-            m.ink(WHITE)
-            m.box_at(o(-0.03, 0.072, 0.0).yaw(0.75), 0.018, 0.004, 0.18, 0.0)
-            m.box_at(o(0.01, 0.072, 0.0).yaw(0.75), 0.009, 0.004, 0.18, 0.0)
+            // Three plate panes, green at the edge, on cork spacers.
+            let top = [ink(0xB4DFD4, 0u8, 20u8), ink(0xC6EAE1, 0u8, 18u8), ink(0xDDF5EE, 0u8, 16u8)]
+            for i in 0..3 {
+                if !near && i == 1 { continue }
+                let xf = at(-0.008 + 0.008 * i.to_f32(), 0.004 + 0.024 * i.to_f32(), 0.0).yaw([0.12f32, -0.02f32, -0.15f32][i])
+                m.ink(ink(0x5FAE9C, 0u8, 24u8))
+                m.sk_coin(xf, sk_round(0.262, 0.216, 0.010, 1), if near { 0.015 } else { 0.022 }, if near { 0.004 } else { 0.0 })
+                m.ink(top[i])
+                m.sk_tile(xf.compose(at(0.0, if near { 0.0152 } else { 0.0224 }, 0.0)), 0.240, 0.0004, 0.194)
+                if near && i < 2 {
+                    m.ink(ink(0xC49A6C, 0u8, 200u8))
+                    for k in 0..4 { m.sk_turn(xf.compose(at((if k % 2 == 0 { -0.105 } else { 0.105 }), 0.015, (if k < 2 { -0.084 } else { 0.084 }))), [pt(0.010, 0.0), pt(0.010, 0.010)], 6, 0) }
+                }
+            }
+            let t = at(0.008, 0.0680, 0.0).yaw(-0.15)
+            m.ink(ink(0xFDFFFC, 0u8, 16u8))
+            m.sk_tile(t.compose(at(-0.040, 0.0, 0.0).yaw(0.78)), 0.020, 0.0008, 0.190)
+            m.sk_tile(t.compose(at(-0.004, 0.0, 0.0).yaw(0.78)), 0.008, 0.0008, 0.200)
         }
         "silicon" => {
-            m.ink(ink(0x4A5570, 150u8, 34u8))
-            m.lathe(o(0.0, 0.0, 0.0), [pt(0.13, 0.0), pt(0.13, 0.03), pt(0.0, 0.03)], 18)
-            m.ink(ink(0x7D8CB8, 160u8, 30u8))
-            for i in 0..3 { for j in 0..3 { m.box_at(o(0.062 * (i.to_f32() - 1.0), 0.034, 0.062 * (j.to_f32() - 1.0)), 0.05, 0.008, 0.05, 0.0) } }
+            // Two wafers, notched, printed with dies.
+            let edge = ink(0x59627A, 150u8, 40u8)
+            for i in 0..2 {
+                if !near && i == 0 { continue }
+                let xf = at(-0.010 + 0.014 * i.to_f32(), 0.017 * i.to_f32(), 0.006 - 0.010 * i.to_f32())
+                let rim: Vec<bloodshot.Point2> = []
+                let n = m.sk_n(26, 12)
+                for k in 0..n {
+                    let a = -PI * 0.5 + 0.34 + (TAU - 0.68) * k.to_f32() / (n - 1).to_f32()
+                    rim.push(bloodshot.pt2(0.126 * cosf(a), 0.126 * sinf(a)))
+                }
+                m.ink(if i == 0 { ink(0x3E4660, 150u8, 46u8) } else { edge })
+                m.sk_coin(xf, rim, if near { 0.013 } else { 0.022 }, if near { 0.003 } else { 0.0 })
+            }
+            let sheen = [ink(0x6F86C6, 160u8, 34u8), ink(0x8A78C4, 160u8, 34u8), ink(0x5FA0C4, 160u8, 34u8), ink(0xB088B8, 160u8, 34u8)]
+            let y: f32 = if near { 0.0302 } else { 0.039 }
+            let c = if near { 5u64 } else { 3u64 }
+            let step: f32 = if near { 0.043 } else { 0.066 }
+            for i in 0..c { for j in 0..c {
+                let x = step * (i.to_f32() - 0.5 * (c - 1).to_f32())
+                let z = step * (j.to_f32() - 0.5 * (c - 1).to_f32())
+                if x * x + z * z > 0.0098 { continue }
+                m.ink(sheen[(i + 2 * j) % 4])
+                m.sk_tile(at(0.004 + x, y, -0.004 + z), step * 0.86, 0.0016, step * 0.86)
+                if near && (i + j) % 2 == 0 { m.ink(GOLD); m.sk_tile(at(0.004 + x + 0.007, y + 0.0016, -0.004 + z - 0.006), 0.012, 0.0008, 0.012) }
+            } }
         }
         "aluminium" => {
-            m.ingot(ink(0xDCE1E4, 190u8, 70u8), o(-0.065, 0.0, 0.0).yaw(1.57), 0.125, 0.058, 0.07)
-            m.ingot(ink(0xCDD3D7, 190u8, 76u8), o(0.065, 0.0, 0.0).yaw(1.57), 0.125, 0.058, 0.07)
-            m.ingot(ink(0xEEF1F3, 190u8, 66u8), o(0.0, 0.07, 0.0).yaw(1.57), 0.125, 0.058, 0.07)
+            let a = [ink(0xCDD5DA, 190u8, 76u8), ink(0xDCE2E6, 190u8, 72u8), ink(0xF0F4F6, 190u8, 66u8)]
+            m.it_ingot(a[0], at(-0.064, 0.0, 0.0).yaw(PI * 0.5), 0.252, 0.068, 0.120, IRON_HI)
+            m.it_ingot(a[1], at(0.064, 0.0, 0.0).yaw(PI * 0.5), 0.252, 0.068, 0.120, IRON_HI)
+            m.it_ingot(a[2], at(0.0, 0.068, 0.0).yaw(PI * 0.5 + 0.06), 0.252, 0.068, 0.120, BLUED)
         }
         "titanium" => {
-            m.ingot(ink(0x7C8398, 200u8, 80u8), o(0.0, 0.0, 0.055), 0.13, 0.055, 0.075)
-            m.ingot(ink(0x9A93B8, 200u8, 70u8), o(0.0, 0.0, -0.055), 0.13, 0.055, 0.075)
-            m.ink(BLUE_HI)
-            m.box_at(o(0.0, 0.078, 0.055), 0.08, 0.01, 0.04, 0.0)
-            m.box_at(o(0.0, 0.078, -0.055), 0.08, 0.01, 0.04, 0.0)
+            // Turned billets, their ends blued by the torch.
+            let k = m.sk_mark()
+            let cold = ink(0x9A9FB2, 200u8, 76u8)
+            for i in 0..3 {
+                let z: f32 = [0.050f32, -0.050f32, 0.0f32][i]
+                let y: f32 = [0.044f32, 0.044f32, 0.120f32][i]
+                m.ink(cold)
+                let q = sk_on(v(-0.130 + 0.006 * i.to_f32(), y, z), v(1.0, 0.0, if i == 2 { 0.08 } else { 0.0 }))
+                if near { m.sk_turn(q, [pt(0.0, 0.0), pt(0.034, 0.0), pt(0.044, 0.010), pt(0.044, 0.040), pt(0.041, 0.043), pt(0.041, 0.049), pt(0.044, 0.052), pt(0.044, 0.204), pt(0.041, 0.207), pt(0.041, 0.213), pt(0.044, 0.216), pt(0.044, 0.246), pt(0.034, 0.256), pt(0.0, 0.256)], 12, 0) }
+                else { m.sk_turn(q, [pt(0.0, 0.0), pt(0.044, 0.0), pt(0.044, 0.050), pt(0.044, 0.206), pt(0.044, 0.256), pt(0.0, 0.256)], 0, 5) }
+            }
+            let violet = ink(0x8A55C8, 200u8, 60u8)
+            let blue = ink(0x3E74D8, 200u8, 60u8)
+            m.sk_paint(k) { p, n =>
+                let e = std.f32.abs(p.x)
+                if e > 0.100 { sk_mix(Ink { rgb: violet.rgb, ..cold }, cold, 0.22) } else if e > 0.0795 { sk_mix(Ink { rgb: blue.rgb, ..cold }, cold, 0.18 + 0.1 * n.y) } else { cold }
+            }
         }
         "lithium" => {
-            m.ink(ink(0xF3EDF2, 60u8, 90u8))
-            m.box_at(o(-0.05, 0.045, 0.03).yaw(0.3), 0.12, 0.09, 0.12, 0.018)
-            m.ink(ink(0xE8B9CC, 40u8, 100u8))
-            m.box_at(o(0.07, 0.035, -0.03).yaw(-0.4), 0.10, 0.07, 0.10, 0.016)
-            m.box_at(o(-0.01, 0.12, -0.01).yaw(0.9), 0.09, 0.07, 0.09, 0.014)
+            // Soft white metal, knife-cut, rosy where the air has reached it.
+            let cutf = ink(0xFAF4F8, 60u8, 86u8)
+            let rose = ink(0xE79DBC, 40u8, 112u8)
+            let set = [(v(-0.056, 0.043, 0.030), 0.3f32, v(0.116, 0.086, 0.110)), (v(0.066, 0.036, -0.028), -0.42f32, v(0.104, 0.072, 0.104)), (v(-0.004, 0.118, -0.004), 0.85f32, v(0.092, 0.064, 0.088)), (v(0.052, 0.022, 0.078), 0.2f32, v(0.058, 0.044, 0.054)), (v(-0.060, 0.026, -0.074), 0.7f32, v(0.062, 0.052, 0.058))]
+            for i in 0..(if near { 5u64 } else { 3u64 }) {
+                let (p, turn, s) = set[i]
+                let xf = at(p.x, p.y, p.z).yaw(turn)
+                m.ink(rose)
+                let c = [sk_cut(1.0, 0.0, 0.06, 0.5 * s.x), sk_cut(-1.0, 0.05, 0.0, 0.5 * s.x), sk_cut(0.04, 1.0, 0.05, 0.5 * s.y), sk_cut(0.0, -1.0, 0.0, 0.5 * s.y), sk_cut(0.0, 0.05, 1.0, 0.5 * s.z), sk_cut(0.05, 0.0, -1.0, 0.5 * s.z), sk_cut(1.0, 0.9, 0.8, 0.5 * (s.x + s.y + s.z) * 0.50)]
+                m.sk_solid(xf, c, SkLook { bevel: if near { 0.008 } else { 0.0 }, alt: .Some(cutf), mix: 0.48, edge: .Some(ink(0xF3C6D8, 50u8, 100u8)), seed: 2 + i })
+                if near {
+                    // Saw lines across the top.
+                    m.ink(ink(0xF7DCE7, 50u8, 100u8))
+                    for k in 0..3 { m.sk_tile(xf.compose(at(0.0, 0.5 * s.y + 0.001, 0.2 * s.z * (k.to_f32() - 1.0))), s.x * 0.56, 0.0022, 0.005) }
+                }
+            }
         }
         "gear" => {
             m.ink(BRASS)
-            m.gear(o(0.0, 0.032, 0.0), 0.138, 9, 0.056, 0)
-            m.ink(BRASS_LO)
-            m.drum(0.0, 0.055, 0.0, 0.062, 0.03, 8)
+            m.sk_wheel(at(0.0, 0.004, 0.0), SkWheel { r: 0.140, h: 0.046, teeth: if near { 12 } else { 8 }, spokes: if near { 5 } else { 0 }, hub: 0.34, rim: 0.80, deep: 0.17 })
+            if near {
+                m.ink(GOLD)
+                m.sk_turn(at(0.0, 0.0495, 0.0), [pt(0.108, 0.0), pt(0.105, 0.004), pt(0.097, 0.004)], 20, 0)
+                m.ink(BRASS_LO)
+                m.sk_turn(at(0.0, 0.046, 0.0), [pt(0.046, 0.0), pt(0.046, 0.020), pt(0.040, 0.026), pt(0.026, 0.026), pt(0.022, 0.020), pt(0.022, 0.004)], 14, 0)
+                m.ink(STEEL)
+                m.sk_turn(at(0.0, 0.046, 0.0), [pt(0.021, 0.0), pt(0.021, 0.032), pt(0.015, 0.038), pt(0.0, 0.038)], 10, 0)
+                m.ink(BLUED)
+                m.sk_bolts(at(0.0, 0.072, 0.0), 0.033, 5, 0.0058)
+            } else { m.ink(BRASS_LO); m.sk_turn(o, [pt(0.056, 0.050), pt(0.050, 0.084), pt(0.0, 0.084)], 0, 7) }
         }
         "copper_wire" => {
-            m.ink(KELP_HI)
-            m.lathe(o(0.0, 0.0, 0.0), [pt(0.12, 0.0), pt(0.12, 0.025), pt(0.06, 0.03)], 12)
-            m.ink(ink(0xE08A52, 200u8, 80u8))
-            m.lathe(o(0.0, 0.0, 0.0), [pt(0.095, 0.025), pt(0.104, 0.06), pt(0.104, 0.10), pt(0.095, 0.135)], 12)
-            m.ink(KELP_HI)
-            m.lathe(o(0.0, 0.0, 0.0), [pt(0.06, 0.13), pt(0.12, 0.135), pt(0.12, 0.158), pt(0.035, 0.16)], 12)
+            // A spool on its side, wound turn by turn, with the tail loose.
+            let wood = ink(0xB98F5C, 0u8, 185u8)
+            let wire = ink(0xE68A50, 200u8, 78u8)
+            let q = sk_on(v(-0.112, 0.092, 0.0), v(1.0, 0.0, 0.18))
+            for i in 0..2 {
+                let y: f32 = if i == 0 { 0.0 } else { 0.196 }
+                m.ink(wood)
+                m.sk_turn_lod(q.compose(at(0.0, y, 0.0)), [pt(0.0, 0.0), pt(0.080, 0.0), pt(0.090, 0.006), pt(0.090, 0.020), pt(0.080, 0.026), pt(0.030, 0.026)], [pt(0.0, 0.0), pt(0.090, 0.0), pt(0.090, 0.026), pt(0.060, 0.026)], 16, 8)
+            }
+            m.ink(wire)
+            if near {
+                let path: Vec<bloodshot.Profile3D> = []
+                for i in 0..8 { let y = 0.026 + 0.0213 * i.to_f32(); path.push(pt(0.060, y)); path.push(pt(0.0700, y + 0.0055)); path.push(pt(0.0700, y + 0.0155)) }
+                path.push(pt(0.060, 0.196))
+                m.add(bloodshot.Mesh3D.lathe_profile(path, bloodshot.LatheOptions { segments: 12u32, crease_deg: 80.0 }), q)
+                m.sk_tube(sk_flow([sk_k(0.052, 0.040, 0.066, 0.0062), sk_k(0.070, 0.012, 0.096, 0.0062), sk_k(0.108, 0.010, 0.106, 0.0062), sk_k(0.124, 0.016, 0.078, 0.0062), sk_k(0.112, 0.030, 0.062, 0.0056)], 4), 5)
+                m.ink(BRASS)
+                for i in 0..2 { m.sk_turn(q.compose(at(0.0, if i == 0 { 0.0 } else { 0.222 }, 0.0)), if i == 0 { [pt(0.0, -0.004), pt(0.026, -0.004), pt(0.028, 0.0)] } else { [pt(0.028, 0.0), pt(0.026, 0.004), pt(0.0, 0.004)] }, 10, 0) }
+            } else { m.sk_turn(q, [pt(0.070, 0.026), pt(0.070, 0.196)], 0, 8) }
         }
         "iron_rod" => {
-            m.ink(IRON_HI)
-            m.tube(v(-0.13, 0.03, 0.045), v(0.13, 0.03, 0.045), 0.03, 0.03, 8, true)
-            m.tube(v(-0.13, 0.03, -0.03), v(0.13, 0.03, -0.03), 0.03, 0.03, 8, true)
-            m.ink(STEEL)
-            m.tube(v(-0.12, 0.085, 0.008), v(0.14, 0.085, 0.008), 0.03, 0.03, 8, true)
+            // Five bars strapped in two bands.
+            let spots = [(0.0265f32, 0.056f32), (0.0265f32, 0.0f32), (0.0265f32, -0.056f32), (0.0745f32, 0.028f32), (0.0745f32, -0.028f32)]
+            for i in 0..5 {
+                let (y, z) = spots[i]
+                m.ink(if i > 2 { STEEL } else if i == 1 { ink(0x757C84, 170u8, 105u8) } else { IRON_HI })
+                let q = sk_on(v(-0.134 + 0.010 * (i % 3).to_f32(), y, z), v(1.0, 0.0, 0.0))
+                if near { m.sk_turn(q, [pt(0.0, 0.0), pt(0.020, 0.0), pt(0.0265, 0.006), pt(0.0265, 0.248), pt(0.020, 0.254), pt(0.0, 0.254)], 9, 0) }
+                else { m.sk_turn(q, [pt(0.0, 0.0), pt(0.0265, 0.0), pt(0.0265, 0.254), pt(0.0, 0.254)], 0, 5) }
+            }
+            if near {
+                m.ink(BRASS)
+                for i in 0..2 {
+                    let x: f32 = if i == 0 { -0.066 } else { 0.074 }
+                    let c = [v(x, 0.004, 0.086), v(x, 0.050, 0.083), v(x, 0.104, 0.036), v(x, 0.104, -0.036), v(x, 0.050, -0.083), v(x, 0.004, -0.086)]
+                    for k in 0..5 { m.sk_bar(c[k], c[k + 1], 0.016, 0.005, 0.0) }
+                    m.sk_crate(x, 0.102, 0.0, 0.024, 0.012, 0.022, 0.003)
+                }
+            }
         }
         "spring" => {
             m.ink(BLUE_HI)
-            m.coil(o(0.0, 0.025, 0.0), 0.088, 0.02, 0.17, 3.0, 17)
+            m.sk_coil(at(0.0, 0.018, 0.0), 0.090, 0.082, if near { 0.0165 } else { 0.021 }, 0.170, if near { 4.5 } else { 3.0 }, 54, 17, 7)
         }
         "bearing" => {
             m.ink(STEEL)
-            m.band(o(0.0, 0.0, 0.0), 0.10, 0.138, 0.07, 14)
-            m.band(o(0.0, 0.0, 0.0), 0.035, 0.062, 0.07, 10)
-            m.ink(BRASS)
-            for i in 0..5 {
-                let a = TAU * i.to_f32() / 5.0
-                m.add(bloodshot.Mesh3D.octahedron(0.026), o(0.081 * cosf(a), 0.05, 0.081 * sinf(a)))
+            m.sk_turn_lod(o, [pt(0.128, 0.0), pt(0.138, 0.008), pt(0.138, 0.060), pt(0.131, 0.068), pt(0.110, 0.068), pt(0.105, 0.062), pt(0.108, 0.034)], [pt(0.138, 0.0), pt(0.138, 0.064), pt(0.104, 0.064), pt(0.104, 0.03)], 24, 10)
+            m.sk_turn_lod(o, [pt(0.060, 0.034), pt(0.063, 0.062), pt(0.058, 0.068), pt(0.040, 0.068), pt(0.034, 0.061), pt(0.034, 0.0)], [pt(0.062, 0.03), pt(0.062, 0.064), pt(0.034, 0.064), pt(0.034, 0.02)], 18, 6)
+            m.ink(BRASS_LO)
+            m.sk_turn(o, [pt(0.108, 0.036), pt(0.060, 0.036)], 18, 6)
+            let n: u64 = if near { 9 } else { 0 }
+            m.ink(ink(0xE6ECF2, 215u8, 50u8))
+            for i in 0..n {
+                let a = TAU * i.to_f32() / n.to_f32()
+                m.sk_ball(at(0.084 * cosf(a), 0.042, 0.084 * sinf(a)), 0.0225, 0.0225, -0.25, 8, 0)
             }
         }
         "motor" => {
+            let q = sk_on(v(-0.108, 0.090, 0.0), v(1.0, 0.0, 0.0))
+            // End bells, a finned stator, copper showing through the gap.
             m.ink(RED)
-            m.lathe(bloodshot.Transform3D.align_y(v(-0.10, 0.085, 0.0), v(1.0, 0.0, 0.0)), [pt(0.0, 0.0), pt(0.075, 0.0), pt(0.083, 0.012), pt(0.083, 0.15), pt(0.07, 0.165), pt(0.0, 0.165)], 12)
-            m.ink(COPPER)
-            m.band(bloodshot.Transform3D.align_y(v(-0.055, 0.085, 0.0), v(1.0, 0.0, 0.0)), 0.075, 0.092, 0.07, 12)
+            if near {
+                m.sk_turn(q, [pt(0.0, -0.004), pt(0.028, -0.004), pt(0.034, 0.004), pt(0.066, 0.008), pt(0.078, 0.022), pt(0.078, 0.038), pt(0.066, 0.040)], 14, 0)
+                m.sk_turn(q, [pt(0.066, 0.146), pt(0.078, 0.148), pt(0.078, 0.166), pt(0.066, 0.180), pt(0.034, 0.184), pt(0.0, 0.190)], 14, 0)
+                m.ink(RED_LO)
+                m.sk_turn(q, [pt(0.066, 0.056), pt(0.066, 0.130)], 14, 0)
+                m.ink(RED)
+                for i in 0..14 { let a = TAU * i.to_f32() / 14.0; if sinf(a) < -0.75 { continue }; m.sk_tile(at(-0.015, 0.090 + 0.064 * sinf(a), 0.064 * cosf(a)).pitch(PI * 0.5 - a), 0.074, 0.017, 0.006) }
+                m.ink(COPPER)
+                for i in 0..2 { m.sk_turn(q.compose(at(0.0, if i == 0 { 0.038 } else { 0.130 }, 0.0)), [pt(0.060, 0.0), pt(0.071, 0.009), pt(0.060, 0.018)], 12, 0) }
+                m.ink(ENAMEL)
+                m.sk_crate(-0.015, 0.158, 0.0, 0.060, 0.024, 0.046, 0.006)
+                m.ink(BRASS)
+                m.sk_bolt(at(-0.033, 0.181, 0.0), 0.006)
+                m.sk_bolt(at(0.003, 0.181, 0.0), 0.006)
+                for i in 0..3 { let a = TAU * i.to_f32() / 3.0 + 0.5; m.sk_bolt(sk_on(v(0.074, 0.090 + 0.052 * sinf(a), 0.052 * cosf(a)), v(1.0, 0.0, 0.0)), 0.008) }
+            } else {
+                m.sk_turn(q, [pt(0.0, 0.0), pt(0.078, 0.004), pt(0.078, 0.178), pt(0.0, 0.190)], 0, 8)
+                m.ink(COPPER)
+                m.sk_turn(q, [pt(0.083, 0.046), pt(0.083, 0.120)], 0, 8)
+            }
             m.ink(STEEL)
-            m.tube(v(0.06, 0.085, 0.0), v(0.14, 0.085, 0.0), 0.022, 0.022, 6, true)
+            m.sk_turn(q, [pt(0.018, 0.186), pt(0.018, 0.240), pt(0.013, 0.246), pt(0.0, 0.246)], 8, 4)
+            if near { m.ink(BRASS); m.sk_wheel(q.compose(at(0.0, 0.210, 0.0)), SkWheel { r: 0.040, h: 0.018, teeth: 8, deep: 0.24 }) }
             m.ink(DARK)
-            m.box(-0.02, 0.0, 0.0, 0.14, 0.02, 0.15, 0.0)
+            m.sk_crate(-0.018, 0.0, 0.0, 0.140, 0.018, 0.156, 0.004)
         }
         "circuit" => {
-            m.board(ink(0x3F8F6A, 0u8, 110u8), DARK, false)
-            m.ink(COPPER)
-            m.box(0.075, 0.028, -0.055, 0.07, 0.008, 0.012, 0.0)
-            m.box(0.075, 0.028, -0.02, 0.07, 0.008, 0.012, 0.0)
-            m.ink(BRASS)
-            m.drum(0.08, 0.028, 0.05, 0.03, 0.05, 6)
-            m.ink(RED)
-            m.box(-0.06, 0.028, 0.07, 0.08, 0.025, 0.025, 0.0)
+            m.it_board(ink(0x2F8A5E, 0u8, 110u8), ink(0x7CC49B, 0u8, 110u8))
+            m.it_chip(-0.052, 0.022, 0.012, 0.100, 0.062, 5, ink(0x26292E, 20u8, 120u8))
+            m.it_can(0.064, 0.022, 0.034, 0.024, 0.056, ink(0x2C62B0, 0u8, 80u8), STEEL)
+            if near {
+                m.it_can(0.104, 0.022, 0.006, 0.016, 0.044, ink(0x2C62B0, 0u8, 80u8), STEEL)
+                // Banded resistors.
+                for i in 0..2 {
+                    let q = sk_on(v(-0.088 + 0.072 * i.to_f32(), 0.034, -0.062), v(1.0, 0.0, 0.0))
+                    m.ink(STEEL)
+                    m.sk_turn(q, [pt(0.0025, -0.012), pt(0.0025, 0.064)], 4, 0)
+                    m.ink(ink(0xE9CFA0, 0u8, 120u8))
+                    m.sk_turn(q, [pt(0.0, 0.004), pt(0.010, 0.006), pt(0.0085, 0.014), pt(0.0085, 0.040), pt(0.010, 0.048), pt(0.0, 0.050)], 8, 0)
+                    m.ink(RED)
+                    m.sk_turn(q, [pt(0.0092, 0.018), pt(0.0092, 0.024)], 8, 0)
+                    m.ink(BLACK)
+                    m.sk_turn(q, [pt(0.0092, 0.030), pt(0.0092, 0.035)], 8, 0)
+                }
+            }
         }
         "adv_circuit" => {
-            m.board(ink(0xB5402A, 0u8, 100u8), DARK, false)
+            m.it_board(ink(0xB23A26, 0u8, 100u8), ink(0xE88A6C, 0u8, 100u8))
+            // A daughter board on posts, gold-lidded.
+            m.ink(ink(0x7D2618, 0u8, 100u8))
+            m.sk_crate(-0.048, if near { 0.036 } else { 0.022 }, 0.010, 0.120, if near { 0.010 } else { 0.026 }, 0.100, 0.002)
             m.ink(GOLD)
-            m.box(-0.035, 0.058, -0.01, 0.05, 0.006, 0.045, 0.0)
-            m.drum(0.08, 0.028, 0.055, 0.028, 0.055, 6)
-            m.drum(0.08, 0.028, -0.02, 0.028, 0.055, 6)
-            m.box(0.0, 0.028, -0.085, 0.22, 0.012, 0.014, 0.0)
+            m.sk_crate(-0.048, 0.046, 0.010, 0.070, 0.018, 0.058, 0.005)
+            m.it_can(0.070, 0.022, 0.050, 0.021, 0.064, ink(0x2A2D33, 20u8, 90u8), GOLD)
+            m.it_can(0.070, 0.022, 0.000, 0.021, 0.064, ink(0x2A2D33, 20u8, 90u8), GOLD)
             m.ink(TEAL)
-            m.box(-0.06, 0.028, 0.072, 0.09, 0.022, 0.022, 0.0)
+            for i in 0..(if near { 4u64 } else { 1u64 }) { m.sk_crate(if near { -0.092 + 0.029 * i.to_f32() } else { -0.048 }, 0.022, -0.074, if near { 0.018 } else { 0.10 }, 0.014, 0.018, 0.003) }
+            if near {
+                m.ink(BRASS)
+                for i in 0..4 {
+                    let x: f32 = if i % 2 == 0 { -0.100 } else { 0.004 }
+                    let z: f32 = if i < 2 { -0.032 } else { 0.052 }
+                    m.sk_turn(at(x, 0.022, z), [pt(0.005, 0.0), pt(0.005, 0.024), pt(0.008, 0.024), pt(0.006, 0.029), pt(0.0, 0.029)], 6, 0)
+                }
+                m.ink(BLACK)
+                m.sk_tile(at(-0.048, 0.064, 0.010), 0.040, 0.001, 0.006)
+                m.sk_tile(at(-0.048, 0.064, -0.002), 0.040, 0.001, 0.004)
+            }
         }
         "processor" => {
+            // Ceramic tile on a grid of gold pins, a bright lid in the middle.
             m.ink(GOLD)
-            for i in 0..5 {
-                m.box(0.05 * (i.to_f32() - 2.0), 0.0, 0.0, 0.018, 0.018, 0.27, 0.0)
-                m.box(0.0, 0.0, 0.05 * (i.to_f32() - 2.0), 0.27, 0.018, 0.018, 0.0)
+            for i in 0..(if near { 7u64 } else { 3u64 }) {
+                let p = (if near { 0.0315 } else { 0.075 }) * (i.to_f32() - (if near { 3.0 } else { 1.0 }))
+                let w: f32 = if near { 0.012 } else { 0.030 }
+                for s in 0..2 {
+                    let e: f32 = if s == 0 { -1.0 } else { 1.0 }
+                    m.sk_tile(at(p, 0.0, e * 0.124), w, 0.012, 0.030)
+                    m.sk_tile(at(e * 0.124, 0.0, p), 0.030, 0.012, w)
+                }
             }
             m.ink(BLUED)
-            m.box(0.0, 0.012, 0.0, 0.22, 0.04, 0.22, 0.012)
-            m.ink(ink(0x8FB4E8, 200u8, 40u8))
-            m.box(0.0, 0.052, 0.0, 0.11, 0.014, 0.11, 0.0)
+            m.sk_coin(at(0.0, 0.010, 0.0), if near { sk_round(0.228, 0.228, 0.020, 2) } else { sk_round(0.228, 0.228, 0.02, 1) }, 0.030, if near { 0.006 } else { 0.0 })
+            m.ink(ink(0x9FBCE6, 200u8, 46u8))
+            m.sk_coin(at(0.0, 0.040, 0.0), sk_round(0.126, 0.126, 0.012, 1), 0.018, if near { 0.005 } else { 0.0 })
+            if near {
+                m.ink(GOLD)
+                m.sk_frame(at(0.0, 0.0398, 0.0), 0.156, 0.156, 0.006, 0.004)
+                for i in 0..4 { for k in 0..3 { m.sk_tile(o.yaw(PI * 0.5 * i.to_f32()).compose(at(0.094, 0.0398, 0.032 * (k.to_f32() - 1.0))), 0.022, 0.003, 0.012) } }
+                m.sk_tile(at(-0.096, 0.0398, 0.096).yaw(0.78), 0.018, 0.003, 0.018)
+                m.ink(BLUED)
+                m.sk_wheel(at(0.0, 0.0578, 0.0), SkWheel { r: 0.040, h: 0.003, teeth: 8, bore: 0.45, deep: 0.22 })
+            }
         }
         "chronochip" => {
-            m.ink(ink(0x3A2B52, 60u8, 60u8))
-            m.box(0.0, 0.0, 0.0, 0.25, 0.045, 0.25, 0.014)
+            m.ink(ink(0x3C2A5C, 60u8, 60u8))
+            m.sk_coin(o, sk_round(0.256, 0.256, 0.040, m.sk_n(2, 1)), 0.044, if near { 0.008 } else { 0.0 })
+            // A train of wheels turning on the chip.
             m.ink(GOLD)
-            m.gear(o(0.0, 0.058, 0.0), 0.095, 8, 0.022, 0)
+            m.sk_wheel(at(-0.022, 0.046, 0.018), SkWheel { r: 0.080, h: 0.012, teeth: if near { 10 } else { 6 }, spokes: if near { 4 } else { 0 }, hub: 0.36 })
+            if near {
+                m.ink(BRASS)
+                m.sk_wheel(at(0.072, 0.050, -0.050), SkWheel { r: 0.044, h: 0.010, teeth: 9, bore: 0.3, deep: 0.2 })
+                m.ink(STEEL)
+                m.sk_wheel(at(0.076, 0.046, 0.066), SkWheel { r: 0.034, h: 0.010, teeth: 8, deep: 0.22 })
+                m.ink(GOLD)
+                m.sk_frame(at(0.0, 0.0436, 0.0), 0.226, 0.226, 0.004, 0.003)
+                m.ink(RED)
+                for i in 0..2 { m.sk_ball(at(if i == 0 { 0.072 } else { 0.076 }, 0.058, if i == 0 { -0.050 } else { 0.066 }), 0.009, 0.007, 0.0, 6, 0) }
+            }
             m.ink(TEAL)
-            m.drum(0.0, 0.066, 0.0, 0.04, 0.02, 8)
+            m.sk_turn_flat(at(-0.022, 0.050, 0.018), [pt(0.030, 0.0), pt(0.032, 0.022), pt(0.016, 0.034), pt(0.0, 0.034)], if near { 8 } else { 5 })
         }
         "concrete" => {
+            let k = m.sk_mark()
             m.ink(CONCRETE)
-            m.box(0.0, 0.0, 0.0, 0.25, 0.10, 0.20, 0.014)
-            m.ink(ink(0x8F897C, 0u8, 210u8))
-            m.box(-0.06, 0.098, 0.0, 0.07, 0.006, 0.11, 0.0)
-            m.box(0.06, 0.098, 0.0, 0.07, 0.006, 0.11, 0.0)
+            if near {
+                m.sk_slab(at(0.0, 0.032, 0.0), 0.256, 0.064, 0.204, 0.009)
+                m.sk_plate(at(0.0, 0.062, 0.0), sk_round(0.240, 0.188, 0.008, 1), [sk_round(0.074, 0.120, 0.010, 1).map { p => bloodshot.pt2(p.x - 0.058, p.y) }, sk_round(0.074, 0.120, 0.010, 1).map { p => bloodshot.pt2(p.x + 0.058, p.y) }], 0.038, 0.006)
+                m.sk_paint(k) { p, n =>
+                    let g = bloodshot.Noise { seed: 9u32 }.perlin3(p.x * 30.0, p.y * 30.0, p.z * 30.0).value
+                    sk_mix(sk_mix(CONCRETE, ink(0x8E877A, 0u8, 205u8), 0.35 + 1.3 * g), SALT, 0.4 * maxf(0.0, n.y))
+                }
+                m.ink(ink(0x857E72, 0u8, 210u8))
+                for i in 0..2 { m.sk_tile(at(if i == 0 { -0.058 } else { 0.058 }, 0.086, 0.0), 0.074, 0.001, 0.120) }
+                // Reinforcement and a lifting eye.
+                m.ink(RUST_HI)
+                for i in 0..4 { let z: f32 = if i % 2 == 0 { -0.062 } else { 0.062 }; let s: f32 = if i < 2 { -1.0 } else { 1.0 }; m.sk_rod(v(0.120 * s, 0.034, z), v(0.142 * s, 0.034, z), 0.008, 6) }
+                m.ink(IRON)
+                m.sk_tube(sk_flow([sk_k(0.0, 0.096, 0.036, 0.007), sk_k(0.0, 0.118, 0.030, 0.007), sk_k(0.0, 0.124, 0.0, 0.007), sk_k(0.0, 0.118, -0.030, 0.007), sk_k(0.0, 0.096, -0.036, 0.007)], 2), 6)
+            } else {
+                m.sk_slab(at(0.0, 0.050, 0.0), 0.256, 0.100, 0.204, 0.0)
+                m.ink(ink(0x857E72, 0u8, 210u8))
+                m.sk_tile(at(-0.058, 0.101, 0.0), 0.074, 0.0, 0.120)
+                m.sk_tile(at(0.058, 0.101, 0.0), 0.074, 0.0, 0.120)
+            }
         }
         "frame" => {
+            // A braced cube of enamelled girders round a brass wheel.
             m.ink(ENAMEL)
+            let w: f32 = if near { 0.030 } else { 0.036 }
             for i in 0..4 {
-                let sx: f32 = if i < 2 { -0.11 } else { 0.11 }
-                let sz: f32 = if i % 2 == 0 { -0.11 } else { 0.11 }
-                m.box(sx, 0.0, sz, 0.04, 0.2, 0.04, 0.0)
+                let sx: f32 = if i < 2 { -0.114 } else { 0.114 }
+                let sz: f32 = if i % 2 == 0 { -0.114 } else { 0.114 }
+                m.sk_crate(sx, 0.0, sz, w, 0.202, w, 0.004)
             }
             for i in 0..2 {
-                let s: f32 = if i == 0 { -0.11 } else { 0.11 }
-                m.box(s, 0.165, 0.0, 0.038, 0.035, 0.2, 0.0)
-                m.box(0.0, 0.165, s, 0.2, 0.035, 0.038, 0.0)
-                m.box(s, 0.0, 0.0, 0.038, 0.035, 0.2, 0.0)
+                let s: f32 = if i == 0 { -0.114 } else { 0.114 }
+                m.sk_crate(s, 0.174, 0.0, w * 0.9, 0.028, 0.202, 0.004)
+                m.sk_crate(0.0, 0.174, s, 0.202, 0.028, w * 0.9, 0.004)
+                if near { m.sk_crate(s, 0.0, 0.0, w * 0.9, 0.024, 0.202, 0.0); m.sk_crate(0.0, 0.0, s, 0.202, 0.024, w * 0.9, 0.0) }
             }
             m.ink(BRASS)
-            m.gear(o(0.0, 0.09, 0.0), 0.08, 7, 0.05, 0)
+            m.sk_wheel(at(0.0, 0.092, 0.0), SkWheel { r: 0.092, h: 0.030, teeth: if near { 10 } else { 5 }, spokes: if near { 4 } else { 0 }, hub: 0.32 })
+            if near {
+                m.ink(RED)
+                for i in 0..4 { let q = o.yaw(PI * 0.5 * i.to_f32()); m.sk_bar(q.point(v(-0.098, 0.030, 0.114)), q.point(v(0.098, 0.170, 0.114)), 0.010, 0.012, 0.0) }
+                m.ink(GOLD)
+                for i in 0..4 { let q = o.yaw(PI * 0.5 * i.to_f32()); m.sk_tile(q.compose(at(0.108, 0.202, 0.108)), 0.040, 0.005, 0.040); m.sk_bolt(q.compose(at(0.108, 0.207, 0.108)), 0.009) }
+                m.ink(STEEL)
+                m.sk_turn(at(0.0, 0.06, 0.0), [pt(0.016, 0.0), pt(0.016, 0.070), pt(0.010, 0.076), pt(0.0, 0.076)], 8, 0)
+            }
         }
         "plastic" => {
-            m.ink(ink(0xF2F0F5, 0u8, 50u8))
-            m.box_at(o(0.0, 0.025, 0.0).yaw(0.2), 0.24, 0.05, 0.17, 0.02)
-            m.ink(ink(0xF7C9D4, 0u8, 50u8))
-            m.box_at(o(0.0, 0.075, 0.0).yaw(-0.15), 0.24, 0.05, 0.17, 0.02)
+            // Glossy moulded trays, nested.
+            let c = [ink(0xEDEAF2, 0u8, 50u8), ink(0xF4AFC2, 0u8, 50u8), ink(0xFAF8FC, 0u8, 50u8)]
+            for i in 0..3 {
+                if !near && i == 1 { continue }
+                let xf = at(0.0, 0.031 * i.to_f32(), 0.0).yaw([0.20f32, -0.04f32, -0.18f32][i])
+                m.ink(if near { c[i] } else if i == 0 { c[1] } else { c[2] })
+                m.sk_coin(xf, sk_round(0.250, 0.186, 0.050, m.sk_n(3, 1)), if near { 0.028 } else { 0.036 + 0.004 * i.to_f32() }, if near { 0.009 } else { 0.0 })
+                if near && i == 2 {
+                    m.ink(ink(0xE4DDEC, 0u8, 50u8))
+                    m.sk_coin(xf.compose(at(0.0, 0.0275, 0.0)), sk_round(0.176, 0.112, 0.030, 3), 0.007, 0.004)
+                    m.ink(c[1])
+                    m.sk_turn(xf.compose(at(0.0, 0.034, 0.0)), [pt(0.038, 0.0), pt(0.036, 0.004), pt(0.026, 0.004), pt(0.024, 0.0)], 14, 0)
+                    m.sk_ball(xf.compose(at(0.0, 0.0345, 0.0)), 0.014, 0.006, 0.0, 8, 0)
+                }
+            }
         }
         "rubber" => {
-            m.ink(ink(0x2A2B2E, 0u8, 190u8))
-            m.lathe(o(0.0, 0.0, 0.0), [pt(0.07, 0.02), pt(0.10, 0.0), pt(0.135, 0.02), pt(0.138, 0.05), pt(0.135, 0.075), pt(0.10, 0.092), pt(0.07, 0.075), pt(0.065, 0.045)], 14)
+            // Two moulded tyres with a chunky tread.
+            let k = ink(0x26272B, 0u8, 190u8)
+            m.ink(k)
+            if near {
+                for i in 0..2 {
+                    m.ink(if i == 0 { ink(0x1D1E21, 0u8, 195u8) } else { k })
+                    m.sk_turn(at(0.006 * i.to_f32(), 0.050 * i.to_f32(), 0.0), [pt(0.066, 0.020), pt(0.072, 0.004), pt(0.106, 0.0), pt(0.124, 0.008), pt(0.128, 0.024), pt(0.124, 0.040), pt(0.106, 0.048), pt(0.072, 0.044), pt(0.066, 0.028)], 18, 0)
+                }
+                m.ink(ink(0x303237, 0u8, 190u8))
+                for i in 0..20 { let a = TAU * i.to_f32() / 20.0; m.sk_tile(at(0.006 + 0.121 * cosf(a), 0.074, 0.121 * sinf(a)).yaw(-a).compose(at(0.0, 0.0, 0.0)).rotated_about(v(-sinf(a), 0.0, cosf(a)), -1.0), 0.032, 0.008, 0.018) }
+                m.ink(ink(0xD8D2C4, 0u8, 170u8))
+                m.sk_turn(at(0.006, 0.0985, 0.0), [pt(0.094, -0.001), pt(0.093, 0.0012), pt(0.086, 0.0012), pt(0.085, -0.001)], 20, 0)
+            } else { m.sk_turn(o, [pt(0.132, 0.0), pt(0.132, 0.074), pt(0.112, 0.096), pt(0.072, 0.092), pt(0.064, 0.02)], 0, 12) }
         }
         "sulfur" => {
-            m.ink(ink(0xF0D43A, 0u8, 190u8))
-            m.lathe(o(0.0, 0.0, 0.0), [pt(0.135, 0.0), pt(0.09, 0.065), pt(0.03, 0.11), pt(0.0, 0.115)], 9)
-            m.ink(ink(0xFBE76A, 0u8, 170u8))
-            m.rock(o(0.05, 0.06, 0.05), v(0.045, 0.04, 0.045), 3, 0.3, 0u32)
-            m.rock(o(-0.07, 0.045, 0.03), v(0.04, 0.035, 0.04), 4, 0.3, 0u32)
+            // Double pyramids of yellow on a pale crust.
+            let sun = ink(0xF2D22C, 0u8, 50u8)
+            let warm = ink(0xD9A81C, 0u8, 50u8)
+            let set = [(v(-0.040, 0.064, 0.006), 0.05f32, 0.100f32, 0.3f32), (v(0.058, 0.050, 0.030), 0.45f32, 0.078f32, 1.4f32), (v(0.034, 0.052, -0.062), -0.35f32, 0.074f32, 2.3f32), (v(-0.058, 0.036, 0.082), 0.55f32, 0.052f32, 0.9f32), (v(-0.098, 0.036, -0.044), -0.6f32, 0.052f32, 0.1f32), (v(0.020, 0.030, 0.096), 0.5f32, 0.044f32, 2.0f32), (v(0.108, 0.030, -0.028), 0.6f32, 0.042f32, 0.4f32)]
+            for i in 0..(if near { 7u64 } else { 4u64 }) {
+                let (p, lean, h, turn) = set[i]
+                let cuts: Vec<SkCut> = []
+                for k in 0..8 {
+                    let a = PI * 0.5 * (k % 4).to_f32() + PI * 0.25
+                    let s: f32 = if k < 4 { 1.0 } else { -1.0 }
+                    cuts.push(sk_cut(1.25 * cosf(a), s * 0.80, sinf(a), h * 0.50 * spread(i + 3, k, 0.94, 1.06)))
+                }
+                if near { cuts.push(sk_cut(0.05, 1.0, 0.0, h * 0.72)) }
+                m.ink(if i % 3 == 1 { ink(0xF9E564, 0u8, 50u8) } else { sun })
+                m.sk_solid(at(p.x, p.y, p.z).yaw(turn).pitch(lean), cuts, SkLook { bevel: if near { 0.004 } else { 0.0 }, alt: .Some(warm), mix: 0.35, edge: .Some(ink(0xFFF3A0, 0u8, 50u8)), seed: i })
+            }
+            m.ink(ink(0xD8CFA8, 0u8, 210u8))
+            m.sk_solid(at(0.0, 0.008, 0.0), sk_shatter(v(0.128, 0.026, 0.116), 5, if near { 10 } else { 5 }), SkLook { alt: .Some(ink(0xEADF9A, 0u8, 210u8)), mix: 0.5 })
         }
         "battery" => {
-            m.ink(ink(0x3E8E80, 20u8, 90u8))
-            m.lathe(o(0.0, 0.0, 0.0), [pt(0.075, 0.0), pt(0.075, 0.13), pt(0.0, 0.13)], 12)
+            // Glass-bodied cell between brass caps, charge glowing inside.
+            m.ink(ink(0x2F7F73, 20u8, 90u8))
+            m.sk_turn_lod(o, [pt(0.076, 0.0), pt(0.082, 0.006), pt(0.082, 0.026), pt(0.074, 0.032), pt(0.074, 0.118), pt(0.082, 0.124), pt(0.082, 0.144), pt(0.074, 0.152), pt(0.0, 0.152)], [pt(0.080, 0.0), pt(0.080, 0.152), pt(0.0, 0.152)], 18, 8)
             m.ink(BRASS)
-            m.lathe(o(0.0, 0.13, 0.0), [pt(0.079, -0.03), pt(0.079, 0.02), pt(0.03, 0.02), pt(0.03, 0.05), pt(0.0, 0.05)], 12)
+            m.sk_turn(at(0.0, 0.151, 0.0), [pt(0.062, 0.0), pt(0.060, 0.008), pt(0.028, 0.008), pt(0.026, 0.028), pt(0.018, 0.032), pt(0.0, 0.032)], 14, 6)
+            if near { for i in 0..2 { m.sk_turn(o, [pt(0.0845, 0.008 + 0.118 * i.to_f32()), pt(0.0855, 0.012 + 0.118 * i.to_f32()), pt(0.0855, 0.020 + 0.118 * i.to_f32()), pt(0.0845, 0.024 + 0.118 * i.to_f32())], 18, 0) } }
             m.ink(AMBER)
-            m.box_at(o(0.0, 0.065, 0.074), 0.05, 0.055, 0.012, 0.0)
+            if near {
+                for i in 0..3 { m.sk_slab(at(-0.030 + 0.030 * i.to_f32(), 0.075, 0.066 + 0.006 * (i % 2).to_f32()), 0.020, 0.066, 0.016, 0.004) }
+                m.ink(BRASS_LO)
+                for i in 0..6 { let a = TAU * (i.to_f32() + 0.5) / 6.0; m.sk_rod(v(0.079 * cosf(a), 0.020, 0.079 * sinf(a)), v(0.079 * cosf(a), 0.130, 0.079 * sinf(a)), 0.0055, 5) }
+                m.ink(RED)
+                m.sk_tile(at(0.0, 0.1592, 0.044), 0.018, 0.002, 0.005)
+                m.sk_tile(at(0.0, 0.1592, 0.044), 0.005, 0.002, 0.018)
+            } else { m.sk_slab(at(0.0, 0.075, 0.074), 0.060, 0.070, 0.02, 0.0) }
         }
         "carbon_fiber" => {
-            m.ink(ink(0x2A2D33, 90u8, 60u8))
-            m.lathe(bloodshot.Transform3D.align_y(v(-0.13, 0.075, 0.0), v(1.0, 0.0, 0.0)), [pt(0.045, 0.0), pt(0.075, 0.0), pt(0.075, 0.26), pt(0.045, 0.26), pt(0.045, 0.2)], 12)
-            m.ink(ink(0x565C68, 120u8, 50u8))
-            for i in 0..3 { m.band(bloodshot.Transform3D.align_y(v(-0.10 + 0.075 * i.to_f32(), 0.075, 0.0), v(1.0, 0.0, 0.0)), 0.07, 0.080, 0.03, 12) }
+            // A bolt of twill: the weave is in the paint.
+            let dark = ink(0x23262C, 60u8, 60u8)
+            let sheen = ink(0x68707F, 60u8, 60u8)
+            let q = sk_on(v(-0.132, 0.080, -0.012), v(1.0, 0.0, 0.0))
+            if near {
+                let g = bloodshot.Mesh3D {}
+                let inks: Vec<u64> = []
+                let n: u64 = 16
+                for i in 0..11 { for j in 0..n {
+                    let a0 = TAU * j.to_f32() / n.to_f32()
+                    let a1 = TAU * (j + 1).to_f32() / n.to_f32()
+                    let y0 = 0.024 * i.to_f32()
+                    let b = g.positions.len()
+                    for c in 0..4 {
+                        let a = if c == 0 || c == 3 { a0 } else { a1 }
+                        g.vertex(v(0.074 * cosf(a), if c < 2 { y0 } else { y0 + 0.024 }, 0.074 * sinf(a)), v(cosf(a), 0.0, sinf(a)), 0.0, 0.0)
+                    }
+                    oriented(mut g, b, b + 1, b + 2)
+                    oriented(mut g, b, b + 2, b + 3)
+                    inks.push((i + j) % 4)
+                } }
+                let k = m.sk_mark()
+                m.ink(dark)
+                m.add(g, q)
+                for c in 0..inks.len() { for e in 0..4 { m.parts[m.cur].inks[k + c * 4 + e] = if inks[c] < 2 { dark } else { sheen } } }
+                m.ink(dark)
+                m.sk_turn(q, [pt(0.074, 0.264), pt(0.060, 0.264), pt(0.058, 0.258), pt(0.046, 0.258), pt(0.044, 0.264), pt(0.034, 0.264)], 14, 0)
+                m.sk_turn(q, [pt(0.034, 0.0), pt(0.074, 0.0)], 14, 0)
+                // The loose end.
+                let s: Vec<bloodshot.V3> = []
+                for i in 0..5 { let t = i.to_f32() / 4.0; for j in 0..2 { s.push(v(-0.132 + 0.264 * j.to_f32(), 0.062 * (1.0 - t) * (1.0 - t) + 0.004, 0.060 + 0.066 * t)) } }
+                m.ink(dark)
+                m.sk_sheet(s, 2, 0.005)
+                m.ink(sheen)
+                for i in 1..5 { for j in 0..11 {
+                    if (i + j) % 4 > 1 { continue }
+                    let q = bloodshot.Mesh3D {}
+                    let x = -0.132 + 0.024 * j.to_f32()
+                    let n = v(0.0, s[i * 2].z - s[i * 2 - 2].z, s[i * 2 - 2].y - s[i * 2].y).unit()
+                    let a = s[(i - 1) * 2].add(v(0.132, 0.0, 0.0)).add(n.mul(0.0045))
+                    let b = s[i * 2].add(v(0.132, 0.0, 0.0)).add(n.mul(0.0045))
+                    for c in [v(x, a.y, a.z), v(x + 0.024, a.y, a.z), v(x + 0.024, b.y, b.z), v(x, b.y, b.z)] { q.vertex(c, n, 0.0, 0.0) }
+                    oriented(mut q, 0, 1, 2)
+                    oriented(mut q, 0, 2, 3)
+                    m.add(q, o)
+                } }
+                m.ink(ink(0xC8AE84, 0u8, 190u8))
+                m.sk_turn(q, [pt(0.034, 0.268), pt(0.026, 0.268), pt(0.026, 0.200)], 10, 0)
+            } else {
+                m.ink(dark)
+                m.sk_turn(q, [pt(0.0, 0.0), pt(0.076, 0.0), pt(0.076, 0.264), pt(0.0, 0.264)], 0, 8)
+                m.ink(sheen)
+                for i in 0..3 { m.sk_turn(q, [pt(0.079, 0.030 + 0.080 * i.to_f32()), pt(0.079, 0.066 + 0.080 * i.to_f32())], 0, 8) }
+            }
         }
         "composite" => {
-            let cs = [ink(0x3B3F48, 80u8, 80u8), ink(0xD9B36A, 0u8, 130u8), ink(0x3B3F48, 80u8, 80u8), ink(0x8FC2B4, 0u8, 70u8)]
-            for i in 0..4 {
-                m.ink(cs[i])
-                m.box_at(o(0.012 * i.to_f32() - 0.018, 0.018 + 0.036 * i.to_f32(), 0.0).yaw(0.15), 0.23, 0.035, 0.19, 0.0)
+            // Laminate cut in steps so every ply shows.
+            let ply = [ink(0x2F343D, 60u8, 80u8), ink(0xE0B461, 0u8, 130u8), ink(0x2F343D, 60u8, 80u8), ink(0x7FC0B0, 0u8, 80u8), ink(0x3C424D, 60u8, 80u8)]
+            for i in 0..5 {
+                if !near && i == 2 { continue }
+                let w = 0.262 - 0.034 * i.to_f32()
+                m.ink(ply[i])
+                m.sk_coin(at(-0.017 * i.to_f32() + 0.004, 0.0265 * i.to_f32(), 0.0).yaw(0.15), sk_round(w, 0.212 - 0.004 * i.to_f32(), 0.010, 1), if near { 0.0262 } else { 0.0265 }, if near { 0.004 } else { 0.0 })
             }
-            m.ink(GOLD)
-            m.stud(o(0.0, 0.142, 0.0), 0.035)
+            if near {
+                // Cross-hatched top ply, riveted.
+                let t = at(-0.064, 0.1322, 0.0).yaw(0.15)
+                m.ink(ink(0x59616F, 60u8, 80u8))
+                for i in 0..5 { m.sk_tile(t.compose(at(0.0, 0.0, 0.034 * (i.to_f32() - 2.0))), 0.100, 0.0015, 0.007); m.sk_tile(t.compose(at(0.020 * (i.to_f32() - 2.0), 0.0004, 0.0)), 0.006, 0.0015, 0.164) }
+                m.ink(GOLD)
+                for i in 0..4 { m.sk_rivet(t.compose(at((if i % 2 == 0 { -0.052 } else { 0.052 }), 0.0, (if i < 2 { -0.084 } else { 0.084 }))), 0.012) }
+            } else { m.ink(GOLD); m.sk_tile(at(-0.064, 0.1335, 0.0).yaw(0.15), 0.05, 0.0, 0.05) }
         }
         "aerogel" => {
-            m.ink(ink(0xBFE3FA, 0u8, 30u8))
-            m.box(0.0, 0.02, 0.0, 0.19, 0.15, 0.19, 0.03)
+            // A block of frozen smoke in a brass cradle.
+            let smoke = Ink { rgb: 0xC4E4FA, rough: 30u8 }
+            let k = m.sk_mark()
+            m.ink(smoke)
+            let cuts = [sk_cut(1.0, 0.0, 0.0, 0.094), sk_cut(-1.0, 0.0, 0.0, 0.094), sk_cut(0.0, 1.0, 0.0, 0.158), sk_cut(0.0, -1.0, 0.0, -0.018), sk_cut(0.0, 0.0, 1.0, 0.094), sk_cut(0.0, 0.0, -1.0, 0.094), sk_cut(1.0, 1.0, 0.9, 0.172)]
+            m.sk_solid(o, cuts, SkLook { bevel: if near { 0.014 } else { 0.0 }, edge: .Some(ink(0xEFFAFF, 0u8, 30u8)) })
+            m.sk_paint(k) { p, n => sk_mix(sk_mix(Ink { rgb: 0x86BCE8, ..smoke }, smoke, p.y / 0.12), WHITE, if n.y > 0.5 { 0.45 } else { 0.0 }) }
             m.ink(BRASS)
-            m.box(0.0, 0.0, 0.0, 0.23, 0.025, 0.23, 0.0)
-            m.ink(Ink { rgb: 0xE6F6FF, rough: 40u8, glow: 60u8 })
-            m.box(0.0, 0.165, 0.0, 0.11, 0.012, 0.11, 0.0)
+            m.sk_coin(o, sk_round(0.232, 0.232, 0.022, m.sk_n(2, 1)), 0.022, if near { 0.005 } else { 0.0 })
+            if near {
+                for i in 0..4 {
+                    let q = o.yaw(PI * 0.5 * i.to_f32())
+                    m.sk_bar(q.point(v(0.102, 0.018, 0.0)), q.point(v(0.102, 0.070, 0.0)), 0.034, 0.010, 0.002)
+                    m.sk_bolt(q.compose(at(0.098, 0.022, 0.098)), 0.010)
+                }
+                // Bubbles caught inside, near the skin.
+                m.ink(Ink { rgb: 0xF4FBFF, rough: 40u8, glow: 60u8 })
+                let b = [v(-0.04, 0.158, 0.02), v(0.02, 0.158, -0.04), v(0.0, 0.158, 0.05), v(-0.055, 0.158, -0.05), v(-0.03, 0.10, 0.094), v(0.03, 0.07, 0.094), v(0.0, 0.13, 0.094)]
+                for i in 0..4 { m.sk_ball(at(b[i].x, b[i].y - 0.003, b[i].z - (if i > 3 { 0.003 } else { 0.0 })), 0.009 + 0.003 * (i % 3).to_f32(), 0.009, -0.4, 7, 0) }
+            }
         }
         "heat_tile" => {
-            m.ink(ink(0x2A2A2C, 0u8, 150u8))
-            m.prism(o(0.0, 0.0, 0.0), [pt(0.135, 0.0), pt(0.135, 0.05), pt(0.12, 0.065), pt(0.0, 0.065)], 6)
-            m.ink(SALT)
-            m.prism(o(0.0, 0.065, 0.0), [pt(0.07, 0.0), pt(0.06, 0.012), pt(0.0, 0.012)], 6)
+            // Seven black tiles, embers in the gaps.
             m.ink(FIRE)
-            m.prism(o(0.0, 0.018, 0.0), [pt(0.1385, 0.0), pt(0.1385, 0.012)], 6)
+            m.sk_turn_flat(o, [pt(if near { 0.098 } else { 0.128 }, 0.006), pt(if near { 0.098 } else { 0.128 }, 0.040), pt(0.0, 0.040)], if near { 12 } else { 6 })
+            let black = ink(0x2B2B2F, 0u8, 150u8)
+            for i in 0..(if near { 7u64 } else { 1u64 }) {
+                let a = TAU * i.to_f32() / 6.0 + PI / 6.0
+                let d: f32 = if i == 6 || !near { 0.0 } else { 0.0855 }
+                m.ink(if i == 6 { ink(0xE9E3D6, 0u8, 160u8) } else if i % 2 == 0 { black } else { ink(0x3A3A40, 0u8, 150u8) })
+                let q = at(d * cosf(a), 0.0, d * sinf(a))
+                if near {
+                    m.sk_turn_flat(q, [pt(0.0465, 0.0), pt(0.0465, 0.052), pt(0.038, 0.062), pt(0.0, 0.062)], 6)
+                    m.ink(if i == 6 { RED } else { ink(0x55555C, 0u8, 150u8) })
+                    m.sk_turn_flat(q, [pt(0.018, 0.0618), pt(0.016, 0.0665), pt(0.0, 0.0665)], 6)
+                } else {
+                    m.sk_turn_flat(q, [pt(0.134, 0.0), pt(0.134, 0.030), pt(0.112, 0.062), pt(0.0, 0.062)], 6)
+                    m.ink(SALT)
+                    m.sk_turn_flat(q, [pt(0.044, 0.062), pt(0.0, 0.066)], 6)
+                    m.ink(FIRE)
+                    m.sk_turn_flat(q, [pt(0.128, 0.040), pt(0.119, 0.054)], 6)
+                }
+            }
         }
         "superalloy" => {
-            m.ingot(ink(0xD0A2C8, 220u8, 50u8), o(0.0, 0.0, 0.0), 0.135, 0.085, 0.085)
+            let a = ink(0xC79AC4, 220u8, 54u8)
+            m.it_ingot(a, o, 0.274, 0.086, 0.178, a)
             m.ink(GOLD)
-            m.gear(o(0.0, 0.092, 0.0), 0.05, 7, 0.02, 0)
+            m.sk_wheel(at(0.0, 0.0855, 0.0), SkWheel { r: 0.056, h: 0.010, teeth: if near { 10 } else { 6 }, spokes: if near { 4 } else { 0 }, hub: 0.36 })
+            if near { m.ink(ink(0xF1D6EE, 220u8, 48u8)); for i in 0..2 { m.sk_slab(at(if i == 0 { -0.086 } else { 0.086 }, 0.086, 0.0), 0.012, 0.010, 0.070, 0.003) } }
         }
         "solid_fuel" => {
-            m.ink(ink(0x3A2A24, 0u8, 200u8))
-            m.prism(o(0.0, 0.0, 0.0).yaw(0.4), [pt(0.115, 0.0), pt(0.13, 0.03), pt(0.13, 0.075), pt(0.10, 0.10), pt(0.05, 0.10)], 6)
-            m.ink(FIRE)
-            m.prism(o(0.0, 0.0, 0.0).yaw(0.4), [pt(0.05, 0.10), pt(0.03, 0.07), pt(0.0, 0.07)], 6)
+            // Pressed charge with six burning bores.
+            let k = ink(0x3B2A23, 0u8, 200u8)
+            m.ink(k)
+            m.sk_turn_flat_lod(o.yaw(0.4), [pt(0.116, 0.0), pt(0.132, 0.012), pt(0.132, 0.034)], [pt(0.132, 0.0), pt(0.132, 0.034)], 6)
             m.ink(RED)
-            m.prism(o(0.0, 0.04, 0.0).yaw(0.4), [pt(0.134, 0.0), pt(0.134, 0.024)], 6)
+            m.sk_turn_flat(o.yaw(0.4), [pt(0.135, 0.034), pt(0.135, 0.062)], 6)
+            m.ink(k)
+            if near {
+                let rim = ring_pts(0.132, 6, 0.4)
+                let holes: Vec<Vec<bloodshot.Point2>> = [ring_pts(0.030, 8, 0.0)]
+                for i in 0..6 { let a = TAU * i.to_f32() / 6.0 + 0.12; holes.push(ring_pts(0.0155, 6, 0.0).map { p => bloodshot.pt2(p.x + 0.078 * cosf(a), p.y + 0.078 * sinf(a)) }) }
+                m.sk_plate(at(0.0, 0.062, 0.0), rim, holes, 0.036, 0.012)
+                m.ink(FIRE)
+                m.sk_turn_flat(at(0.0, 0.080, 0.0), [pt(0.100, 0.0), pt(0.0, 0.0)], 12)
+                m.ink(BRASS)
+                m.sk_turn(at(0.0, 0.094, 0.0), [pt(0.040, 0.0), pt(0.040, 0.006), pt(0.032, 0.008), pt(0.030, 0.0)], 12, 0)
+            } else {
+                m.sk_turn_flat(o.yaw(0.4), [pt(0.132, 0.062), pt(0.112, 0.098), pt(0.048, 0.098)], 6)
+                m.ink(FIRE)
+                m.sk_turn_flat(o.yaw(0.4), [pt(0.048, 0.098), pt(0.0, 0.080)], 6)
+            }
         }
         "fuel_rod" => {
-            m.ink(STEEL)
-            for i in 0..3 {
-                let a = TAU * i.to_f32() / 3.0 + 0.5
-                m.ink(Ink { rgb: 0xA8F04A, rough: 100u8, glow: 190u8 })
-                m.tube(v(0.064 * cosf(a), 0.02, 0.064 * sinf(a)), v(0.05 * cosf(a), 0.21, 0.05 * sinf(a)), 0.032, 0.030, 6, false)
+            // Seven glowing pins in spacer grids.
+            m.ink(Ink { rgb: 0xA8F04A, rough: 100u8, glow: 190u8 })
+            let n: u64 = if near { 7 } else { 3 }
+            for i in 0..n {
+                let a = TAU * i.to_f32() / (if near { 6.0 } else { 3.0 })
+                let d: f32 = if i == 6 { 0.0 } else { 0.056 }
+                m.sk_turn(at(d * cosf(a), 0.0, d * sinf(a)), [pt(if near { 0.019 } else { 0.034 }, 0.026), pt(if near { 0.019 } else { 0.034 }, 0.214)], 8, 5)
             }
             m.ink(BLUED)
-            m.lathe(o(0.0, 0.0, 0.0), [pt(0.10, 0.0), pt(0.10, 0.035), pt(0.0, 0.035)], 10)
-            m.lathe(o(0.0, 0.20, 0.0), [pt(0.066, 0.0), pt(0.066, 0.03), pt(0.03, 0.045), pt(0.0, 0.045)], 10)
+            m.sk_turn_lod(o, [pt(0.094, 0.0), pt(0.100, 0.006), pt(0.100, 0.026), pt(0.092, 0.034), pt(0.0, 0.034)], [pt(0.100, 0.0), pt(0.100, 0.034), pt(0.0, 0.034)], 16, 7)
+            m.sk_turn(at(0.0, 0.202, 0.0), [pt(0.0, 0.0), pt(0.080, 0.0), pt(0.084, 0.006), pt(0.084, 0.020), pt(0.074, 0.028), pt(0.0, 0.028)], 16, 0)
+            if near {
+                m.ink(STEEL)
+                for i in 0..2 { m.sk_turn(at(0.0, 0.080 + 0.060 * i.to_f32(), 0.0), [pt(0.074, 0.0), pt(0.082, 0.002), pt(0.082, 0.012), pt(0.074, 0.014)], 14, 0) }
+                m.ink(BRASS)
+                m.sk_tube(sk_flow([sk_k(-0.040, 0.226, 0.0, 0.0075), sk_k(-0.034, 0.250, 0.0, 0.0075), sk_k(0.034, 0.250, 0.0, 0.0075), sk_k(0.040, 0.226, 0.0, 0.0075)], 3), 6)
+                m.sk_bolts(at(0.0, 0.230, 0.0), 0.058, 6, 0.008)
+            } else { m.sk_turn(at(0.0, 0.202, 0.0), [pt(0.084, 0.0), pt(0.080, 0.028), pt(0.0, 0.034)], 0, 7) }
         }
-        "ruby" => m.jewel(ink(0xC2273B, 0u8, 24u8), ink(0xEA5A68, 0u8, 20u8), 1.0, false)
-        "sapphire" => m.jewel(ink(0x2A58C4, 0u8, 24u8), ink(0x6C9AF0, 0u8, 20u8), 1.0, false)
-        "emerald" => m.jewel(ink(0x1F9A5C, 0u8, 24u8), ink(0x62D69A, 0u8, 20u8), 1.0, false)
-        "ruby2" => m.jewel(Ink { rgb: 0xDA2F48, rough: 20u8, glow: 40u8 }, Ink { rgb: 0xFF8290, rough: 16u8, glow: 70u8 }, 1.12, true)
-        "sapphire2" => m.jewel(Ink { rgb: 0x2F66E0, rough: 20u8, glow: 40u8 }, Ink { rgb: 0x90B8FF, rough: 16u8, glow: 70u8 }, 1.12, true)
-        "emerald2" => m.jewel(Ink { rgb: 0x22B46C, rough: 20u8, glow: 40u8 }, Ink { rgb: 0x86F0BA, rough: 16u8, glow: 70u8 }, 1.12, true)
-        "dial_red" => m.watch(ink(0xC8412C, 0u8, 80u8), WHITE)
-        "dial_green" => m.watch(ink(0x4C9A5E, 0u8, 80u8), WHITE)
-        "dial_blue" => m.watch(ink(0x2F62AE, 0u8, 80u8), WHITE)
-        "dial_amber" => m.watch(ink(0xF0A52E, 0u8, 80u8), BLACK)
-        "dial_violet" => m.watch(ink(0x7D4BA6, 0u8, 80u8), WHITE)
-        "dial_white" => m.watch(ink(0xF8F5EA, 0u8, 80u8), BLACK)
-        "dial_black" => m.watch(ink(0x222428, 0u8, 60u8), GOLD)
+        "ruby" => m.it_gem(0, ink(0xA81530, 0u8, 22u8), ink(0xF0485E, 0u8, 20u8), false)
+        "sapphire" => m.it_gem(1, ink(0x1C43AC, 0u8, 22u8), ink(0x5A8CF2, 0u8, 20u8), false)
+        "emerald" => m.it_gem(2, ink(0x12804A, 0u8, 22u8), ink(0x46CC8A, 0u8, 20u8), false)
+        "ruby2" => m.it_gem(0, Ink { rgb: 0xC81E3C, rough: 20u8, glow: 40u8 }, Ink { rgb: 0xFF7488, rough: 20u8, glow: 40u8 }, true)
+        "sapphire2" => m.it_gem(1, Ink { rgb: 0x2456D0, rough: 20u8, glow: 40u8 }, Ink { rgb: 0x82AEFF, rough: 20u8, glow: 40u8 }, true)
+        "emerald2" => m.it_gem(2, Ink { rgb: 0x189E5C, rough: 20u8, glow: 40u8 }, Ink { rgb: 0x74EBB0, rough: 20u8, glow: 40u8 }, true)
+        "dial_red" => m.it_watch(0)
+        "dial_green" => m.it_watch(1)
+        "dial_blue" => m.it_watch(2)
+        "dial_amber" => m.it_watch(3)
+        "dial_violet" => m.it_watch(4)
+        "dial_white" => m.it_watch(5)
+        "dial_black" => m.it_watch(6)
+        _ => it_grand(mut m, id)
+    }
+}
+
+/// Parts for the Ark: bigger ideas in the same small space.
+priv fn it_grand(mut m: Model, id: str) {
+    let near = m.detail > 1
+    let o = at(0.0, 0.0, 0.0)
+    match id {
         "thruster" => {
-            m.ink(IRON_HI)
-            m.lathe(o(0.0, 0.0, 0.0), [pt(0.09, 0.02), pt(0.13, 0.0), pt(0.105, 0.075), pt(0.05, 0.125), pt(0.05, 0.14)], 12)
+            // Bell with cooling ribs, gimbal ring, enamel injector head.
             m.ink(COPPER)
-            m.band(o(0.0, 0.045, 0.0), 0.105, 0.127, 0.022, 12)
+            m.sk_turn_lod(o, [pt(0.112, 0.004), pt(0.124, 0.0), pt(0.130, 0.006), pt(0.122, 0.030), pt(0.104, 0.062), pt(0.078, 0.092), pt(0.054, 0.112), pt(0.048, 0.126), pt(0.054, 0.138)], [pt(0.130, 0.0), pt(0.108, 0.060), pt(0.050, 0.124)], 16, 9)
+            if near {
+                m.ink(ink(0xDD8D5C, 210u8, 80u8))
+                for i in 0..14 {
+                    let a = TAU * i.to_f32() / 14.0
+                    let c = cosf(a)
+                    let s = sinf(a)
+                    m.sk_bar(v(0.124 * c, 0.028, 0.124 * s), v(0.082 * c, 0.092, 0.082 * s), 0.006, 0.008, 0.0)
+                }
+                m.ink(BRASS)
+                m.sk_turn(at(0.0, 0.010, 0.0), [pt(0.126, 0.0), pt(0.133, 0.003), pt(0.131, 0.012), pt(0.120, 0.015)], 16, 0)
+                m.sk_turn(at(0.0, 0.100, 0.0), [pt(0.066, 0.0), pt(0.077, 0.003), pt(0.077, 0.011), pt(0.062, 0.014)], 14, 0)
+            }
             m.ink(ENAMEL)
-            m.drum(0.0, 0.135, 0.0, 0.08, 0.07, 10)
+            m.sk_turn_lod(at(0.0, 0.134, 0.0), [pt(0.056, 0.0), pt(0.078, 0.006), pt(0.082, 0.014), pt(0.082, 0.044), pt(0.072, 0.056), pt(0.0, 0.056)], [pt(0.080, 0.0), pt(0.080, 0.050), pt(0.0, 0.056)], 16, 8)
             m.ink(RED)
-            m.drum(0.0, 0.2, 0.0, 0.045, 0.03, 6)
+            m.sk_turn(at(0.0, 0.190, 0.0), [pt(0.040, 0.0), pt(0.040, 0.020), pt(0.030, 0.028), pt(0.0, 0.028)], 10, 5)
+            if near {
+                m.ink(BLUED)
+                m.sk_bolts(at(0.0, 0.190, 0.0), 0.058, 6, 0.008)
+                m.ink(STEEL)
+                for i in 0..2 { let s: f32 = if i == 0 { -1.0 } else { 1.0 }; m.sk_tube(sk_flow([sk_k(0.074 * s, 0.170, 0.034, 0.009), sk_k(0.106 * s, 0.158, 0.048, 0.009), sk_k(0.108 * s, 0.112, 0.046, 0.009), sk_k(0.084 * s, 0.096, 0.036, 0.009)], 2), 6) }
+            }
         }
         "turbopump" => {
+            // A snail: the volute grows as it turns, then leaves as a pipe.
             m.ink(ENAMEL)
-            m.lathe(o(0.0, 0.0, 0.0), [pt(0.085, 0.0), pt(0.12, 0.03), pt(0.12, 0.08), pt(0.08, 0.11), pt(0.0, 0.11)], 12)
-            m.ink(COPPER)
-            m.tube(v(0.05, 0.055, 0.085), v(0.15, 0.055, 0.085), 0.036, 0.042, 8, true)
+            let n = m.sk_n(13, 5)
+            let path: Vec<SkKnot> = []
+            for i in 0..(n + 1) {
+                let t = i.to_f32() / n.to_f32()
+                let a = 0.3 + t * 5.6
+                let r = 0.024 + 0.024 * t
+                path.push(SkKnot { p: v(-0.014 + (0.062 + 0.012 * t) * cosf(a), 0.056, (0.062 + 0.012 * t) * sinf(a)), r })
+            }
+            let e = path[path.len() - 1]
+            path.push(SkKnot { p: e.p.add(v(0.045, 0.0, 0.052)), r: 0.044 })
+            if near { path.push(SkKnot { p: e.p.add(v(0.072, 0.0, 0.080)), r: 0.044 }) }
+            m.sk_tube(path, m.sk_n(8, 4))
+            if near {
+                m.ink(BRASS)
+                let p = path[path.len() - 1]
+                m.sk_turn(sk_on(p.p.sub(v(0.010, 0.0, 0.011)), v(0.66, 0.0, 0.75)), [pt(0.044, 0.0), pt(0.056, 0.002), pt(0.056, 0.014), pt(0.040, 0.016), pt(0.034, 0.004), pt(0.0, 0.004)], 12, 0)
+            }
             m.ink(BLUED)
-            m.drum(0.0, 0.105, 0.0, 0.055, 0.075, 8)
+            m.sk_turn_lod(at(-0.014, 0.0, 0.0), [pt(0.052, 0.060), pt(0.052, 0.104), pt(0.044, 0.112), pt(0.044, 0.150), pt(0.036, 0.158), pt(0.0, 0.158)], [pt(0.052, 0.060), pt(0.044, 0.158)], 12, 6)
             m.ink(BRASS)
-            m.gear(o(0.0, 0.19, 0.0), 0.075, 7, 0.025, 0)
+            m.sk_wheel(at(-0.014, 0.170, 0.0), SkWheel { r: 0.080, h: 0.020, teeth: if near { 11 } else { 6 }, spokes: if near { 4 } else { 0 }, hub: 0.30 })
+            if near {
+                m.ink(STEEL)
+                m.sk_turn(at(-0.014, 0.156, 0.0), [pt(0.016, 0.0), pt(0.016, 0.040), pt(0.010, 0.046), pt(0.0, 0.046)], 8, 0)
+                m.ink(COPPER)
+                for i in 0..3 { m.sk_turn(at(-0.014, 0.114 + 0.011 * i.to_f32(), 0.0), [pt(0.043, 0.0), pt(0.051, 0.0035), pt(0.043, 0.007)], 12, 0) }
+            }
         }
         "astrolabe" => {
+            // Limb, plate, pierced rete and a rule across it.
             m.ink(GOLD)
-            m.band(o(0.0, 0.0, 0.0), 0.10, 0.138, 0.03, 16)
+            m.sk_turn_lod(o, [pt(0.130, 0.0), pt(0.138, 0.006), pt(0.138, 0.020), pt(0.130, 0.028), pt(0.108, 0.028), pt(0.104, 0.018)], [pt(0.138, 0.0), pt(0.134, 0.028), pt(0.102, 0.022)], 24, 11)
             m.ink(BLUED)
-            m.lathe(o(0.0, 0.0, 0.0), [pt(0.102, 0.015), pt(0.0, 0.015)], 12)
-            m.ink(GOLD)
-            m.hoop(o(0.025, 0.03, 0.01), 0.056, 0.011, 10, 3)
-            m.box_at(o(0.0, 0.045, 0.0).yaw(0.8), 0.24, 0.014, 0.026, 0.0)
+            m.sk_turn(o, [pt(0.106, 0.015), pt(0.0, 0.015)], 16, 8)
+            if near {
+                m.ink(BRASS_LO)
+                for i in 0..18 { m.sk_tile(o.yaw(TAU * i.to_f32() / 18.0).compose(at(0.119, 0.028, 0.0)), if i % 6 == 0 { 0.018 } else { 0.010 }, 0.0015, 0.004) }
+                m.ink(GOLD)
+                m.sk_hoop(at(0.0, 0.024, 0.024), 0.066, 0.0058, 18, 0)
+                m.sk_hoop(at(0.0, 0.024, 0.0), 0.098, 0.0045, 22, 0)
+                m.sk_slab(at(0.0, 0.024, 0.0), 0.196, 0.008, 0.009, 0.0)
+                // Star pointers: little flames.
+                for i in 0..7 {
+                    let a = TAU * i.to_f32() / 7.0 + 0.35
+                    let b = a + 0.45
+                    m.sk_coin(at(0.0, 0.021, 0.0), [bloodshot.pt2(0.094 * cosf(a), 0.094 * sinf(a)), bloodshot.pt2(0.094 * cosf(a + 0.16), 0.094 * sinf(a + 0.16)), bloodshot.pt2(0.050 * cosf(b), 0.050 * sinf(b))], 0.006, 0.0)
+                }
+                m.sk_tube(sk_flow([sk_k(-0.018, 0.016, -0.134, 0.0052), sk_k(-0.022, 0.020, -0.152, 0.0052), sk_k(0.0, 0.022, -0.166, 0.0052), sk_k(0.022, 0.020, -0.152, 0.0052), sk_k(0.018, 0.016, -0.134, 0.0052)], 2), 5)
+            } else { m.ink(GOLD); m.sk_turn(at(0.0, 0.0, 0.024), [pt(0.066, 0.018), pt(0.050, 0.022)], 0, 9) }
+            m.ink(if near { ENAMEL } else { GOLD })
+            m.sk_slab(at(0.0, 0.037, 0.0).yaw(0.8), 0.246, 0.006, 0.020, 0.002)
             m.ink(RED)
-            m.stud(o(0.0, 0.048, 0.0), 0.024)
+            m.sk_turn(at(0.0, 0.034, 0.0), [pt(0.018, 0.0), pt(0.018, 0.012), pt(0.010, 0.018), pt(0.0, 0.018)], 9, 5)
         }
         "hull_section" => {
-            let q = bloodshot.Mesh3D.arc_shell(bloodshot.ArcShellOptions { r_inner: 0.155, r_outer: 0.18, height: 0.24, start_rad: PI * 0.22, sweep_rad: PI * 0.56, segments: 7 })
+            // Curved enamel skin over ribs, with a porthole.
+            let row: Vec<bloodshot.V3> = []
+            let n = m.sk_n(9, 5)
+            for i in 0..(n + 1) { for j in 0..2 {
+                let a = -0.88 + 1.76 * i.to_f32() / n.to_f32()
+                row.push(v(0.180 * sinf(a), -0.092 + 0.180 * cosf(a), -0.124 + 0.248 * j.to_f32()))
+            } }
             m.ink(ENAMEL)
-            m.add(q, bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, 0.0, 1.0), z: v(0.0, -1.0, 0.0), origin: v(0.0, -0.09, 0.0) })
-            m.ink(BRASS)
-            m.stud(o(-0.07, 0.075, 0.08), 0.014)
-            m.stud(o(0.07, 0.075, 0.08), 0.014)
-            m.stud(o(-0.07, 0.075, -0.08), 0.014)
-            m.stud(o(0.07, 0.075, -0.08), 0.014)
+            m.sk_sheet(row, 2, 0.014)
+            if near {
+                m.ink(BLUED)
+                for k in 0..3 { for i in 0..8 {
+                    let a = -0.88 + 0.22 * i.to_f32()
+                    m.sk_bar(v(0.166 * sinf(a), -0.092 + 0.166 * cosf(a), -0.112 + 0.112 * k.to_f32()), v(0.166 * sinf(a + 0.22), -0.092 + 0.166 * cosf(a + 0.22), -0.112 + 0.112 * k.to_f32()), 0.016, 0.022, 0.0)
+                } }
+                m.ink(BRASS)
+                for i in 0..7 { for k in 0..2 {
+                    let a = -0.75 + 0.25 * i.to_f32()
+                    let d = v(sinf(a), cosf(a), 0.0)
+                    m.sk_rivet(sk_on(v(0.187 * d.x, -0.092 + 0.187 * d.y, if k == 0 { -0.108 } else { 0.108 }), d), 0.0085)
+                } }
+            }
             m.ink(RED)
-            m.box_at(o(0.0, 0.091, 0.0), 0.035, 0.006, 0.24, 0.0)
+            for s in 0..2 { let a: f32 = if s == 0 { -0.50 } else { 0.50 }; m.sk_tile(sk_on(v(0.1865 * sinf(a), -0.092 + 0.1865 * cosf(a), 0.0), v(sinf(a), cosf(a), 0.0)).yaw(0.0), 0.026, 0.003, 0.196) }
+            m.ink(BRASS)
+            m.sk_turn_lod(at(0.0, 0.090, 0.0), [pt(0.054, 0.0), pt(0.054, 0.010), pt(0.048, 0.016), pt(0.038, 0.016), pt(0.034, 0.008)], [pt(0.054, 0.0), pt(0.050, 0.014), pt(0.034, 0.008)], 16, 8)
+            m.ink(SEAGLASS_LO)
+            m.sk_turn(at(0.0, 0.090, 0.0), [pt(0.035, 0.008), pt(0.0, 0.010)], 16, 8)
+            if near { m.ink(GOLD); m.sk_bolts(at(0.0, 0.105, 0.0), 0.043, 8, 0.0052) }
         }
         "life_support" => {
+            // Scrubber: an algae dome, two gas bottles, a gauge.
             m.ink(ENAMEL)
-            m.box(0.0, 0.0, 0.0, 0.23, 0.12, 0.16, 0.025)
-            m.ink(ink(0x79C98A, 0u8, 60u8))
-            m.dome(o(-0.045, 0.12, 0.0), 0.06, 0.07, 8, 0.0)
-            m.ink(BLUE_HI)
-            m.lathe(o(0.065, 0.10, 0.0), [pt(0.032, 0.0), pt(0.032, 0.09), pt(0.0, 0.11)], 8)
+            m.sk_slab(at(0.0, 0.052, 0.0), 0.240, 0.092, 0.170, 0.016)
             m.ink(BRASS)
-            m.box(0.0, 0.055, 0.0, 0.235, 0.02, 0.165, 0.0)
+            m.sk_slab(at(0.0, 0.010, 0.0), 0.248, 0.018, 0.178, 0.004)
+            m.ink(ink(0x5DBB72, 0u8, 44u8))
+            m.sk_ball(at(-0.052, 0.104, 0.008), 0.056, 0.074, 0.0, 14, 7)
+            m.ink(BRASS)
+            m.sk_turn(at(-0.052, 0.094, 0.008), [pt(0.066, 0.0), pt(0.066, 0.010), pt(0.056, 0.016)], 14, 7)
+            for i in 0..2 {
+                let z: f32 = if i == 0 { -0.036 } else { 0.036 }
+                if !near && i == 1 { continue }
+                m.ink(if i == 0 { BLUE_HI } else { ink(0xE8EEF2, 0u8, 80u8) })
+                m.sk_turn_lod(at(0.062, 0.096, if near { z } else { 0.0 }), [pt(0.030, 0.0), pt(0.030, 0.058), pt(0.022, 0.074), pt(0.011, 0.080), pt(0.011, 0.090), pt(0.0, 0.090)], [pt(0.036, 0.0), pt(0.036, 0.064), pt(0.0, 0.090)], 10, 6)
+            }
+            if near {
+                m.ink(ink(0xB9F0B4, 0u8, 44u8))
+                for i in 0..6 { let a = 1.1 * i.to_f32(); m.sk_ball(at(-0.052 + 0.034 * cosf(a), 0.150 + 0.012 * sinf(2.0 * a), 0.008 + 0.034 * sinf(a)), 0.012, 0.012, 0.0, 6, 0) }
+                m.ink(COPPER)
+                m.sk_tube(sk_flow([sk_k(0.062, 0.184, -0.036, 0.0065), sk_k(0.050, 0.202, -0.030, 0.0065), sk_k(0.010, 0.190, -0.024, 0.0065), sk_k(-0.006, 0.150, -0.016, 0.0065)], 3), 6)
+                m.ink(BRASS)
+                m.sk_turn(sk_on(v(-0.050, 0.054, 0.084), v(0.0, 0.0, 1.0)), [pt(0.026, 0.0), pt(0.026, 0.008), pt(0.021, 0.010)], 12, 0)
+                m.ink(WHITE)
+                m.sk_turn(sk_on(v(-0.050, 0.054, 0.084), v(0.0, 0.0, 1.0)), [pt(0.022, 0.007), pt(0.0, 0.007)], 12, 0)
+                m.ink(RED)
+                m.sk_slab(at(-0.046, 0.058, 0.092).rotated_about(v(0.0, 0.0, 1.0), 0.8), 0.018, 0.004, 0.003, 0.0)
+                m.ink(DARK)
+                for i in 0..4 { m.sk_slab(at(0.052, 0.036 + 0.012 * i.to_f32(), 0.085), 0.078, 0.005, 0.004, 0.0) }
+            }
         }
         "cryotank" => {
-            m.ink(ink(0xDFF0F4, 0u8, 60u8))
-            m.lathe(o(0.0, 0.0, 0.0), [pt(0.06, 0.0), pt(0.10, 0.035), pt(0.10, 0.15), pt(0.055, 0.20), pt(0.0, 0.205)], 12)
+            let ice = ink(0xDDF0F6, 0u8, 80u8)
+            let k = m.sk_mark()
+            m.ink(ice)
+            m.sk_turn_lod(o, [pt(0.052, 0.014), pt(0.084, 0.024), pt(0.100, 0.046), pt(0.102, 0.070), pt(0.102, 0.140), pt(0.094, 0.170), pt(0.070, 0.194), pt(0.036, 0.204), pt(0.0, 0.206)], [pt(0.070, 0.010), pt(0.102, 0.060), pt(0.102, 0.146), pt(0.0, 0.206)], 18, 7)
+            // Frost creeps down from the crown.
+            m.sk_paint(k) { p, n => sk_mix(Ink { rgb: 0x9CCBE0, ..ice }, ice, (p.y - 0.05) / 0.10 + 0.2 * n.x) }
             m.ink(BLUE_HI)
-            m.band(o(0.0, 0.08, 0.0), 0.09, 0.112, 0.035, 12)
+            m.sk_turn_lod(at(0.0, 0.074, 0.0), [pt(0.100, 0.0), pt(0.109, 0.004), pt(0.109, 0.030), pt(0.100, 0.034)], [pt(0.108, 0.002), pt(0.108, 0.034)], 18, 7)
             m.ink(BRASS)
-            m.drum(0.0, 0.2, 0.0, 0.035, 0.035, 6)
+            m.sk_turn(at(0.0, 0.198, 0.0), [pt(0.034, 0.0), pt(0.034, 0.014), pt(0.016, 0.018), pt(0.014, 0.032), pt(0.0, 0.034)], 10, 5)
+            if near {
+                m.sk_wheel(at(0.0, 0.228, 0.0), SkWheel { r: 0.042, h: 0.008, teeth: 8, spokes: 3, hub: 0.30, deep: 0.12 })
+                m.ink(IRON_HI)
+                for i in 0..4 {
+                    let a = PI * 0.5 * i.to_f32() + PI * 0.25
+                    m.sk_bar(v(0.112 * cosf(a), 0.0, 0.112 * sinf(a)), v(0.101 * cosf(a), 0.090, 0.101 * sinf(a)), 0.016, 0.012, 0.003)
+                }
+                m.ink(WHITE)
+                for i in 0..9 { let a = TAU * i.to_f32() / 9.0 + 0.2; let l = spread(3, i, 0.018, 0.040); m.sk_turn(sk_on(v(0.106 * cosf(a), 0.074, 0.106 * sinf(a)), v(0.0, -1.0, 0.0)), [pt(0.007, 0.0), pt(0.0, l)], 5, 0) }
+            }
         }
         "propellant" => {
-            m.can(ink(0xE07F2C, 0u8, 90u8), IRON_HI, 0.10, 0.19)
-            m.ink(BLACK)
-            m.box(0.0, 0.18, 0.0, 0.045, 0.03, 0.045, 0.0)
+            // Pressed drum, hazard band, bung and handle.
+            let c = ink(0xE67C22, 0u8, 90u8)
+            m.ink(c)
+            m.sk_turn_lod(o, [pt(0.094, 0.0), pt(0.100, 0.005), pt(0.094, 0.012), pt(0.094, 0.050), pt(0.101, 0.056), pt(0.101, 0.062), pt(0.094, 0.068), pt(0.094, 0.118), pt(0.101, 0.124), pt(0.101, 0.130), pt(0.094, 0.136), pt(0.094, 0.172), pt(0.100, 0.180), pt(0.097, 0.188), pt(0.089, 0.186), pt(0.087, 0.178), pt(0.0, 0.178)], [pt(0.098, 0.0), pt(0.098, 0.186), pt(0.0, 0.180)], 18, 9)
+            if near {
+                for i in 0..18 {
+                    // Slanted stripes painted round the waist.
+                    m.ink(if i % 2 == 0 { BLACK } else { ENAMEL })
+                    let q = bloodshot.Mesh3D {}
+                    for k in 0..4 {
+                        let a = TAU * (i.to_f32() + (if k == 1 || k == 2 { 1.0 } else { 0.0 }) + (if k > 1 { 0.9 } else { 0.0 })) / 18.0
+                        q.vertex(v(0.0960 * cosf(a), if k > 1 { 0.114 } else { 0.072 }, 0.0960 * sinf(a)), v(cosf(a), 0.0, sinf(a)), 0.0, 0.0)
+                    }
+                    oriented(mut q, 0, 1, 2)
+                    oriented(mut q, 0, 2, 3)
+                    m.add(q, o)
+                }
+                m.ink(STEEL)
+                m.sk_turn_flat(at(0.036, 0.177, 0.030), [pt(0.022, 0.0), pt(0.022, 0.014), pt(0.017, 0.018), pt(0.0, 0.018)], 8)
+                m.sk_turn_flat(at(-0.046, 0.177, 0.036), [pt(0.012, 0.0), pt(0.012, 0.010), pt(0.0, 0.010)], 6)
+                m.ink(BLACK)
+                m.sk_tube(sk_flow([sk_k(-0.058, 0.176, -0.030, 0.008), sk_k(-0.050, 0.202, -0.030, 0.008), sk_k(0.050, 0.202, -0.030, 0.008), sk_k(0.058, 0.176, -0.030, 0.008)], 3), 6)
+                // Flame mark.
+                m.sk_coin(at(-0.006, 0.1785, 0.0), [bloodshot.pt2(-0.018, -0.024), bloodshot.pt2(0.004, -0.032), bloodshot.pt2(0.020, -0.018), bloodshot.pt2(0.014, 0.004), bloodshot.pt2(0.0, 0.020), bloodshot.pt2(-0.014, 0.0)], 0.0015, 0.0)
+            } else {
+                m.ink(BLACK)
+                m.sk_turn(o, [pt(0.101, 0.074), pt(0.101, 0.110)], 0, 9)
+                m.sk_tile(at(0.03, 0.186, 0.02), 0.04, 0.0, 0.04)
+            }
         }
         "seed_vault" => {
+            // A sprout under glass; the bell is a cage so the green shows.
             m.ink(BRASS)
-            m.lathe(o(0.0, 0.0, 0.0), [pt(0.125, 0.0), pt(0.125, 0.04), pt(0.105, 0.05)], 12)
-            m.ink(ink(0xCFEBD8, 0u8, 24u8))
-            m.dome(o(0.0, 0.05, 0.0), 0.105, 0.05, 12, 0.0)
-            m.ink(ink(0x4FA052, 0u8, 130u8))
-            m.box_at(o(0.025, 0.145, 0.0).rotated_about(v(0.0, 0.0, 1.0), 0.6), 0.075, 0.016, 0.045, 0.0)
-            m.box_at(o(-0.025, 0.145, 0.0).rotated_about(v(0.0, 0.0, 1.0), -0.6), 0.075, 0.016, 0.045, 0.0)
-            m.tube(v(0.0, 0.09, 0.0), v(0.0, 0.14, 0.0), 0.012, 0.01, 5, false)
+            m.sk_turn_lod(o, [pt(0.118, 0.0), pt(0.126, 0.006), pt(0.126, 0.022), pt(0.116, 0.030), pt(0.116, 0.038), pt(0.122, 0.044), pt(0.112, 0.052), pt(0.098, 0.048)], [pt(0.126, 0.0), pt(0.122, 0.048), pt(0.098, 0.048)], 20, 9)
+            m.ink(ink(0x5A3D28, 0u8, 210u8))
+            m.sk_turn(o, [pt(0.100, 0.048), pt(0.050, 0.058), pt(0.0, 0.062)], 12, 6)
+            let leaf = ink(0x55AE4E, 0u8, 130u8)
+            m.ink(leaf)
+            for i in 0..(if near { 5u64 } else { 3u64 }) {
+                let a = TAU * i.to_f32() / (if near { 5.0 } else { 3.0 }) + 0.9
+                let up: f32 = if near && i > 2 { 0.030 } else { 0.0 }
+                let c = v(cosf(a), 0.0, sinf(a))
+                let w = v(-sinf(a), 0.0, cosf(a))
+                let l: f32 = if near && i > 2 { 0.050 } else { 0.080 }
+                let s: Vec<bloodshot.V3> = []
+                let rows = m.sk_n(4, 2)
+                for k in 0..(rows + 1) {
+                    let t = k.to_f32() / rows.to_f32()
+                    let wide = 0.030 * (l / 0.08) * sinf(PI * minf(1.0, 0.12 + 0.88 * t)) + 0.0015
+                    let mid = c.mul(l * t + 0.004).add(v(0.0, 0.112 + up + 0.034 * sinf(2.2 * t), 0.0))
+                    s.push(mid.sub(w.mul(wide)).add(v(0.0, 0.008, 0.0)))
+                    if near { s.push(mid) }
+                    s.push(mid.add(w.mul(wide)).add(v(0.0, 0.008, 0.0)))
+                }
+                m.ink(if i % 2 == 0 { leaf } else { ink(0x7CCB62, 0u8, 130u8) })
+                m.sk_sheet(s, if near { 3 } else { 2 }, 0.003)
+            }
+            m.ink(ink(0xA8D488, 0u8, 130u8))
+            m.sk_tube([sk_k(0.0, 0.055, 0.0, 0.008), sk_k(0.004, 0.100, 0.0, 0.006), sk_k(0.0, 0.146, 0.0, 0.004)], m.sk_n(6, 3))
+            // Glass ribs and a finial: the cage of the bell jar.
+            m.ink(ink(0xD6F2E2, 0u8, 24u8))
+            for i in 0..(if near { 8u64 } else { 0u64 }) {
+                let a = TAU * i.to_f32() / 8.0 + 0.2
+                let p: Vec<SkKnot> = []
+                for k in 0..6 { let b = 0.5 * PI * k.to_f32() / 5.0; p.push(SkKnot { p: v(0.106 * cosf(b) * cosf(a), 0.050 + 0.130 * sinf(b), 0.106 * cosf(b) * sinf(a)), r: 0.0042 }) }
+                m.sk_tube(p, 4)
+            }
+            if near { m.ink(GOLD); m.sk_ball(at(0.0, 0.182, 0.0), 0.012, 0.012, -0.9, 8, 0) }
         }
         "cryo_pod" => {
-            m.ink(ENAMEL)
-            m.lathe(bloodshot.Transform3D.align_y(v(-0.14, 0.07, 0.0), v(1.0, 0.0, 0.0)), [pt(0.0, 0.0), pt(0.05, 0.015), pt(0.072, 0.06), pt(0.072, 0.22), pt(0.05, 0.265), pt(0.0, 0.28)], 10)
-            m.ink(Ink { rgb: 0x9FE8F0, rough: 40u8, glow: 90u8 })
-            m.box(0.0, 0.115, 0.0, 0.14, 0.035, 0.07, 0.014)
+            // Sleeper's capsule: a frosted lid with someone behind it.
             m.ink(BLUED)
-            m.box(0.0, 0.0, 0.0, 0.2, 0.03, 0.13, 0.0)
+            m.sk_slab(at(0.0, 0.016, 0.0), 0.226, 0.032, 0.126, 0.008)
+            let q = sk_on(v(-0.142, 0.080, 0.0), v(1.0, 0.0, 0.0))
+            m.ink(ENAMEL)
+            m.sk_turn_lod(q, [pt(0.0, 0.0), pt(0.034, 0.006), pt(0.058, 0.024), pt(0.068, 0.054), pt(0.068, 0.062), pt(0.072, 0.066), pt(0.072, 0.078), pt(0.068, 0.082), pt(0.068, 0.206), pt(0.072, 0.210), pt(0.072, 0.222), pt(0.068, 0.226), pt(0.058, 0.258), pt(0.034, 0.278), pt(0.0, 0.284)], [pt(0.0, 0.0), pt(0.064, 0.036), pt(0.070, 0.070), pt(0.070, 0.216), pt(0.062, 0.252), pt(0.0, 0.284)], 16, 7)
+            let glow = Ink { rgb: 0x9FE8F0, rough: 40u8, glow: 90u8 }
+            m.ink(glow)
+            if near {
+                m.sk_coin(at(0.0, 0.134, 0.0), sk_round(0.128, 0.084, 0.034, 4), 0.022, 0.010)
+                m.ink(BRASS)
+                m.sk_plate(at(0.0, 0.132, 0.0), sk_round(0.150, 0.104, 0.044, 4), [sk_round(0.126, 0.082, 0.033, 4)], 0.014, 0.004)
+                // Head and shoulders in the ice.
+                m.ink(Ink { rgb: 0x3E8C9C, rough: 40u8, glow: 60u8 })
+                m.sk_ball(at(-0.032, 0.1545, 0.0), 0.017, 0.004, 0.0, 10, 0)
+                m.sk_coin(at(0.018, 0.1545, 0.0), sk_round(0.058, 0.050, 0.022, 3), 0.003, 0.001)
+                m.ink(COPPER)
+                for i in 0..2 { let s: f32 = if i == 0 { -1.0 } else { 1.0 }; m.sk_tube(sk_flow([sk_k(-0.090, 0.110, 0.052 * s, 0.0075), sk_k(-0.112, 0.086, 0.076 * s, 0.0075), sk_k(-0.108, 0.034, 0.072 * s, 0.0075), sk_k(-0.086, 0.022, 0.058 * s, 0.0075)], 3), 6) }
+                m.ink(AMBER)
+                m.sk_slab(at(0.094, 0.142, 0.0), 0.012, 0.012, 0.034, 0.002)
+            } else { m.sk_slab(at(0.0, 0.140, 0.0), 0.130, 0.030, 0.076, 0.0) }
         }
         "reactor_core" => {
             m.ink(BLUED)
-            m.prism(o(0.0, 0.0, 0.0), [pt(0.125, 0.0), pt(0.125, 0.035), pt(0.09, 0.045), pt(0.0, 0.045)], 8)
-            m.prism(o(0.0, 0.165, 0.0), [pt(0.05, 0.0), pt(0.078, 0.012), pt(0.078, 0.035), pt(0.0, 0.045)], 8)
+            m.sk_turn_flat_lod(o, [pt(0.118, 0.0), pt(0.128, 0.010), pt(0.128, 0.026), pt(0.110, 0.036), pt(0.088, 0.044), pt(0.0, 0.044)], [pt(0.128, 0.0), pt(0.128, 0.030), pt(0.0, 0.044)], 8)
+            m.sk_turn_flat_lod(at(0.0, 0.172, 0.0), [pt(0.052, 0.0), pt(0.080, 0.008), pt(0.080, 0.022), pt(0.060, 0.034), pt(0.0, 0.034)], [pt(0.080, 0.0), pt(0.080, 0.022), pt(0.0, 0.036)], 8)
             m.ink(TEAL)
-            m.lathe(o(0.0, 0.045, 0.0), [pt(0.095, 0.0), pt(0.108, 0.05), pt(0.075, 0.12)], 10)
-            m.ink(GOLD)
-            for i in 0..4 {
-                let a = PI * 0.5 * i.to_f32() + PI * 0.125
-                m.beam(v(0.115 * cosf(a), 0.04, 0.115 * sinf(a)), v(0.075 * cosf(a), 0.185, 0.075 * sinf(a)), 0.02, 0.02, 0.0)
+            m.sk_ball(at(0.0, 0.108, 0.0), 0.066, 0.062, if near { -1.1 } else { -0.6 }, 14, 6)
+            if near {
+                // Field coils round the heart, on eight gold stays.
+                m.ink(COPPER)
+                for i in 0..2 { m.sk_hoop(at(0.0, 0.078 + 0.060 * i.to_f32(), 0.0), 0.084, 0.0095, 16, 0) }
+                m.ink(GOLD)
+                for i in 0..8 {
+                    let a = TAU * (i.to_f32() + 0.5) / 8.0
+                    let c = cosf(a)
+                    let s = sinf(a)
+                    m.sk_bar(v(0.108 * c, 0.034, 0.108 * s), v(0.098 * c, 0.110, 0.098 * s), 0.012, 0.010, 0.0)
+                    m.sk_bar(v(0.098 * c, 0.110, 0.098 * s), v(0.072 * c, 0.180, 0.072 * s), 0.012, 0.010, 0.0)
+                }
+                m.sk_bolts(at(0.0, 0.206, 0.0), 0.040, 6, 0.008)
+                m.ink(RED)
+                m.sk_ball(at(0.0, 0.205, 0.0), 0.016, 0.012, 0.0, 8, 0)
+            } else {
+                m.ink(GOLD)
+                for i in 0..4 { let a = TAU * (i.to_f32() + 0.5) / 4.0; m.sk_bar(v(0.108 * cosf(a), 0.034, 0.108 * sinf(a)), v(0.078 * cosf(a), 0.180, 0.078 * sinf(a)), 0.02, 0.016, 0.0) }
             }
         }
         "heat_shield" => {
-            m.ink(ink(0x7A3B26, 0u8, 170u8))
-            m.lathe(o(0.0, 0.0, 0.0), [pt(0.14, 0.0), pt(0.14, 0.022), pt(0.11, 0.05), pt(0.06, 0.074), pt(0.0, 0.082)], 14)
-            m.ink(ink(0xD8733E, 0u8, 150u8))
-            m.band(o(0.0, 0.036, 0.0), 0.085, 0.105, 0.028, 14)
+            // Ablative dish: fitted blocks in rings, scorched towards the middle.
+            let clay = ink(0x8A4429, 0u8, 175u8)
+            let rings = [(0.140f32, 0.104f32, 0.006f32, 0.034f32, 14u64), (0.100f32, 0.062f32, 0.040f32, 0.062f32, 10u64), (0.058f32, 0.024f32, 0.066f32, 0.078f32, 6u64)]
+            m.ink(BLACK)
+            m.sk_turn_lod(o, [pt(0.138, 0.0), pt(0.138, 0.012), pt(0.100, 0.044), pt(0.058, 0.064), pt(0.0, 0.074)], [pt(0.140, 0.0), pt(0.140, 0.014)], 18, 10)
+            if near {
+                for k in 0..3 {
+                    let (r1, r0, y1, y0, n) = rings[k]
+                    for i in 0..n {
+                        let a = TAU * (i.to_f32() + 0.5 * k.to_f32()) / n.to_f32()
+                        let g = PI / n.to_f32() - 0.0035 / r1
+                        let h = PI / n.to_f32() - 0.0035 / r0
+                        m.ink(sk_mix(sk_mix(clay, ink(0xD9743C, 0u8, 175u8), chance(k + 3, i)), ink(0x2A1C18, 0u8, 175u8), 0.30 * k.to_f32()))
+                        let q = bloodshot.Mesh3D {}
+                        let p = [v(r1 * cosf(a - g), y1, r1 * sinf(a - g)), v(r1 * cosf(a + g), y1, r1 * sinf(a + g)), v(r0 * cosf(a + h), y0, r0 * sinf(a + h)), v(r0 * cosf(a - h), y0, r0 * sinf(a - h))]
+                        let up = v(cosf(a) * 0.5, 1.0, sinf(a) * 0.5).unit().mul(0.011)
+                        for s in 0..5 {
+                            let c = if s == 4 { [p[0].add(up), p[1].add(up), p[2].add(up), p[3].add(up)] } else { [p[s], p[(s + 1) % 4], p[(s + 1) % 4].add(up), p[s].add(up)] }
+                            let mid = c[0].add(c[2]).mul(0.5)
+                            let core = p[0].add(p[1]).add(p[2]).add(p[3]).mul(0.25)
+                            let nrm = c[1].sub(c[0]).cross(c[3].sub(c[0])).unit()
+                            if nrm.dot(mid.sub(core)) < 0.0 { nrm = nrm.mul(-1.0) }
+                            let b = q.positions.len()
+                            for e in 0..4 { q.vertex(c[e], nrm, 0.0, 0.0) }
+                            oriented(mut q, b, b + 1, b + 2)
+                            oriented(mut q, b, b + 2, b + 3)
+                        }
+                        m.add(q, o)
+                    }
+                }
+            } else {
+                m.ink(clay)
+                m.sk_turn(o, [pt(0.140, 0.014), pt(0.098, 0.052)], 0, 10)
+                m.ink(ink(0xD9743C, 0u8, 175u8))
+                m.sk_turn(o, [pt(0.098, 0.052), pt(0.052, 0.076)], 0, 10)
+                m.ink(ink(0x5A2E1E, 0u8, 175u8))
+                m.sk_turn(o, [pt(0.052, 0.076), pt(0.0, 0.086)], 0, 10)
+            }
             m.ink(BRASS)
-            m.stud(o(0.0, 0.078, 0.0), 0.03)
+            m.sk_turn_flat(at(0.0, 0.076, 0.0), [pt(0.022, 0.0), pt(0.022, 0.012), pt(0.016, 0.018), pt(0.0, 0.018)], if near { 8 } else { 5 })
         }
         "memory_core" => {
-            m.ink(ink(0x2E2347, 40u8, 60u8))
-            m.box(0.0, 0.0, 0.0, 0.17, 0.17, 0.17, 0.02)
-            m.ink(Ink { rgb: 0xB98CFF, rough: 60u8, glow: 170u8 })
-            m.box(0.0, 0.055, 0.0, 0.176, 0.016, 0.176, 0.0)
-            m.box(0.0, 0.105, 0.0, 0.176, 0.016, 0.176, 0.0)
-            m.ink(GOLD)
-            m.box(0.0, 0.168, 0.0, 0.10, 0.014, 0.10, 0.0)
+            // A lattice of light held in dark glass, gold at every corner.
+            let glass = ink(0x2B1F48, 40u8, 50u8)
+            let light = Ink { rgb: 0xB98CFF, rough: 60u8, glow: 170u8 }
+            m.ink(glass)
+            m.sk_slab(at(0.0, 0.088, 0.0), 0.164, 0.160, 0.164, 0.010)
+            m.ink(light)
+            if near {
+                for k in 0..3 { let y = 0.044 + 0.044 * k.to_f32(); m.sk_frame(at(0.0, y - 0.004, 0.0), 0.172, 0.172, 0.006, 0.008) }
+                for i in 0..5 { m.sk_tile(at(0.026 * (i.to_f32() - 2.0), 0.1675, 0.0), 0.005, 0.002, 0.120); m.sk_tile(at(0.0, 0.1675, 0.026 * (i.to_f32() - 2.0)), 0.120, 0.002, 0.005) }
+                m.ink(Ink { rgb: 0xE6D4FF, rough: 60u8, glow: 170u8 })
+                for i in 0..6 { m.sk_tile(at(0.026 * ((i * 3) % 5).to_f32() - 0.052, 0.1685, 0.026 * ((i * 2 + 1) % 5).to_f32() - 0.052), 0.013, 0.004, 0.013) }
+                m.ink(GOLD)
+                for i in 0..8 {
+                    let sx: f32 = if i % 2 == 0 { -1.0 } else { 1.0 }
+                    let sz: f32 = if (i / 2) % 2 == 0 { -1.0 } else { 1.0 }
+                    m.sk_slab(at(0.076 * sx, if i < 4 { 0.014 } else { 0.162 }, 0.076 * sz), 0.034, 0.028, 0.034, 0.006)
+                }
+                m.sk_bolt(at(0.076, 0.176, 0.076), 0.009)
+                m.sk_bolt(at(-0.076, 0.176, 0.076), 0.009)
+                m.sk_bolt(at(0.076, 0.176, -0.076), 0.009)
+                m.sk_bolt(at(-0.076, 0.176, -0.076), 0.009)
+            } else {
+                for k in 0..2 { m.sk_crate(0.0, 0.050 + 0.056 * k.to_f32(), 0.0, 0.170, 0.014, 0.170, 0.0) }
+                m.sk_tile(at(0.0, 0.1695, 0.0), 0.10, 0.0, 0.10)
+                m.ink(GOLD)
+                for i in 0..4 { m.sk_crate(if i % 2 == 0 { -0.074 } else { 0.074 }, 0.148, if i < 2 { -0.074 } else { 0.074 }, 0.036, 0.028, 0.036, 0.0) }
+            }
         }
         _ => {}
     }

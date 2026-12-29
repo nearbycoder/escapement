@@ -11,3 +11,5 @@ done
 chmod 644 site/assets/.models.*.tmp
 mv -f site/assets/.models.bin.tmp site/assets/models.bin
 mv -f site/assets/.models.json.tmp site/assets/models.json
+# The game downloads the packed copy, so refresh it together with models.json.
+node tools/pack-models.mjs

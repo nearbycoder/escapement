@@ -521,7 +521,7 @@ fn craft_json(g: Game, mut b: std.bytes.Bytes) {
 }
 @export("es_drop") pub fn es_drop(h: u64) -> u32 { if std.hot.try_box_drop<Session>(h) { 1 } else { 0 } }
 
-/// Advances `n` ticks. `keys` is the movement bits (see player.blood), bit 4 is the mine button.
+/// Advances `n` ticks. `keys` is the movement bits (see diver.blood), bit 4 is the mine button.
 @export("es_tick") pub fn es_tick(h: u64, n: u32, keys: u32, mx: i32, my: i32) -> u32 {
     std.hot.try_with_box_mut<Session, u32>(h) { mut s =>
         let k = keys.to_u64()
@@ -537,7 +537,7 @@ fn craft_json(g: Game, mut b: std.bytes.Bytes) {
         let q = Ask {
             cx: ask[0].to_f64(), cy: ask[1].to_f64(), hw: ask[2].to_f64(), hh: ask[3].to_f64(), alpha: ask[4].to_f64()
             mode: ask[5].to_u64(), kind: std.num.min(ask[6].to_u64(), NITEM - 1), d: ask[7].to_u64() % 4, x: ask[8].to_i64(), y: ask[9].to_i64(), x1: ask[10].to_i64(), y1: ask[11].to_i64()
-            info: ask[12] > 0.5, items: ask[13] > 0.5
+            info: ask[12] > 0.5, items: ask[13] > 0.5, pick: ask[14].to_u64(), open: ask[15] > 0.5
         }
         paint(mut s.v, mut s.g, q)
         let at: u64 = 0

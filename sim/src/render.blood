@@ -2,8 +2,8 @@
 /// An instance is 12 floats: x y z yaw | r g b active | phase aux scale flag.
 /// Yaw turns clockwise seen from above, so 0 is north and a quarter turn is east. Active is 0 to 1: how lit and how alive.
 /// Flags: 0 solid, 1 ghost, 2 placeable preview, 3 blocked preview, 4 dismantle highlight, 5 mirrored in x,
-///   6 leaning: tipped by `aux` radians towards `yaw`, about the ground it stands on. Its own heading is then in `phase`.
-///   7 seating: `aux` 0 is held just above the ground, 1 is down. Past 1 it is squashed by the excess (1.08 is 8% shorter) and springs back.
+///   6 leaning: tipped by `aux` radians towards `yaw`, about the ground it stands on. Which way it faces is `active`, counted from `yaw`.
+///   7 seating: `aux` 0 is held just above the ground, 1 is down, past 1 a hair into it.
 /// The diver (model 59) is told in the same floats: r walk 0..1 | g work, one blow (0 at rest and recoiling, lifts to .55, hangs to .82, lands at 1)
 ///   | b pose: k - 1 + how far into pose k (1 pick, 2 wrench, 3 torch, 4 something in hand, 5 riding), so 3.4 is 40% of the way from
 ///   nothing into pose 4, never a mix of two | phase gait angle, left boot down at 0, right at pi, comes round at 64 pi | aux seconds idle.
@@ -53,6 +53,7 @@ pub struct Ask {
     kind: u64, d: u64, x: i64, y: i64, x1: i64, y1: i64
     info: bool                                // show recipes on machines
     items: bool                               // draw items on belts
+    pick: u64, open: bool                     // the building pointed at, or the one whose window is open: index + 1, or 0
 }
 
 fn model_of(kind: u64) -> u64 {
@@ -92,6 +93,7 @@ fn eight(mut v: View, m: u64, q: [f64; 8]) { for i in 0u64..8u64 { v.lists[m].pu
 
 fn area(mut v: View, x: f64, z: f64, w: f64, d: f64, kind: f64, strength: f64, extra: f64) { eight(mut v, L_BAR, [x, 0.04, z, w, d, kind, strength, extra]) }
 fn mix(a: f64, b: f64, t: f64) -> f64 { a + (b - a) * t }
+fn smooth(t0: f64) -> f64 { let t = std.f64.clamp(t0, 0.0, 1.0); t * t * (3.0 - 2.0 * t) }
 
 const HALF: f64 = 1.5707963267948966
 fn yaw_of(d: u64) -> f64 { d.to_f64() * HALF }
@@ -241,6 +243,7 @@ fn draw_ent(mut v: View, g: Game, i: u64, q: Ask, night: f64) {
         else if k.class == C_REACTOR { eight(mut v, L_GLOW, [x, 2.0, z, 8.0, 0.45, 0.9, 0.85, night]) }
         else if k.class == C_CRAFT { eight(mut v, L_GLOW, [x, 1.0, z, 2.6, 1.0, 0.75, 0.45, night * 0.35]) }
     }
+    if night > 0.02 && (e.kind == SUBSTATION || k.class == C_CATCHER) && (e.kind == SUBSTATION || on) { eight(mut v, L_GLOW, [x, 1.9, z, 1.7, 0.45, 0.85, 0.82, night * 0.35]) }
     let top = if f.0 >= 3 { 2.1 } else if k.class == C_INS { 0.9 } else { 1.4 }
     if e.status == ST_NOPOWER || e.status == ST_NOFUEL || e.status == ST_WRONGFLUID || (e.status == ST_NORECIPE && (k.cats & R_FURN) == 0) {
         let warn: f64 = if e.status == ST_NOPOWER { 0.0 } else if e.status == ST_NOFUEL { 1.0 } else if e.status == ST_WRONGFLUID { 2.0 } else { 3.0 }
@@ -275,6 +278,133 @@ fn badge(mut v: View, g: Game, e: Ent, k: Kind, x: f64, z: f64, f: (i64, i64), t
     eight(mut v, L_MARK, [if big { x + f.0.to_f64() / 2.0 - 0.42 } else { x }, if big { 0.9 } else { top * 0.8 }, if big { z + f.1.to_f64() / 2.0 - 0.3 } else { z }, if f.0 >= 3 { 1.05 } else if big { 0.84 } else { 0.55 }, 0.0, show.to_f64(), 1.0, state])
 }
 
+/// How far a thing reaches, as squares on the ground: what is in hand (`own` 0) or the building pointed at (`own` index + 1).
+fn extent(mut v: View, g: Game, q: Ask, kind: u64, x: i64, y: i64, d: u64, own: u64) {
+    let k = g.db.kinds[kind]
+    let f = foot(k, d)
+    let w = f.0.to_f64()
+    let h = f.1.to_f64()
+    let cx = x.to_f64() + w / 2.0
+    let cz = y.to_f64() + h / 2.0
+    let c = k.class
+    let hand = own == 0
+    if c == C_POLE {
+        let r = k.speed * 2.0 + w
+        area(mut v, cx, cz, r, r, A_POWER, 1.0, 0.0)
+        if hand { join_wires(mut v, g, k, x, y, cx, cz) }
+        for i in 0u64..g.ents.len() {
+            let e = g.ents[i]
+            if e.kind == 0 || i + 1 == own || !in_view(q, e) { continue }
+            let ek = g.db.kinds[e.kind]
+            if ek.class == C_POLE { if hand { pole_area(mut v, g, e, 0.42) } }
+            else if uses_power(ek) && within(g, e, cx, cz, r / 2.0) && (e.pnet == 0 || !hand) { frame(mut v, g, e, if hand { 0.9 } else { 0.5 }) }
+        }
+        return
+    }
+    if hand && uses_power(k) {
+        // Would it be fed here? If not, the nearest pole says how far it reaches.
+        let fed = false
+        let near = 0u64
+        let bd = 1.0e9f64
+        for i in 0u64..g.ents.len() {
+            let e = g.ents[i]
+            if e.kind == 0 || g.db.kinds[e.kind].class != C_POLE { continue }
+            let pk = g.db.kinds[e.kind]
+            let ex = std.f64.abs(e.x.to_f64() + pk.w.to_f64() / 2.0 - cx) - pk.speed - pk.w.to_f64() / 2.0 - w / 2.0
+            let ey = std.f64.abs(e.y.to_f64() + pk.h.to_f64() / 2.0 - cz) - pk.speed - pk.h.to_f64() / 2.0 - h / 2.0
+            let gap = std.f64.max(ex, ey)
+            if gap < 0.0 { fed = true }
+            if gap < 7.0 { pole_area(mut v, g, e, 0.42) }
+            if gap < bd { bd = gap; near = i + 1 }
+        }
+        if !fed {
+            eight(mut v, L_MARK, [cx, if f.0 >= 3 { 2.5 } else { 1.7 }, cz, 0.62, 1.0, 0.0, 0.85, 0.0])
+            if near > 0 && bd < 30.0 { pole_area(mut v, g, g.ents[near - 1], 0.45 + 0.3 * std.f64.sin(g.tick.to_f64() * 0.10)) }
+        }
+    }
+    if c == C_DRILL {
+        let r = k.size.to_i64()
+        area(mut v, cx, cz, w + 2.0 * r.to_f64(), h + 2.0 * r.to_f64(), A_DIG, 1.0, 0.0)
+        for b in (y - r)..(y + f.1 + r) { for a in (x - r)..(x + f.0 + r) {
+            if !inside(a, b) { continue }
+            let o = g.ore[at(a, b)]
+            if o > 0 && o != SEEP { area(mut v, a.to_f64() + 0.5, b.to_f64() + 0.5, 0.86, 0.86, A_PLAIN, 0.12 + 0.30 * std.f64.min(1.0, g.rich[at(a, b)].to_f64() / 200.0), 0.0) }
+        } }
+    }
+    if c == C_INS && hand {
+        let r = k.size.to_f64()
+        let t = turn(d, 0.0, r)
+        area(mut v, cx + t.0, cz + t.1, 1.0, 1.0, A_TAKE, 1.0, 0.0)
+        area(mut v, cx - t.0, cz - t.1, 1.0, 1.0, A_DROP, 1.0, 0.0)
+    }
+    if c == C_BEACON {
+        area(mut v, cx, cz, w + 8.0, h + 8.0, A_BEAT, 1.0, 0.0)
+        for e in g.ents { if e.kind != 0 && helped(g.db.kinds[e.kind].class) && in_view(q, e) && within(g, e, cx, cz, w / 2.0 + 4.0) { frame(mut v, g, e, 0.8) } }
+    }
+    if c == C_PORT {
+        area(mut v, cx, cz, 58.0, 58.0, A_COURIER, 0.8, 0.0)
+        for e in g.ents { if (e.kind == CHEST_SUPPLY || e.kind == CHEST_DEMAND) && near(cx, cz, e) { frame(mut v, g, e, 1.0) } }
+    }
+}
+/// What a metronome drives.
+fn helped(c: u64) -> bool { c == C_CRAFT || c == C_DRILL || c == C_LAB || c == C_PUMPJACK || c == C_CATCHER }
+fn in_view(q: Ask, e: Ent) -> bool { let x = e.x.to_f64(); let y = e.y.to_f64(); x < q.cx + q.hw + 10.0 && x > q.cx - q.hw - 18.0 && y < q.cy + q.hh + 10.0 && y > q.cy - q.hh - 18.0 }
+/// Does any part of it stand within `r` of a middle, counted in squares?
+fn within(g: Game, e: Ent, cx: f64, cz: f64, r: f64) -> bool {
+    let f = foot(g.db.kinds[e.kind], e.d)
+    e.x.to_f64() < cx + r && e.y.to_f64() < cz + r && (e.x + f.0).to_f64() > cx - r && (e.y + f.1).to_f64() > cz - r
+}
+fn frame(mut v: View, g: Game, e: Ent, s: f64) {
+    let f = foot(g.db.kinds[e.kind], e.d)
+    area(mut v, e.x.to_f64() + f.0.to_f64() / 2.0, e.y.to_f64() + f.1.to_f64() / 2.0, f.0.to_f64(), f.1.to_f64(), A_BRACKET, s, 0.0)
+}
+fn pole_area(mut v: View, g: Game, e: Ent, s: f64) {
+    let k = g.db.kinds[e.kind]
+    let w = k.w.to_f64()
+    area(mut v, e.x.to_f64() + w / 2.0, e.y.to_f64() + w / 2.0, k.speed * 2.0 + w, k.speed * 2.0 + w, A_POWER, s, 0.0)
+}
+/// The wires a pole would hang from here: the nearest pole of every separate network it can reach.
+fn join_wires(mut v: View, g: Game, k: Kind, x: i64, y: i64, cx: f64, cz: f64) {
+    let met: Vec<(u64, u64, i64)> = []
+    for i in 0u64..g.ents.len() {
+        let e = g.ents[i]
+        if e.kind == 0 || g.db.kinds[e.kind].class != C_POLE { continue }
+        let r = std.num.min(k.size, g.db.kinds[e.kind].size).to_i64()
+        let ax = e.x - x
+        let ay = e.y - y
+        let d2 = ax * ax + ay * ay
+        if d2 == 0 || d2 > r * r { continue }
+        let known = false
+        for j in 0u64..met.len() { if met[j].0 == e.pnet { known = true; if d2 < met[j].2 { met[j] = (e.pnet, i, d2) } } }
+        if !known { met.push((e.pnet, i, d2)) }
+    }
+    for m in met {
+        let e = g.ents[m.1]
+        let w = g.db.kinds[e.kind].w.to_f64() / 2.0
+        for z in [cx, pole_top(k.id) + 0.1, cz, e.x.to_f64() + w, pole_top(e.kind), e.y.to_f64() + w] { v.lists[L_WIRE].push(z.to_f32()) }
+    }
+}
+
+/// The ring round what he is working on: one notch a blow, filling as he goes.
+fn job(mut v: View, g: Game, q: Ask) {
+    if !g.mining || g.mine_y < 0 || !inside(g.mine_x, g.mine_y) { return }
+    let t = at(g.mine_x, g.mine_y)
+    let o = g.occ[t]
+    if o >= 1000000 {
+        let w = g.wrecks[o - 1000000]
+        area(mut v, w.x.to_f64() + 2.5, w.y.to_f64() + 1.5, 5.6, 5.6, A_RING, g.mine_t, 0.0)
+        return
+    }
+    if o > 0 { return }
+    let blow = std.f64.min(1.0, g.mine_t + q.alpha * DT * tempo(g))
+    let d = g.deco[t].to_u64()
+    if d == 0 { let c = ore_at(g.mine_x, g.mine_y); area(mut v, c.0, c.1, 1.1, 1.1, A_RING, blow, 0.0); return }
+    let c = deco_at(g.mine_x, g.mine_y, d)
+    let all = toughness(d)
+    let size = if d <= 3 { 1.15 } else if d <= 6 { 1.3 } else { 1.7 * c.2 }
+    area(mut v, c.0, c.1, size, size, A_RING, ((all - std.num.min(all, g.dhp[t].to_u64())).to_f64() + blow) / all.to_f64(), all.to_f64())
+}
+
 fn pole_top(kind: u64) -> f64 { if kind == POLE_SMALL { 1.9 } else if kind == POLE_MEDIUM { 2.4 } else { 2.8 } }
 
 /// Fills every list for one frame.
@@ -282,6 +412,9 @@ pub fn paint(mut v: View, mut g: Game, q: Ask) {
     settle(mut g)
     for l in mut v.lists { l.clear() }
     let night = 1.0 - daylight(g)
+    g.me.hold = q.mode == 1 || q.mode == 2
+    if q.mode == 1 { let f = foot(g.db.kinds[q.kind], q.d); g.me.ax = q.x.to_f64() + f.0.to_f64() / 2.0; g.me.ay = q.y.to_f64() + f.1.to_f64() / 2.0 }
+    if q.mode == 2 { g.me.ax = q.x.to_f64() + g.clip_w.to_f64() / 2.0; g.me.ay = q.y.to_f64() + g.clip_h.to_f64() / 2.0 }
     let x0 = std.num.max(std.f64.floor(q.cx - q.hw).to_i64() - 1, 0)
     let x1 = std.num.min(std.f64.floor(q.cx + q.hw).to_i64() + 1, W - 1)
     let y0 = std.num.max(std.f64.floor(q.cy - q.hh).to_i64() - 2, 0)
@@ -303,7 +436,8 @@ pub fn paint(mut v: View, mut g: Game, q: Ask) {
                 for d in 0u64..4u64 { let nx = x + dx(d); let ny = y + dy(d); if inside(nx, ny) && g.ore[at(nx, ny)].to_u64() == o { near += 0.25 } }
                 let big = (0.46 + 0.34 * near + 0.42 * (jitter(x, y, 27) - 0.4) * near) * (0.86 + g.rich[t].to_f64() / 900.0)
                 if g.me.hx == x && g.me.hy == y && ring > 0.004 { big = big * (1.0 - 0.09 * ring * std.f64.cos((g.me.rest + q.alpha * DT) * 30.0)) }
-                inst(mut v, 69 + (j * 2.999).to_u64(), fx + (j - 0.5) * 0.62, 0.0, fz + (jitter(x, y, 5) - 0.5) * 0.62, j * 37.0
+                let c0 = ore_at(x, y)
+                inst(mut v, 69 + (j * 2.999).to_u64(), c0.0, 0.0, c0.1, j * 37.0
                     c.0 * sh, c.1 * sh, c.2 * sh, 0.0, 0.0, 0.0, big, 0.0)
             }
             let d = g.deco[t].to_u64()
@@ -312,7 +446,7 @@ pub fn paint(mut v: View, mut g: Game, q: Ask) {
                 let own = jitter(x, y, 13) * 41.0
                 // Struck, it rocks away from him and comes back.
                 let lean: f64 = if g.me.hx == x && g.me.hy == y && ring > 0.004 { ring * (if d <= 3 { 0.15 } else { 0.05 }) } else { 0.0 }
-                if lean != 0.0 { inst(mut v, 59 + d, c.0, 0.0, c.1, heading(c.0 - g.px, c.1 - g.py), 1.0, 1.0, 1.0, 0.0, own, lean * std.f64.cos((g.me.rest + q.alpha * DT) * 34.0 + 0.5), c.2, 6.0) }
+                if lean != 0.0 { let to = heading(c.0 - g.px, c.1 - g.py); inst(mut v, 59 + d, c.0, 0.0, c.1, to, 1.0, 1.0, 1.0, wrap(own - to), 0.0, lean * std.f64.cos((g.me.rest + q.alpha * DT) * 34.0 + 0.5), c.2, 6.0) }
                 else { inst(mut v, 59 + d, c.0, 0.0, c.1, own, 1.0, 1.0, 1.0, 0.0, g.tick.to_f64() * 0.01 + own / 41.0 * 6.0, if d <= 3 { 1.0 } else { 0.0 }, c.2, 0.0) }
             }
         }
@@ -350,8 +484,13 @@ pub fn paint(mut v: View, mut g: Game, q: Ask) {
         let c = can_place(g, q.kind, q.x, q.y, d)
         let ok = (c == 0 || c == 4) && (g.inv[q.kind] > 0 || g.bonus[S_BLUEPRINT] > 0.0)
         draw_plan(mut v, g, settle_end(g, Ghost { kind: q.kind, x: q.x, y: q.y, d, recipe: 0, filter: 0, mode: 2, clock: 100 }), if ok { 2.0 } else { 3.0 })
-        if g.db.kinds[q.kind].class == C_POLE { for e in g.ents { if e.kind >= POLE_SMALL && e.kind <= SUBSTATION { let kk = g.db.kinds[e.kind].w.to_f64() / 2.0; let w = g.db.kinds[e.kind].speed * 2.0 + kk * 2.0; area(mut v, e.x.to_f64() + kk, e.y.to_f64() + kk, w, w, A_POWER, 0.6, 0.0) } } }
+        extent(mut v, g, q, q.kind, q.x, q.y, d, 0)
+    } else if q.pick > 0 && q.pick <= g.ents.len() && g.ents[q.pick - 1].kind != 0 {
+        let e = g.ents[q.pick - 1]
+        extent(mut v, g, q, e.kind, e.x, e.y, e.d, q.pick)
+        if q.open { let f = foot(g.db.kinds[e.kind], e.d); area(mut v, e.x.to_f64() + f.0.to_f64() / 2.0, e.y.to_f64() + f.1.to_f64() / 2.0, f.0.to_f64(), f.1.to_f64(), A_BRACKET, 1.0, 0.0) }
     }
+    job(mut v, g, q)
     if q.mode == 2 {
         for z in g.clip {
             let p = z
@@ -379,12 +518,19 @@ pub fn paint(mut v: View, mut g: Game, q: Ask) {
         let e = g.ents[g.cradle - 1]
         let lift = if g.launch_t > 8.0 { (g.launch_t - 8.0) * (g.launch_t - 8.0) * 0.55 } else { 0.0 }
         let shake: f64 = if g.launch_t > 5.0 { std.f64.sin(g.tick.to_f64() * 2.3) * 0.03 } else { 0.0 }
-        for s in 0u64..g.stage { inst(mut v, 53 + s, e.x.to_f64() + 4.5 + shake, 0.25 + lift, e.y.to_f64() + 4.5, 0.0, 1.0, 1.0, 1.0, if g.launch_t > 5.0 { 1.0 } else { 0.0 }, g.tick.to_f64() * 0.02, 0.0, 1.0, 0.0) }
+        let lit = if g.launch_t > 5.0 { 1.0 } else { night * 0.9 }
+        for s in 0u64..g.stage { inst(mut v, 53 + s, e.x.to_f64() + 4.5 + shake, 0.25 + lift, e.y.to_f64() + 4.5, 0.0, 1.0, 1.0, 1.0, lit, g.tick.to_f64() * 0.02, 0.0, 1.0, 0.0) }
         if g.stage < 6 {
             let done = 0.0f64
             let n = g.db.stages[g.stage].item.len()
             for j in 0u64..n { done = done + std.f64.min(1.0, g.ark[j].to_f64() / ark_need(g, j).to_f64()) / n.to_f64() }
             inst(mut v, 53 + g.stage, e.x.to_f64() + 4.5, 0.25, e.y.to_f64() + 4.5, 0.0, done, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0)
+        }
+        // Floodlights at the corners of the pad and a beacon that blinks every two seconds: the landmark at night.
+        if night > 0.05 && g.launch_t <= 6.0 {
+            if g.stage > 0 { for a in [-3.6f64, 3.6] { for b in [-3.6f64, 3.6] { eight(mut v, L_GLOW, [e.x.to_f64() + 4.5 + a, 0.6, e.y.to_f64() + 4.5 + b, 5.0, 1.0, 0.86, 0.62, night * 0.55]) } } }
+            let blink = std.f64.pow(std.f64.max(0.0, std.f64.sin(g.tick.to_f64() * 0.0524)), 8.0)
+            if blink > 0.01 { eight(mut v, L_GLOW, [e.x.to_f64() + 4.5, 2.0 + g.stage.to_f64() * 1.4, e.y.to_f64() + 4.5, 2.4, 1.0, 0.18, 0.10, blink * night]) }
         }
         if g.launch_t > 6.0 { eight(mut v, L_GLOW, [e.x.to_f64() + 4.5, 0.5 + lift, e.y.to_f64() + 4.5, 22.0, 1.0, 0.62, 0.3, 0.5]) }
     }
@@ -404,7 +550,12 @@ fn draw_diver(mut v: View, g: Game, q: Ask, night: f64) {
     let pose = if b.tool > 0 && b.grip > 0.0 { b.tool.to_f64() - 1.0 + (if a.tool == b.tool { mix(a.grip, b.grip, t) } else { b.grip }) } else { 0.0 }
     let yaw = a.yaw + wrap(b.yaw - a.yaw) * t
     inst(mut v, 59, x, 0.0, z, yaw, mix(a.walk, b.walk, t), work, pose, 1.0, gait, b.idle, 1.0, 0.0)
-    if night > 0.1 { eight(mut v, L_GLOW, [x, 0.9, z, 6.5, 1.0, 0.85, 0.6, night * 0.75]) }
+    // His lantern throws ahead of him, and lights the ground without a haze over his own helmet.
+    let n = smooth((night - 0.45) / 0.3)
+    if n > 0.01 {
+        eight(mut v, L_GLOW, [x + std.f64.sin(yaw) * 1.7, 0.9, z - std.f64.cos(yaw) * 1.7, 5.5, 1.0, 0.84, 0.58, 0.0 - 0.65 * n])
+        eight(mut v, L_GLOW, [x, 1.1, z, 2.4, 1.0, 0.86, 0.62, 0.0 - 0.22 * n])
+    }
 }
 
 /// Falling trees, breaking stones, and what was won from them hopping into the pack.
@@ -416,23 +567,23 @@ fn draw_harvest(mut v: View, g: Game, q: Ask) {
             let d = t / 0.62
             let a = if d < 1.0 { HALF * 0.97 * std.f64.pow(d, 2.6) } else { HALF * 0.97 - 0.13 * std.f64.exp(0.0 - (t - 0.62) * 7.0) * std.f64.abs(std.f64.sin((t - 0.62) * 15.0)) }
             let gone = std.f64.clamp((t - 1.7) / 0.8, 0.0, 1.0)
-            inst(mut v, 59 + f.k, f.x, 0.0 - 0.45 * gone * gone, f.y, f.to, 1.0, 1.0, 1.0, 0.0, f.yaw, a, f.s * (1.0 - 0.25 * gone), 6.0)
+            inst(mut v, 59 + f.k, f.x, 0.0 - 0.45 * gone * gone, f.y, f.to, 1.0, 1.0, 1.0, wrap(f.yaw - f.to), 0.0, a, f.s * (1.0 - 0.25 * gone), 6.0)
         } else {
             // It comes apart into pieces of itself.
             for i in 0u64..6u64 {
                 let h = f.yaw * 7.3 + i.to_f64() * 2.4
                 let r = h - std.f64.floor(h)
                 let way = f.to + (i.to_f64() - 2.5) * 0.62 + (r - 0.5) * 0.5
-                let up = 2.1 + r * 1.7
-                let hang = up / 5.2
+                let up = 2.0 + r * 1.5
+                let hang = up / 7.0
                 let air = std.f64.min(t, hang)
                 let slide = if t > hang { 0.28 * (1.0 - std.f64.exp(0.0 - (t - hang) * 7.0)) } else { 0.0 }
                 let out = (0.18 + air * (1.1 + r * 1.2) + slide) * f.s
-                let y = std.f64.max(0.0, air * up - 5.2 * air * air)
+                let y = std.f64.max(0.0, air * up - 7.0 * air * air)
                 let gone = std.f64.clamp((t - 1.3 - r * 0.5) / 0.5, 0.0, 1.0)
                 if gone >= 1.0 { continue }
                 let m = if f.k > 6 { 66 + i % 3 } else { 59 + f.k }
-                inst(mut v, m, f.x + std.f64.sin(way) * out, y - 0.16 * gone, f.y - std.f64.cos(way) * out, way, 1.0, 1.0, 1.0, 0.0, h, (air + slide) * (4.0 + 3.0 * r), f.s * (0.26 + 0.2 * r) * (1.0 - 0.5 * gone), 6.0)
+                inst(mut v, m, f.x + std.f64.sin(way) * out, y - 0.16 * gone, f.y - std.f64.cos(way) * out, way, 1.0, 1.0, 1.0, wrap(h), 0.0, (air + slide) * (4.0 + 3.0 * r), f.s * (0.26 + 0.2 * r) * (1.0 - 0.5 * gone), 6.0)
             }
         }
     }

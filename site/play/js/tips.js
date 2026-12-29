@@ -28,7 +28,7 @@ export const Tips = Base => class extends Base {
     if (this.open || G.inView === false || G.sel || G.tool || G.cine || G.mine || this.typing()) { if (this.tipAt) { this.tipAt = null; T.hidden = true; this.tipSig = ''; } return; } const at = G.hit || { x: G.tx, y: G.ty }, hx = at.x, hy = at.y, o = G.e.json(3, hx, hy); if (!o) return; o.x = hx; o.y = hy;
     const thing = o.ent ? 'e' + o.ent : o.wreck ? 'w' + o.wreck : o.deco ? 'd' + hx + ',' + hy : o.ore ? 'o' + o.ore : ''; if (thing !== this.thing) { this.thing = thing; this.thingT = t; this.tipSig = ''; this.box = null; this.side = null; this.tipOf = null; this.rode.clear(); if (!thing) { T.hidden = true; this.tipAt = null; return; } } if (!thing) return;
     // Small, common things wait a moment, so sweeping over a belt does not set tips flickering.
-    const c = o.ent ? G.item(o.kind).class : 0, slow = !o.ent || [1, 2, 3, 11, 12, 19, 22].includes(c) ? 260 : 60; if (t - this.thingT < slow) { if (slow > 99 && !this.tipOf) T.hidden = true; return; } const d = o.ent ? this.about(o, G.e.json(2, o.ent - 1)) : this.scenery(o); if (!d) { T.hidden = true; return; }
+    const c = o.ent ? G.item(o.kind).class : 0, slow = !o.ent || [1, 2, 3, 11, 12, 19, 22].includes(c) ? 260 : 60; if (t - this.thingT < slow) { if (slow > 99 && !this.tipOf) T.hidden = true; return; } const d = o.ent ? this.tells(o, G.e.json(2, o.ent - 1)) : this.scenery(o); if (!d) { T.hidden = true; return; }
     if (d.sig !== this.tipSig) { this.tipSig = d.sig; T.textContent = ''; T.className = 'world'; this.live2 = []; d.draw(T, f => this.live2.push(f)); } for (const f of this.live2) f(d.q, o); T.hidden = false; this.tipAt = 'world'; this.tipOf = o; this.place();
   }
   scenery(o) {
@@ -37,7 +37,7 @@ export const Tips = Base => class extends Base {
     return { sig: h + p + w, draw: T => { T.append(el('h3', '', h)); if (p) T.append(el('p', '', p)); if (w) { const l = el('p', 'do'), m = el('i', 'mouse' + (G.opt('hand', 'right') === 'left' ? ' left' : '')); l.append(m, w); T.append(l); } } };
   }
   // One building: what it makes, how fast against how fast it could, and what it waits for.
-  about(o, q) {
+  tells(o, q) {
     const G = this.G, it = G.item(o.kind), c = it.class; if (!q) return null; const r = q.recipe ? G.d.recipes[q.recipe] : null, st = o.status, melt = it.cats & 2, miss = this.missing(q, r, it), take = this.canTake(q, c), out = r?.out[0]?.[0] || (r?.fout[0] ? 200 + r.fout[0][0] : c === 6 ? q.ores?.reduce((b, n, j) => n > (q.ores[b] || 0) ? j : b, 0) : c === 21 ? 10 : c === 7 ? 202 : 0);
     const belt = BELT.includes(c), rate = q.full > 0 && (out || belt || c === 4), jam = q.jam ? q.jam[0] + q.jam[1] : 0; if (belt) for (const i of q.belt || []) this.rode.add(i); const sig = [belt && [...this.rode].join(), belt && jam, o.ent, o.kind, st, q.recipe, miss, out, rate, take > 0, q.filter, q.why?.[1] ? G.e.json(2, q.why[1] - 1)?.status : -1, c === 5 && q.chest.filter(x => x[0]).map(x => x[0]).slice(0, 8).join(), this.quickSeen > 4].join('|');
     return { sig, q, draw: (T, on) => {

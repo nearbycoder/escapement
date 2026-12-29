@@ -197,6 +197,8 @@ kbd.lit{background:linear-gradient(#f7e2a8,#d3a64a);border-color:#8d6825;color:#
 /* notices */
 #toasts{position:fixed;right:14px;bottom:16px;width:clamp(212px,calc(50vw - 520px),300px);display:flex;flex-direction:column;gap:8px;z-index:62;pointer-events:none}
 .toast{display:flex;gap:10px;align-items:center;padding:8px 14px 8px 8px;border:2px solid #0000;background:var(--face) padding-box,var(--rim) border-box;border-radius:11px;box-shadow:0 0 0 1px #6d4f1c,0 1px 0 1px #fffaf0 inset,0 8px 22px #1a232c4d;pointer-events:auto;animation:come .24s cubic-bezier(.2,1.25,.4,1)}
+#toasts.left{right:auto;left:18px;width:250px}
+.left .toast{animation-name:comeleft}.left .toast.out{transform:translateX(-24px)}
 .toast:hover{filter:brightness(1.03)}
 .toast.out{opacity:0;transform:translateX(24px);transition:opacity .16s,transform .2s ease-in;pointer-events:none}
 .toast b{font:400 17.5px/1.15 Federo,serif;display:block}

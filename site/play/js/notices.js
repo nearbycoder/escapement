@@ -8,23 +8,29 @@ export const Notices = Base => class extends Base {
   noticeReset() { this.notes = []; this.cards = []; for (const a of this.alarms.values()) a.e?.remove(); this.alarms.clear(); this.alarmEl.textContent = ''; this.mute.clear(); this.noteT = 0; }
   // title, one line under it, an icon, warn paints it red and lets it through, kind groups cards of one sort. `go` is what a click does.
   toast(t, s, item, warn, kind, go) { this.notes.push({ t, s, item, warn, kind, go }); if (!this.G.playing || warn) this.noticeTick(performance.now()); }
+  // Where the cards stand: the lower right corner, or over the workbench on the left when the hotbar leaves no room there.
+  berth() {
+    const T = $('toasts'), k = this.size, tight = innerWidth / k < 1110; if (tight !== T.tight) { T.tight = tight; T.classList.toggle('left', tight); } const b = tight ? Math.max(104, $('jobs').offsetHeight + 30) : 16; if (b !== T.lift) { T.lift = b; T.style.bottom = b + 'px'; }
+  }
   covered() {
-    const b = document.querySelector('#panels .wide'); if (b) return true; const k = this.size, x = innerWidth - 330 * k, y = innerHeight - 110 * k; for (const p of document.querySelectorAll('#panels .panel')) { const r = p.getBoundingClientRect(); if (r.right > x + 80 * k && r.bottom > y) return true; } return false;
+    if (document.querySelector('#panels .wide')) return true; const r = $('toasts').getBoundingClientRect(), top = Math.min(r.top, r.bottom - 104 * this.size) - 6; for (const p of document.querySelectorAll('#panels .panel')) { const b = p.getBoundingClientRect(); if (b.right > r.left && b.left < r.right && b.bottom > top) return true; } return false;
   }
   noticeTick(t) {
-    for (const c of this.cards) if (!c.hold && t > c.end) this.dismiss(c); if (!this.notes.length || t - (this.noteT || 0) < GAP) return; const G = this.G, urgent = this.notes.findIndex(q => q.warn); if (urgent < 0 && G.playing && (G.cine || this.covered())) return;
+    if (this.notes.length || this.cards.length) this.berth(); const hid = this.G.playing && this.cards.length > 0 && this.covered(); // a window opened over them: they step aside, and come back if they were hardly read
+    for (const c of [...this.cards]) if (!c.hold && t > c.end) this.dismiss(c); else if (hid && !c.q.warn) { this.dismiss(c); if (t - c.at < 2600) this.notes.unshift(c.q); }
+    if (!this.notes.length || t - (this.noteT || 0) < GAP) return; const G = this.G, urgent = this.notes.findIndex(q => q.warn); if (urgent < 0 && G.playing && (G.cine || this.covered())) return;
     const room = Math.max(1, Math.min(3, Math.floor((innerHeight / this.size - 430) / 78))); if (this.cards.length >= room && urgent < 0) return; if (this.cards.length >= room) this.dismiss(this.cards[0]);
     let q = this.notes.splice(Math.max(0, urgent), 1)[0]; const same = q.kind ? this.notes.filter(o => o.kind === q.kind) : [];
     if (same.length > 1) { this.notes = this.notes.filter(o => o.kind !== q.kind); same.unshift(q); q = { ...q, t: q.kind === 'feat' ? `${same.length} complications earned` : q.kind === 'best' ? `${same.length} new bests` : `${same.length} things learned`, s: same.map(o => q.kind === 'best' ? o.s : o.t).join(', ') }; }
     this.noteT = t; this.card(q, t);
   }
   card(q, t) {
-    const e = el('button', 'toast' + (q.warn ? ' warn' : '') + (q.kind ? ' ' + q.kind : '')), d = el('div'), c = { e, end: t + STAY + (q.s?.length || 0) * 22 }; e.type = 'button'; if (q.kind === 'feat') { const f = el('canvas'); f.width = f.height = 80; this.dial(f, 1, 1); e.append(f); } else if (q.item) e.append(this.ic(q.item));
+    const e = el('button', 'toast' + (q.warn ? ' warn' : '') + (q.kind ? ' ' + q.kind : '')), d = el('div'), c = { e, q, at: t, end: t + STAY + (q.s?.length || 0) * 22 }; e.type = 'button'; if (q.kind === 'feat') { const f = el('canvas'); f.width = f.height = 80; this.dial(f, 1, 1); e.append(f); } else if (q.item) e.append(this.ic(q.item));
     d.append(el('b', '', q.t)); if (q.s) d.append(el('small', '', q.s)); e.append(d); e.onpointerenter = () => { c.hold = true; }; e.onpointerleave = () => { c.hold = false; c.end = Math.max(c.end, performance.now() + 1500); }; e.onclick = () => { this.dismiss(c); q.go?.(); }; $('toasts').append(e); this.cards.push(c);
   }
   // The card slides out and the ones above it settle down into its place.
   dismiss(c) {
-    const i = this.cards.indexOf(c); if (i < 0) return; this.cards.splice(i, 1); const e = c.e, all = this.cards.map(q => [q.e, q.e.getBoundingClientRect().top]); e.classList.add('out'); e.onclick = null; const b = e.getBoundingClientRect(), k = this.size; e.style.cssText = `position:absolute;left:0;bottom:${(innerHeight - 16 * k - b.bottom) / k}px;width:${b.width / k}px`; setTimeout(() => e.remove(), 260);
+    const i = this.cards.indexOf(c); if (i < 0) return; this.cards.splice(i, 1); const e = c.e, all = this.cards.map(q => [q.e, q.e.getBoundingClientRect().top]); e.classList.add('out'); e.onclick = null; const b = e.getBoundingClientRect(), k = this.size; e.style.cssText = `position:absolute;left:0;bottom:${($('toasts').getBoundingClientRect().bottom - b.bottom) / k}px;width:${b.width / k}px`; setTimeout(() => e.remove(), 260);
     for (const [q, y] of all) { const n = q.getBoundingClientRect().top; if (n !== y) this.play(q, [{ transform: `translateY(${(y - n) / k}px)` }, { transform: 'none' }], 180); }
   }
 

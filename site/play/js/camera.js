@@ -1,7 +1,7 @@
 import { pref } from './store.js';
 import { G, TPS } from './state.js';
 import { wireArk } from './ark.js';
-import { wireCine, cineFrame, skip, roll, props } from './cine.js';
+import { wireCine, cineFrame, skip, roll, dress } from './cine.js';
 // Where the picture is taken from. The walk, the wheel, a trip across the map, a glance at the Moon, a knock and a film
 // are each worked out on their own and added up once a frame, so none of them ever leaves a trace in another.
 export const ss = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -90,7 +90,7 @@ export function cameraFrame(dt, t) {
   knocks(dt);
 }
 // Close up, looking up and in films the picture is only the picture: badges, bars and marks fade away.
-export function bareView(f, N) { props(f); const a = G.cine || L.p > .15 ? 0 : clamp((Math.exp(Z.d) - 8.6) / 2.4, 0, 1) * (R.k < 1 ? ss(.6, 1, R.k) : 1); if (a >= 1 || !G.playing) return; const t = f.table, d = f.data; if (a <= 0) { t[N.mark * 2 + 1] = t[N.bar * 2 + 1] = 0; return; } for (let o = t[N.mark * 2], e = o + t[N.mark * 2 + 1]; o < e; o += 8) d[o + 6] *= a; }
+export function bareView(f, N) { dress(f); const a = G.cine || L.p > .15 ? 0 : clamp((Math.exp(Z.d) - 8.6) / 2.4, 0, 1) * (R.k < 1 ? ss(.6, 1, R.k) : 1); if (a >= 1 || !G.playing) return; const t = f.table, d = f.data; if (a <= 0) { t[N.mark * 2 + 1] = t[N.bar * 2 + 1] = 0; return; } for (let o = t[N.mark * 2], e = o + t[N.mark * 2 + 1]; o < e; o += 8) d[o + 6] *= a; }
 G.cam = { kick, rumble, glide, look, zoom, skip, settle, roll, busy: () => !!(G.cine || L.p > 0 || T.on && !T.out && T.k < 1), looking: () => L.on };
 export function wireCamera() {
   swaying(); G.on('setting', e => { if (e.key === 'shake') swaying(); }); calm.addEventListener?.('change', swaying); G.on('begin', settle);

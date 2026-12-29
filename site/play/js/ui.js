@@ -28,7 +28,7 @@ class Base {
     for (const [k, n, key] of TOOLS) { const b = el('button', '', n); b.type = 'button'; b.append(el('kbd', '', key)); b.onclick = () => this.toggle(k); b.dataset.tool = k; t.append(b); }
     $('panels').after(this.gone = Object.assign(el('div'), { id: 'leaving', inert: true })); $('panels').addEventListener('pointerdown', e => { if (e.target === $('panels')) this.closeAll(); });
     const size = () => { const v = this.size = +G.opt('size', 1) || 1; document.documentElement.style.setProperty('--size', v); }; size(); G.on('setting', e => { if (e.key === 'size') size(); });
-    $('mini').onclick = () => this.toggle('chart'); $('power').onclick = () => { this.ledTab = 1; this.show('ledger'); }; $('moon').onclick = () => this.show('ark'); $('study').onclick = () => this.toggle('tree'); $('goal').addEventListener('click', () => this.toGoal()); this.barMake();
+    $('mini').onclick = () => this.toggle('chart'); $('power').onclick = () => { this.ledTab = 1; this.show('ledger'); }; $('moon').onclick = () => this.show('ark'); $('study').onclick = () => this.toggle('tree'); $('goal').addEventListener('click', () => this.toGoal()); G.on('first', e => this.entered(e.a)); this.barMake();
     document.addEventListener('pointerover', e => this.hover(e.target.closest?.('[data-i],[data-r],[data-tip]'))); document.addEventListener('pointermove', e => { this.cx = e.clientX; this.cy = e.clientY; if (!$('tip').hidden) this.place(); });
     document.addEventListener('pointerdown', () => { this.G.snd.wake(); }, true); addEventListener('keydown', e => this.keys(e), true);
   }

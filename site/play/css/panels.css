@@ -283,6 +283,7 @@ button.readout:focus-visible{outline-offset:-3px}
 .cat{display:grid;grid-template-columns:repeat(auto-fill,52px);gap:5px}
 .slot.unmade{background:#ece1c8;border-color:#d0c096;box-shadow:0 1px 2px #6b542426 inset}
 .slot.unmade .ic{filter:brightness(0) opacity(.34)}
+.slot.new{border-color:var(--brass);box-shadow:0 0 0 2px #e3c581,0 2px 6px #b98a3580}
 .slot.unknown{background:none;border:1px dashed #c7b588;box-shadow:none}
 .slot.unknown .ic{filter:brightness(0) opacity(.09)}
 .slot.unmade.mini .ic{filter:brightness(0) opacity(.34)}

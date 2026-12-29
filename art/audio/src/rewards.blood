@@ -1,0 +1,285 @@
+/// The rare sounds: rewards, warnings, the Moon and the way off this planet. The larger the thing, the more players it gets.
+namespace bloodshot.escapement_audio
+
+/// A bowed or blown note, in seconds.
+fn held(start: f64, crest: f64, end: f64, midi: f32, level_db: f32, pan: f32) -> bloodshot.Swell {
+    bloodshot.Swell { start_s: start, crest_s: crest, end_s: end, hz: hz(midi), level_db, pan }
+}
+
+/// Broad noise with a slow swell, different in each ear: exhaust, a crowd of stones, a wall of air.
+/// The cut-off glides from `f0` to `f1`; `rough` breaks the level up, as burning does.
+fn roar(mut tr: audio.sfx.Track, t_s: f64, dur_s: f64, peak_s: f64, f0: f64, f1: f64, level: f64, rough: f64) {
+    let sr = tr.sample_rate.to_f64()
+    let start = (t_s * sr).to_u64()
+    let len = std.num.min((dur_s * sr).to_u64(), tr.frames() - start)
+    for ch in 0..2u64 {
+        let a: f64 = 0.0
+        let b: f64 = 0.0
+        let slow: f64 = 0.0
+        let quick: f64 = 0.0
+        let dc: f64 = 0.0
+        for i in 0..len {
+            let t = i.to_f64() / sr
+            let up = audio.clamp_f64(t / peak_s, 0.0, 1.0)
+            let down = audio.clamp_f64((dur_s - t) / (dur_s - peak_s), 0.0, 1.0)
+            let env = up * up * (3.0 - 2.0 * up) * down * down
+            let f = f0 * std.f64.pow(f1 / f0, t / dur_s)
+            let k = 1.0 - std.f64.exp(-std.f64.TAU * f / sr)
+            a += k * (tr.white_noise() - a)
+            b += k * (a - b)
+            dc += 0.004 * (b - dc)
+            slow += 0.0012 * (tr.white_noise() - slow)
+            quick += 0.02 * (tr.white_noise() - quick)
+            let torn = 1.0 + 9.0 * slow + rough * 14.0 * std.num.max(quick - 0.05, 0.0)
+            let y = (b - dc) * env * level * torn * std.f64.sqrt(6000.0 / f)
+            let j = (start + i) * 2 + ch
+            tr.samples[j] = tr.samples[j] + y.to_f32()
+        }
+    }
+}
+
+fn reward(name: str, k: u64, dur_s: f64) -> Option<audio.sfx.Track> {
+    let e = bloodshot.Ensemble.new(ns(dur_s))
+    let cel = Bar.celesta()
+    match name {
+        // The first of its kind: two teeth of a musical box.
+        "first" => {
+            hit(mut e.track, T0, tine(1174.66, 0.9).view_of(), 0.34, 0.4, -0.1)
+            hit(mut e.track, T0 + 0.095, tine(1760.0, 0.8).view_of(), 0.30, 0.4, 0.15)
+            hit(mut e.track, T0 + 0.19, glass(2349.3, 0.6).view_of(), 0.07, 0.6, 0.0)
+            hit(mut e.track, T0, wood(587.33, 0.04).view_of(), 0.22, 0.8, 0.0)
+        }
+        // The counting wheels roll over and a bell marks the number.
+        "best" => {
+            for i in 0..7u64 { let x = i.to_f64(); hit(mut e.track, T0 + 0.034 * x + 0.0022 * x * x, steel(1240.0 + 45.0 * x, 0.018).view_of(), 0.22, 0.12, 0.0); hit(mut e.track, T0 + 0.034 * x + 0.0022 * x * x, wood(440.0, 0.025).view_of(), 0.18, 0.7, 0.0) }
+            hit(mut e.track, T0 + 0.36, tine(880.0, 0.9).view_of(), 0.42, 0.5, 0.0)
+            hit(mut e.track, T0 + 0.36, tine(1318.51, 0.7).view_of(), 0.20, 0.5, 0.0)
+        }
+        // Rubber, paper, oak. An official is satisfied.
+        "stamp" => {
+            hit(mut e.track, T0, wood(98.0, 0.16).view_of(), 0.62, 3.0, 0.0)
+            hit(mut e.track, T0 + 0.002, wood(233.0, 0.09).view_of(), 0.62, 1.2, 0.0)
+            grit(mut e.track, T0, Grit { f0: 1500.0, f1: 520.0, q: 0.6, up_ms: 1.0, t60_ms: 75.0, level: 0.44 }, 0.0)
+            hit(mut e.track, T0 + 0.004, enamel(560.0, 0.06).view_of(), 0.42, 0.6, 0.0)
+            grit(mut e.track, T0 + 0.15, Grit { f0: 1300.0, f1: 2100.0, q: 0.9, up_ms: 40.0, t60_ms: 60.0, level: 0.09 }, 0.0)
+        }
+        // A crown being wound, each click a little tighter.
+        "wind" => {
+            for i in 0..9u64 {
+                let x = i.to_f64()
+                let t = T0 + 0.088 * x + (if i % 3 == 2 { -0.012 } else { 0.0 })
+                hit(mut e.track, t, steel(1080.0 * std.f64.pow(1.028, x), 0.022).view_of(), 0.26 + 0.02 * x, 0.12, 0.0)
+                hit(mut e.track, t, wood(370.0 * std.f64.pow(1.028, x), 0.035).view_of(), 0.34, 0.7, 0.0)
+            }
+            slide(mut e.track, T0, 0.80, 185.0, 262.0, 0.8, 0.05, [1.0, 0.6, 0.4, 0.3, 0.2], 0.0)
+        }
+        // A repeating watch strikes in a waistcoat pocket: ding-dong, ding-dong, and the hour.
+        "feat" => {
+            let at = [0.0f64, 0.17, 0.42, 0.59, 0.92]
+            let f = [1174.66f64, 880.0, 1174.66, 880.0, 1479.98]
+            for i in 0..5u64 {
+                hit(mut e.track, T0 + at[i], tine(f[i], 1.5).view_of(), if i == 4 { 0.40 } else { 0.32 }, 0.4, if i % 2 == 0 { -0.22 } else { 0.22 })
+                hit(mut e.track, T0 + at[i], brass(f[i], 0.7).view_of(), 0.09, 0.3, 0.0)
+            }
+            for q in [587.33f64, 739.99, 880.0] { hit(mut e.track, T0 + 0.92, brass(q, 1.3).view_of(), 0.15, 0.8, 0.0) }
+            hit(mut e.track, T0 + 0.92, wood(293.67, 0.12).view_of(), 0.4, 1.4, 0.0)
+        }
+        // A memory core speaks: the motif, backwards, from the bottom of the sea.
+        "core" => {
+            let tune = [739.99f64, 659.26, 587.33, 440.0]
+            for i in 0..4u64 {
+                let t = T0 + 0.10 + 0.26 * i.to_f64()
+                hit(mut e.track, t, tine(tune[i], 2.2).view_of(), 0.40 - 0.03 * i.to_f64(), 0.6, -0.3 + 0.2 * i.to_f64())
+                hit(mut e.track, t + 0.13, glass(tune[i] * 2.0, 1.6).view_of(), 0.10, 0.8, 0.3 - 0.2 * i.to_f64())
+            }
+            hit(mut e.track, T0, bell(146.83, 3.4).view_of(), 0.30, 3.0, 0.0)
+            for q in [("D3", 0.0f64), ("A3", 0.15), ("E4", 0.35), ("A4", 0.55)] { e.bow(held(0.1 + q.1, 1.7, 4.0, pitch(q.0), -19.0, (q.1 - 0.25).to_f32())) }
+        }
+        // An era opens: every instrument in the workshop, bottom to top, in one breath.
+        "era" => {
+            let run = ["D3", "A3", "D4", "E4", "F#4", "A4", "D5", "E5", "F#5", "A5", "D6"]
+            for i in 0..11u64 {
+                let x = i.to_f64()
+                let t = T0 + 0.058 * x
+                let m = pitch(run[i])
+                strike_bar(mut e.track, t, Bar.marimba(), m, 0.42 + 0.02 * x, -0.5 + 0.1 * x)
+                if i > 3 { strike_bar(mut e.track, t + 0.006, cel, m, 0.34, 0.5 - 0.08 * x) }
+                if i > 6 { hit(mut e.track, t, glass(hz(m), 1.4).view_of(), 0.08, 0.6, 0.0) }
+            }
+            for q in [("D3", -13.0f32), ("A3", -13.5), ("F#4", -14.0), ("A4", -15.0), ("D5", -17.0)] { e.bow(held(0.05, 1.3, 4.6, pitch(q.0), q.1, 0.0)) }
+            for q in ["D3", "A3", "D4"] { e.brass(held(0.45, 0.95, 3.2, pitch(q), -15.0, -0.1), 0.0, 0.05) }
+            e.drum(T0 + 0.62, 73.42, 1.2, -9.0)
+            hit(mut e.track, T0 + 0.62, bell(293.67, 3.0).view_of(), 0.26, 1.5, 0.0)
+        }
+        // One stage of the Ark is standing. The clamps close, then the horns say so. The later stages are answered by a choir and a tower.
+        "stage" => {
+            seat(mut e.track, T0, 1.0, 1.0)
+            hit(mut e.track, T0, iron(49.0, 1.3).view_of(), 1.0, 5.0, 0.0)
+            hit(mut e.track, T0 + 0.01, bell(146.83, 1.8).view_of(), 0.20, 1.2, 0.0)
+            for i in 0..5u64 { hit(mut e.track, T0 + 0.20 + 0.055 * i.to_f64(), steel(900.0 + 50.0 * i.to_f64(), 0.05).view_of(), 0.20, 0.2, if i % 2 == 0 { -0.5 } else { 0.5 }) }
+            crumbs(mut e.track, T0 + 0.05, 20, 0.9, 500.0, 2400.0, 0.12)
+            let tune = ["A3", "D4", "E4", "F#4"]
+            let at: [f64; 4] = [0.60, 0.90, 1.05, 1.20]
+            let len: [f64; 4] = [0.34, 0.20, 0.20, 2.2]
+            for i in 0..4u64 {
+                let m = pitch(tune[i])
+                let t = T0 + at[i]
+                e.brass(held(t, t + std.num.min(0.07 + len[i] * 0.12, 0.2), t + len[i] + 0.25, m, -7.0, -0.2), 0.0, 0.08)
+                strike_bar(mut e.track, t, Bar.marimba(), m + 12.0, 0.40, 0.2)
+                strike_bar(mut e.track, t, cel, m + 12.0, 0.26, 0.3)
+                hit(mut e.track, t, tine(hz(m) * 2.0, 1.2).view_of(), 0.12, 0.4, 0.3)
+            }
+            let hit_s = T0 + 1.20
+            for q in [("D3", -0.4f32), ("A3", -0.2), ("D4", 0.1), ("A4", 0.3), ("D5", 0.45)] { e.bow(held(1.0, 1.7, 5.4, pitch(q.0), -11.0, q.1)) }
+            for q in ["D3", "A3", "D4"] { e.brass(held(hit_s - 0.03, hit_s + 0.18, hit_s + 2.2, pitch(q), -12.0, 0.1), 0.0, 0.06) }
+            e.drum(hit_s, 73.42, 1.5, -6.0)
+            hit(mut e.track, hit_s, bell(293.67, 3.6).view_of(), 0.34, 1.2, 0.0)
+            if k == 1 {
+                e.drum(T0, 49.0, 1.6, -5.0)
+                for i in 0..6u64 { e.drum(T0 + 2.45 + 0.125 * i.to_f64(), 55.0, 0.5, -17.0 + 1.6 * i.to_f32()) }
+                let more = ["D4", "E4", "F#4", "A4"]
+                for i in 0..4u64 { let t = T0 + [2.60f64, 2.90, 3.05, 3.20][i]; e.brass(held(t, t + 0.12, t + [0.45f64, 0.32, 0.32, 2.6][i], pitch(more[i]), -7.5, 0.2), 0.0, 0.08); hit(mut e.track, t, tine(hz(pitch(more[i])) * 2.0, 1.4).view_of(), 0.16, 0.4, -0.3) }
+                for q in [("D4", -0.4f32), ("F#4", 0.0), ("A4", 0.4)] { e.sing(held(2.9, 3.7, 6.4, pitch(q.0), -13.0, q.1), .O, .A) }
+                for q in [("D3", -0.3f32), ("A3", 0.0), ("F#4", 0.2), ("D5", 0.4), ("A5", 0.5)] { e.bow(held(3.0, 3.7, 6.7, pitch(q.0), -11.5, q.1)) }
+                e.drum(T0 + 3.20, 73.42, 1.8, -5.0)
+                hit(mut e.track, T0 + 3.20, bell(146.83, 4.5).view_of(), 0.44, 1.6, -0.2)
+                hit(mut e.track, T0 + 3.20, bell(440.0, 3.2).view_of(), 0.22, 1.2, 0.3)
+            }
+        }
+        // Everything that turns, stopping.
+        "power_down" => {
+            slide(mut e.track, T0, 1.75, 208.0, 41.0, 0.04, 0.34, [1.0, 0.6, 0.42, 0.3, 0.22, 0.15, 0.1], 0.0)
+            grit(mut e.track, T0, Grit { f0: 1500.0, f1: 180.0, q: 0.8, up_ms: 20.0, t60_ms: 1700.0, level: 0.16 }, 0.0)
+            let t = T0
+            for i in 0..13u64 { let x = i.to_f64(); hit(mut e.track, t, steel(1350.0 * std.f64.pow(0.955, x), 0.022).view_of(), 0.24, 0.12, 0.0); hit(mut e.track, t, wood(330.0 * std.f64.pow(0.95, x), 0.04).view_of(), 0.30, 0.8, 0.0); t += 0.052 * std.f64.pow(1.165, x) }
+            hit(mut e.track, 1.66, wood(98.0, 0.18).view_of(), 0.75, 2.6, 0.0)
+        }
+        // And taking up the load again.
+        "power_up" => {
+            slide(mut e.track, T0, 1.12, 48.0, 220.0, 0.85, 0.28, [1.0, 0.6, 0.42, 0.3, 0.22, 0.15, 0.1], 0.0)
+            grit(mut e.track, T0, Grit { f0: 220.0, f1: 1700.0, q: 0.8, up_ms: 950.0, t60_ms: 170.0, level: 0.14 }, 0.0)
+            let t = T0
+            for i in 0..14u64 { let x = i.to_f64(); hit(mut e.track, t, steel(760.0 * std.f64.pow(1.05, x), 0.022).view_of(), 0.16 + 0.01 * x, 0.12, 0.0); t += 0.150 * std.f64.pow(0.885, x) }
+            hit(mut e.track, 1.06, brass(293.67, 0.35).view_of(), 0.40, 0.8, 0.0)
+            hit(mut e.track, 1.06, brass(440.0, 0.32).view_of(), 0.24, 0.8, 0.0)
+            hit(mut e.track, 1.06, iron(110.0, 0.2).view_of(), 0.5, 2.0, 0.0)
+        }
+        // A desk bell, struck twice with one finger.
+        "alarm" => {
+            for i in 0..2u64 { let t = T0 + 0.20 * i.to_f64(); hit(mut e.track, t, brass(739.99, 0.75).view_of(), 0.42, 0.4, 0.0); hit(mut e.track, t, bell(739.99, 0.6).view_of(), 0.10, 0.5, 0.0); hit(mut e.track, t, wood(247.0, 0.06).view_of(), 0.34, 1.0, 0.0) }
+        }
+        // The Moon moves. Two notes from something enormous, and the light getting brighter.
+        "moon_warn" => {
+            hit(mut e.track, T0, bell(146.83, 4.6).view_of(), 0.62, 4.0, -0.15)
+            hit(mut e.track, T0 + 0.75, bell(110.0, 5.0).view_of(), 0.70, 5.0, 0.15)
+            hit(mut e.track, T0, iron(36.7, 1.6).view_of(), 0.5, 9.0, 0.0)
+            e.bronze(held(0.2, 3.4, 4.9, pitch("D3"), -20.0, 0.0))
+            for i in 0..22u64 { let x = i.to_f64(); hit(mut e.track, T0 + 0.9 + 0.13 * x, glass([1174.66f64, 1318.51, 1760.0, 1479.98][i % 4], 0.8).view_of(), 0.012 + 0.0032 * x, 0.9, if i % 2 == 0 { -0.6 } else { 0.6 }) }
+        }
+        // One stone, from the top of the sky to the ground. It lands exactly as the file ends.
+        "moon_fall" => {
+            let v = if k == 0 { 1.0 } else { 0.91 }
+            grit(mut e.track, T0, Grit { f0: 1650.0 * v, f1: 420.0, q: 1.6, up_ms: 2860.0, t60_ms: 130.0, level: 0.34 }, 0.0)
+            grit(mut e.track, T0, Grit { f0: 3300.0 * v, f1: 950.0, q: 0.8, up_ms: 2880.0, t60_ms: 110.0, level: 0.09 }, 0.0)
+            slide(mut e.track, T0, 2.99, 1174.0 * v, 311.0 * v, 0.95, 0.09, [1.0, 0.25, 0.1], 0.0)
+        }
+        "moon_land" => {
+            let v = [1.0f64, 0.944, 1.06][k % 3]
+            e.drum(T0, (49.0 * v).to_f32(), 1.0, -5.0)
+            hit(mut e.track, T0, iron(90.0 * v, 0.38).view_of(), 0.9, 2.2, 0.0)
+            hit(mut e.track, T0, stone(430.0 * v, 0.10).view_of(), 0.6, 0.4, 0.0)
+            grit(mut e.track, T0, Grit { f0: 1900.0 * v, f1: 700.0, q: 0.6, up_ms: 0.4, t60_ms: 80.0, level: 0.62 }, 0.0)
+            grit(mut e.track, T0 + 0.02, Grit { f0: 700.0, f1: 260.0, q: 0.5, up_ms: 20.0, t60_ms: 700.0, level: 0.40 }, 0.0)
+            crumbs(mut e.track, T0 + 0.10, 26, 0.95, 700.0, 3000.0, 0.16)
+            hit(mut e.track, T0 + 0.012, glass(880.0, 1.1).view_of(), 0.22, 0.5, 0.0)
+            hit(mut e.track, T0 + 0.012, glass(1318.51, 0.9).view_of(), 0.09, 0.5, 0.0)
+        }
+        // A piece of the Moon, warm in the glove.
+        "shard" => {
+            let f: [f64; 3] = if k == 0 { [880.0, 1174.66, 1760.0] } else { [987.77, 1318.51, 1974.0] }
+            for i in 0..3u64 { hit(mut e.track, T0 + 0.055 * i.to_f64(), glass(f[i], 0.9).view_of(), 0.30 - 0.05 * i.to_f64(), 0.4, -0.2 + 0.2 * i.to_f64()) }
+            hit(mut e.track, T0, wood(440.0, 0.04).view_of(), 0.26, 0.9, 0.0)
+        }
+        // The largest pawl on Earth, let go.
+        "release" => {
+            hit(mut e.track, T0, wood(73.42, 0.55).view_of(), 1.0, 2.2, 0.0)
+            hit(mut e.track, T0, iron(55.0, 1.0).view_of(), 0.9, 2.6, 0.0)
+            hit(mut e.track, T0, iron(233.0, 0.35).view_of(), 0.45, 0.6, 0.0)
+            hit(mut e.track, T0, steel(1050.0, 0.07).view_of(), 0.5, 0.12, 0.0)
+            hit(mut e.track, T0 + 0.115, wood(110.0, 0.35).view_of(), 0.65, 1.8, 0.1)
+            hit(mut e.track, T0 + 0.115, steel(940.0, 0.06).view_of(), 0.34, 0.12, 0.1)
+            e.drum(T0, 41.2, 1.8, -5.0)
+        }
+        // Ignition, the clamps, and a long climb. The ground is left 2.8 seconds in.
+        "launch" => {
+            for i in 0..26u64 { let t = between(mut e.track, 0.0, 0.95); let f = between(mut e.track, 700.0, 3600.0); let len = between(mut e.track, 12.0, 60.0); let level = 0.12 + 0.3 * t; let pan = between(mut e.track, -0.6, 0.6); grit(mut e.track, t, Grit { f0: f, f1: f * 0.5, q: 0.8, up_ms: 0.5, t60_ms: len, level }, pan) }
+            e.drum(0.62, 41.2, 1.8, -5.0)
+            roar(mut e.track, 0.10, 12.8, 2.9, 95.0, 260.0, 0.40, 0.2)
+            roar(mut e.track, 0.45, 11.4, 2.8, 420.0, 900.0, 0.17, 0.8)
+            roar(mut e.track, 0.60, 9.4, 2.7, 2100.0, 4200.0, 0.040, 1.6)
+            for i in 0..4u64 { let t = 2.52 + 0.055 * i.to_f64(); hit(mut e.track, t, iron(98.0 + 21.0 * i.to_f64(), 0.7).view_of(), 0.55, 1.2, if i % 2 == 0 { -0.6 } else { 0.6 }); hit(mut e.track, t, steel(980.0, 0.06).view_of(), 0.3, 0.15, 0.0) }
+            e.drum(2.80, 36.7, 2.4, -3.0)
+            hit(mut e.track, 2.80, iron(55.0, 1.6).view_of(), 0.9, 5.0, 0.0)
+        }
+        _ => return .None
+    }
+    .Some(move e.track)
+}
+
+// ---- A long way off
+
+/// One cry of a gull: up in a quarter of the time, then falling, rough at the edges.
+fn cry(mut tr: audio.sfx.Track, t_s: f64, dur_s: f64, top: f64, level: f64) {
+    let sr = tr.sample_rate.to_f64()
+    let start = (t_s * sr).to_u64()
+    let len = (dur_s * sr).to_u64()
+    let ph: f64 = 0.0
+    for i in 0..len {
+        if start + i >= tr.frames() { break }
+        let u = i.to_f64() / len.to_f64()
+        let f = if u < 0.24 { top * (0.70 + 0.30 * std.f64.sin(u / 0.24 * 1.5708)) } else { top * (1.0 - 0.36 * std.f64.pow((u - 0.24) / 0.76, 1.3)) }
+        ph += f / sr
+        let env = std.num.min(u * 14.0, 1.0) * std.f64.pow(1.0 - u, 0.7) * (1.0 + 0.25 * std.f64.sin(std.f64.TAU * 62.0 * i.to_f64() / sr))
+        let y: f64 = 0.0
+        let h = [0.45f64, 1.0, 0.75, 0.42, 0.22, 0.10]
+        for k in 0..6u64 { y += h[k] * std.f64.sin(std.f64.TAU * ph * (k + 1).to_f64()) }
+        let j = (start + i) * 2
+        tr.samples[j] = tr.samples[j] + (y * env * level).to_f32()
+        tr.samples[j + 1] = tr.samples[j + 1] + (y * env * level).to_f32()
+    }
+}
+
+fn far_off(name: str, k: u64, mut tr: audio.sfx.Track) -> bool {
+    match name {
+        // They have not all left.
+        "gull" => {
+            if k == 0 { for i in 0..4u64 { let x = i.to_f64(); cry(mut tr, 0.03 + 0.36 * x + 0.03 * x * x, 0.30 + 0.03 * x, 890.0 - 42.0 * x, 0.16 - 0.025 * x) } }
+            else if k == 1 { cry(mut tr, 0.03, 0.62, 780.0, 0.15); cry(mut tr, 0.95, 0.40, 850.0, 0.10) }
+            else { for i in 0..6u64 { let x = i.to_f64(); cry(mut tr, 0.03 + 0.21 * x, 0.15, 940.0 - 25.0 * x, 0.14 - 0.016 * x) } }
+        }
+        // A bell buoy lying on its side, moved by the wind.
+        "buoy" => {
+            let at: [f64; 4] = if k == 0 { [0.0, 0.62, 1.9, 2.2] } else { [0.0, 1.35, 1.75, 0.0] }
+            let n: u64 = if k == 0 { 4 } else { 3 }
+            for i in 0..n { hit(mut tr, T0 + at[i], bell(440.0, 2.6).view_of(), 0.42 / (1.0 + 0.45 * i.to_f64()), 1.6, 0.0); hit(mut tr, T0 + at[i], iron(196.0, 0.5).view_of(), 0.12, 1.4, 0.0) }
+        }
+        // A wreck settling.
+        "groan" => {
+            let v = if k == 0 { 1.0 } else { 0.84 }
+            slide(mut tr, T0, 2.2, 61.0 * v, 74.0 * v, 0.45, 0.26, [1.0, 0.8, 0.75, 0.6, 0.5, 0.36, 0.28, 0.2, 0.14], 0.0)
+            slide(mut tr, 0.7, 1.9, 146.0 * v, 131.0 * v, 0.4, 0.09, [1.0, 0.4, 0.6, 0.2, 0.3], 0.0)
+            for i in 0..4u64 { hit(mut tr, 0.5 + 0.52 * i.to_f64() + between(mut tr, 0.0, 0.2), iron(between(mut tr, 90.0, 160.0), 0.4).view_of(), 0.16, 1.6, 0.0) }
+        }
+        "chain" => { for i in 0..9u64 { let x = i.to_f64(); let f = between(mut tr, 760.0, 1500.0); hit(mut tr, T0 + 0.055 * x + between(mut tr, 0.0, 0.05), brass(f, 0.09).view_of(), 0.22 - 0.016 * x, 0.25, 0.0) } }
+        // Coral ticking as the sun warms it.
+        "reefs" => { let t = T0; for i in 0..(4 + k) { hit(mut tr, t, enamel(between(mut tr, 900.0, 1700.0), 0.03).view_of(), between(mut tr, 0.10, 0.30), 0.25, 0.0); t += between(mut tr, 0.05, 0.22) } }
+        // Something that used to live here, or the hull of a ship remembering it.
+        "hullcall" => {
+            let v = if k == 0 { 1.0 } else { 0.75 }
+            slide(mut tr, 0.05, 2.1, 98.0 * v, 220.0 * v, 0.6, 0.30, [1.0, 0.35, 0.16, 0.06], 0.0)
+            slide(mut tr, 1.9, 2.5, 226.0 * v, 131.0 * v, 0.3, 0.26, [1.0, 0.30, 0.14, 0.05], 0.0)
+        }
+        _ => return false
+    }
+    true
+}

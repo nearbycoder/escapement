@@ -1,0 +1,203 @@
+/// What things are made of: struck bodies as lists of modes, and noise with a shape.
+/// Every cue and machine voice is built from these two.
+namespace bloodshot.escapement_audio
+
+/// One way a body rings.
+@derive(Copy)
+struct Mode { hz: f64, level: f64, t60: f64 }
+
+fn body(f: f64, t60: f64, ratio: [f64], level: [f64], ring: [f64]) -> Vec<Mode> {
+    let out: Vec<Mode> = []
+    for i in 0..ratio.len { out.push(Mode { hz: f * ratio[i], level: level[i], t60: t60 * ring[i] }) }
+    out
+}
+/// A free bar of brass: clearly pitched, with a high inharmonic shine.
+fn brass(f: f64, t60: f64) -> Vec<Mode> { body(f, t60, [1.0, 2.756, 5.404, 8.933], [1.0, 0.42, 0.24, 0.10], [1.0, 0.5, 0.28, 0.16]) }
+/// Hardened steel, small and damped: a pawl, a latch, the nose of a pick. Weak in the harsh octave on purpose.
+fn steel(f: f64, t60: f64) -> Vec<Mode> { body(f, t60, [1.0, 1.58, 3.9, 5.1, 7.3], [1.0, 0.6, 0.42, 0.38, 0.22], [1.0, 0.8, 0.5, 0.45, 0.3]) }
+/// Enamel on sheet iron: many close modes, all short. A teacup, not a bell.
+fn enamel(f: f64, t60: f64) -> Vec<Mode> { body(f, t60, [1.0, 1.52, 2.24, 2.91, 4.15, 5.6, 7.7], [0.9, 1.0, 0.55, 0.32, 0.26, 0.20, 0.12], [1.0, 0.85, 0.7, 0.5, 0.42, 0.33, 0.25]) }
+/// A heavy plate or casting: a cluster of low modes that beat.
+fn iron(f: f64, t60: f64) -> Vec<Mode> { body(f, t60, [1.0, 1.013, 1.71, 2.42, 3.18, 4.77, 6.9, 9.6], [1.0, 0.7, 0.75, 0.5, 0.42, 0.26, 0.16, 0.09], [1.0, 0.9, 0.7, 0.55, 0.42, 0.3, 0.2, 0.14]) }
+fn wood(f: f64, t60: f64) -> Vec<Mode> { body(f, t60, [1.0, 2.57, 4.2, 6.9, 9.4], [1.0, 0.45, 0.22, 0.10, 0.05], [1.0, 0.6, 0.4, 0.3, 0.2]) }
+fn stone(f: f64, t60: f64) -> Vec<Mode> { body(f, t60, [1.0, 1.77, 2.69, 3.88, 5.6, 8.1], [0.9, 1.0, 0.6, 0.42, 0.28, 0.15], [1.0, 0.8, 0.6, 0.45, 0.35, 0.25]) }
+fn glass(f: f64, t60: f64) -> Vec<Mode> { body(f, t60, [1.0, 1.002, 2.32, 4.25, 6.63], [1.0, 0.6, 0.34, 0.16, 0.07], [1.0, 1.0, 0.5, 0.3, 0.2]) }
+/// A musical box comb: a pure note with a bright pluck at the start.
+fn tine(f: f64, t60: f64) -> Vec<Mode> { body(f, t60, [1.0, 1.001, 2.0, 6.27, 9.1], [1.0, 0.4, 0.10, 0.20, 0.05], [1.0, 1.0, 0.5, 0.14, 0.08]) }
+/// A cast bell with a major third, so it sits in the key.
+fn bell(f: f64, t60: f64) -> Vec<Mode> { body(f, t60, [0.5, 1.0, 1.0035, 1.26, 1.5, 2.0, 2.52, 3.01, 4.17, 5.43], [0.55, 1.0, 0.5, 0.34, 0.22, 0.62, 0.20, 0.17, 0.12, 0.06], [1.5, 1.0, 1.0, 0.8, 0.6, 0.62, 0.42, 0.34, 0.24, 0.16]) }
+
+/// Strikes a body. `soft_ms` is how long the two things touch: a fingertip is slow and dull, steel on steel quick and bright.
+fn hit(mut tr: audio.sfx.Track, t_s: f64, modes: [Mode], vel: f64, soft_ms: f64, pan: f64) {
+    let sr = tr.sample_rate.to_f64()
+    let start = (t_s * sr + 0.5).to_u64()
+    let total = tr.frames()
+    let angle = (audio.clamp_f64(pan, -1.0, 1.0) + 1.0) * 0.25 * std.f64.PI
+    let gl = std.f64.cos(angle)
+    let gr = std.f64.sin(angle)
+    let attack = std.num.max(soft_ms * 0.0006 * sr, 6.0)
+    for m in modes {
+        if m.hz < 20.0 || m.hz > 17000.0 { continue }
+        let x = m.hz * soft_ms * 0.0011
+        let amp = vel * m.level * 0.5 / (1.0 + x * x)
+        if amp < 0.00002 { continue }
+        let r = std.f64.exp(-6.9078 / (m.t60 * sr))
+        let c = std.f64.cos(std.f64.TAU * m.hz / sr) * r
+        let s = std.f64.sin(std.f64.TAU * m.hz / sr) * r
+        let re = amp
+        let im: f64 = 0.0
+        let len = std.num.min((m.t60 * 1.2 * sr).to_u64() + 64, if start < total { total - start } else { 0 })
+        for i in 0..len {
+            let k = i.to_f64()
+            let a = if k < attack { 0.5 - 0.5 * std.f64.cos(std.f64.PI * k / attack) } else { 1.0 }
+            let y = im * a
+            let j = (start + i) * 2
+            tr.samples[j] = tr.samples[j] + (y * gl).to_f32()
+            tr.samples[j + 1] = tr.samples[j + 1] + (y * gr).to_f32()
+            let next = re * c - im * s
+            im = re * s + im * c
+            re = next
+        }
+    }
+}
+
+/// How a burst of noise is shaped: a band gliding from `f0` to `f1`, up in `up_ms`, down by 60 dB in `t60_ms`.
+@derive(Copy)
+struct Grit { f0: f64, f1: f64, q: f64 = 0.8, up_ms: f64 = 1.0, t60_ms: f64 = 40.0, level: f64 = 0.3 }
+
+fn grit(mut tr: audio.sfx.Track, t_s: f64, g: Grit, pan: f64) {
+    let sr = tr.sample_rate.to_f64()
+    let start = (t_s * sr + 0.5).to_u64()
+    let total = tr.frames()
+    if start >= total { return }
+    let up = std.num.max(g.up_ms * 0.001 * sr, 4.0)
+    let len = std.num.min((up + g.t60_ms * 0.001 * sr).to_u64() + 32, total - start)
+    let angle = (audio.clamp_f64(pan, -1.0, 1.0) + 1.0) * 0.25 * std.f64.PI
+    let gl = std.f64.cos(angle)
+    let gr = std.f64.sin(angle)
+    let a = audio.sfx.biquad_bandpass(sr, g.f0, g.q)
+    let b = audio.sfx.biquad_bandpass(sr, g.f0, g.q)
+    for i in 0..len {
+        let x = i.to_f64()
+        let u = x / len.to_f64()
+        if i % 32 == 0 {
+            let f = g.f0 * std.f64.pow(g.f1 / g.f0, u)
+            a.set_bandpass(sr, f, g.q)
+            b.set_bandpass(sr, f, g.q)
+        }
+        let env = if x < up { 0.5 - 0.5 * std.f64.cos(std.f64.PI * x / up) } else { std.f64.exp(-6.9078 * (x - up) / (g.t60_ms * 0.001 * sr)) }
+        // Noise through a narrow band is quieter; make up for it, so `level` means the same at any pitch.
+        let make = std.f64.sqrt(6000.0 * g.q / std.num.max(g.f0 * std.f64.pow(g.f1 / g.f0, u), 60.0))
+        let y = b.step(a.step(tr.white_noise())) * env * g.level * make
+        let j = (start + i) * 2
+        tr.samples[j] = tr.samples[j] + (y * gl).to_f32()
+        tr.samples[j + 1] = tr.samples[j + 1] + (y * gr).to_f32()
+    }
+}
+
+/// A tone that slides from `f0` to `f1`: a wheel running down, a creak, a cry. `level` rises to `peak` of the way through and falls again.
+fn slide(mut tr: audio.sfx.Track, t_s: f64, dur_s: f64, f0: f64, f1: f64, peak: f64, level: f64, harmonics: [f64], pan: f64) {
+    let sr = tr.sample_rate.to_f64()
+    let start = (t_s * sr + 0.5).to_u64()
+    let total = tr.frames()
+    let len = (dur_s * sr).to_u64()
+    let angle = (audio.clamp_f64(pan, -1.0, 1.0) + 1.0) * 0.25 * std.f64.PI
+    let gl = std.f64.cos(angle)
+    let gr = std.f64.sin(angle)
+    let ph: f64 = 0.0
+    for i in 0..len {
+        if start + i >= total { break }
+        let u = i.to_f64() / len.to_f64()
+        let f = f0 * std.f64.pow(f1 / f0, u)
+        ph += f / sr
+        let env = if u < peak { u / peak } else { (1.0 - u) / (1.0 - peak) }
+        let y: f64 = 0.0
+        for k in 0..harmonics.len { let n = (k + 1).to_f64(); if f * n < 16000.0 { y += harmonics[k] * std.f64.sin(std.f64.TAU * ph * n) } }
+        y = y * env * env * (3.0 - 2.0 * env) * level
+        let j = (start + i) * 2
+        tr.samples[j] = tr.samples[j] + (y * gl).to_f32()
+        tr.samples[j + 1] = tr.samples[j + 1] + (y * gr).to_f32()
+    }
+}
+
+/// 0..1 from the track's own stream, so each take rolls its own dice and each build rolls the same ones.
+fn dice(mut tr: audio.sfx.Track) -> f64 { tr.white_noise() * 0.5 + 0.5 }
+fn between(mut tr: audio.sfx.Track, a: f64, b: f64) -> f64 { a + (b - a) * dice(mut tr) }
+
+/// Grains falling: `n` small bursts from `t_s` on, spreading out and dying away.
+fn crumbs(mut tr: audio.sfx.Track, t_s: f64, n: u64, over_s: f64, f_lo: f64, f_hi: f64, level: f64) {
+    for i in 0..n {
+        let u = (i.to_f64() + dice(mut tr)) / n.to_f64()
+        let f = f_lo * std.f64.pow(f_hi / f_lo, dice(mut tr))
+        let pan = between(mut tr, -0.4, 0.4)
+        let v = level * (1.0 - 0.75 * u) * between(mut tr, 0.35, 1.0)
+        grit(mut tr, t_s + over_s * u * (0.4 + 0.6 * u), Grit { f0: f, f1: f * 0.8, q: 2.2, up_ms: 0.4, t60_ms: between(mut tr, 9.0, 34.0), level: v }, pan)
+    }
+}
+
+// ---- Endless textures. Drawn a second longer than the loop and folded, so the seam cannot be heard.
+
+/// A band of noise that sways slowly and flutters quickly. Both motions repeat exactly once a loop.
+@derive(Copy)
+struct Air { hz: f64, q: f64 = 0.6, level: f64, sway: f64 = 0.0, sway_hz: f64 = 0.3, flutter: f64 = 0.0, flutter_hz: f64 = 6.0, drift: f64 = 0.0 }
+
+fn waver(t: f64, loop_s: f64, hz: f64, seed: f64) -> f64 {
+    let y: f64 = 0.0
+    for k in 0..5u64 {
+        let x = k.to_f64()
+        let n = std.f64.floor(hz * loop_s * (0.55 + 0.31 * x) + 0.5)
+        y += std.f64.sin(std.f64.TAU * (std.num.max(n, 1.0) * t / loop_s + seed * 0.37 + x * 0.29)) / 2.6
+    }
+    y
+}
+
+fn air(mut tr: audio.sfx.Track, loop_s: f64, a: Air, seed: f64) {
+    let sr = tr.sample_rate.to_f64()
+    let len = std.num.min(((loop_s + 1.0) * sr).to_u64(), tr.frames())
+    let p = audio.sfx.biquad_bandpass(sr, a.hz, a.q)
+    let r = audio.sfx.biquad_bandpass(sr, a.hz, a.q)
+    let make = std.f64.sqrt(6000.0 * a.q / a.hz)
+    let sway: f64 = 1.0
+    for i in 0..len {
+        let t = i.to_f64() / sr
+        if i % 64 == 0 {
+            let s = waver(t, loop_s, a.sway_hz, seed)
+            sway = std.num.max(1.0 + a.sway * s + a.flutter * waver(t, loop_s, a.flutter_hz, seed + 3.3), 0.0)
+            if a.drift > 0.0 { let f = a.hz * (1.0 + a.drift * s); p.set_bandpass(sr, f, a.q); r.set_bandpass(sr, f, a.q) }
+        }
+        let g = if t < 1.0 { std.f64.sin(t * std.f64.PI * 0.5) } else if t > loop_s { std.f64.cos((t - loop_s) * std.f64.PI * 0.5) } else { 1.0 }
+        let y = r.step(p.step(tr.white_noise())) * make * a.level * sway * std.num.max(g, 0.0)
+        tr.samples[i * 2] = tr.samples[i * 2] + y.to_f32()
+        tr.samples[i * 2 + 1] = tr.samples[i * 2 + 1] + y.to_f32()
+    }
+}
+
+/// A steady tone made to fit the loop a whole number of times, swelling by `sway`.
+fn tone(mut tr: audio.sfx.Track, loop_s: f64, hz: f64, level: f64, sway: f64, sway_hz: f64, seed: f64) {
+    let sr = tr.sample_rate.to_f64()
+    let f = std.f64.floor(hz * loop_s + 0.5) / loop_s
+    let len = std.num.min((loop_s * sr).to_u64(), tr.frames())
+    let s: f64 = 1.0
+    for i in 0..len {
+        let t = i.to_f64() / sr
+        if i % 64 == 0 { s = 1.0 + sway * waver(t, loop_s, sway_hz, seed) }
+        let y = std.f64.sin(std.f64.TAU * f * t + seed) * level * s
+        tr.samples[i * 2] = tr.samples[i * 2] + y.to_f32()
+        tr.samples[i * 2 + 1] = tr.samples[i * 2 + 1] + y.to_f32()
+    }
+}
+
+/// Raises and lowers everything on the track `hz` times a second (made to fit the loop), `sharp` 0 a sine .. 1 a stroke with a hard front.
+fn stroke(mut tr: audio.sfx.Track, loop_s: f64, hz: f64, depth: f64, sharp: f64) {
+    let sr = tr.sample_rate.to_f64()
+    let n = std.f64.floor(hz * loop_s + 0.5) / loop_s
+    for i in 0..tr.frames() {
+        let x = i.to_f64() / sr * n
+        let u = x - std.f64.floor(x)
+        let soft = 0.5 - 0.5 * std.f64.cos(std.f64.TAU * u)
+        let hard = std.num.min(u * 14.0, 1.0) * (1.0 - u) * (1.0 - u) * 2.0
+        let g = (1.0 - depth + depth * (soft * (1.0 - sharp) + hard * sharp)).to_f32()
+        tr.samples[i * 2] = tr.samples[i * 2] * g
+        tr.samples[i * 2 + 1] = tr.samples[i * 2 + 1] * g
+    }
+}

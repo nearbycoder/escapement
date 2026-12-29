@@ -1,0 +1,210 @@
+/// The factory's own voices. A machine is a quiet endless texture, plus single strokes the game places on the beat.
+/// Strokes are drawn on D, so the game can move them to any note of the chord that is sounding.
+namespace bloodshot.escapement_audio
+
+/// Every texture lasts six seconds: eight beats by day (80 a minute), six by night (60), twelve at the launch (120).
+pub const WORKS_S: f64 = 6.0
+
+pub fn texture_names() -> Vec<str> { "w_gears w_fire w_arc w_drill w_steam w_bubble w_hum w_orrery w_belt w_whirl w_fly w_lap".split(" ") }
+
+fn bubble(mut tr: audio.sfx.Track, t: f64, f: f64, dur_s: f64, level: f64) { slide(mut tr, t, dur_s, f, f * 1.32, 0.12, level, [1.0, 0.12], 0.0) }
+
+pub fn texture(name: str) -> Option<audio.sfx.Track> {
+    let l = WORKS_S
+    let tr = audio.sfx.Track.new(ns(l + 1.0), audio.SR)
+    match name {
+        // Assemblers: a fine gear train under a wooden case.
+        "w_gears" => {
+            air(mut tr, l, Air { hz: 430.0, q: 0.7, level: 0.05, sway: 0.25, sway_hz: 0.33, flutter: 0.3, flutter_hz: 8.0 }, 1.0)
+            tone(mut tr, l, 146.83, 0.012, 0.3, 0.5, 0.1)
+            tone(mut tr, l, 220.0, 0.012, 0.4, 0.33, 1.7)
+            for i in 0..48u64 {
+                let t = i.to_f64() * 0.125 + between(mut tr, 0.0, 0.004)
+                let v = (if i % 4 == 0 { 1.0 } else if i % 2 == 0 { 0.62 } else { 0.42 }) * between(mut tr, 0.75, 1.0)
+                let f = between(mut tr, 0.96, 1.04)
+                hit(mut tr, t, wood(560.0 * f, 0.030).view_of(), 0.26 * v, 0.5, 0.0)
+                hit(mut tr, t, steel(1450.0 * f, 0.016).view_of(), 0.13 * v, 0.12, 0.0)
+            }
+        }
+        // Furnaces and boilers: a slow breath with sparks in it.
+        "w_fire" => {
+            air(mut tr, l, Air { hz: 92.0, q: 0.7, level: 0.16, sway: 0.25, sway_hz: 0.4, flutter: 0.2, flutter_hz: 5.0 }, 2.0)
+            air(mut tr, l, Air { hz: 310.0, q: 0.6, level: 0.17, sway: 0.35, sway_hz: 0.5, flutter: 0.35, flutter_hz: 7.0, drift: 0.15 }, 2.6)
+            air(mut tr, l, Air { hz: 1300.0, q: 0.5, level: 0.045, sway: 0.5, sway_hz: 0.5, flutter: 0.5, flutter_hz: 11.0 }, 2.6)
+            for i in 0..54u64 {
+                let t = between(mut tr, 0.0, l)
+                let big = dice(mut tr)
+                let f = between(mut tr, 1200.0, 5200.0)
+                let v = 0.05 + 0.42 * big * big * big * big
+                grit(mut tr, t, Grit { f0: f, f1: f * 0.7, q: 1.6, up_ms: 0.3, t60_ms: 5.0 + 16.0 * big, level: v }, 0.0)
+                if big > 0.8 { hit(mut tr, t, wood(between(mut tr, 420.0, 760.0), 0.02).view_of(), 0.09, 0.4, 0.0) }
+            }
+        }
+        // Arc furnaces: a transformer on D, and a flame that cannot sit still.
+        "w_arc" => {
+            for q in [(73.5f64, 0.05f64), (147.0, 0.06), (220.5, 0.035), (294.0, 0.030), (441.0, 0.018), (588.0, 0.013), (882.0, 0.008)] { tone(mut tr, l, q.0, q.1, 0.45, 1.3, q.0) }
+            air(mut tr, l, Air { hz: 240.0, q: 0.6, level: 0.12, sway: 0.4, sway_hz: 0.7, flutter: 0.6, flutter_hz: 13.0 }, 5.0)
+            air(mut tr, l, Air { hz: 2300.0, q: 0.5, level: 0.035, sway: 0.7, sway_hz: 1.1, flutter: 0.9, flutter_hz: 23.0 }, 5.4)
+            for i in 0..46u64 { let f = between(mut tr, 1600.0, 6400.0); let v = between(mut tr, 0.04, 0.22); grit(mut tr, between(mut tr, 0.0, l), Grit { f0: f, f1: f * 0.6, q: 1.2, up_ms: 0.2, t60_ms: between(mut tr, 4.0, 22.0), level: v }, 0.0) }
+        }
+        // Drills: sixteen bites a loop, and grit running back down the hole.
+        "w_drill" => {
+            air(mut tr, l, Air { hz: 150.0, q: 0.8, level: 0.15, flutter: 0.4, flutter_hz: 9.0 }, 3.0)
+            air(mut tr, l, Air { hz: 640.0, q: 0.8, level: 0.13, flutter: 0.5, flutter_hz: 14.0, drift: 0.1 }, 3.5)
+            air(mut tr, l, Air { hz: 1900.0, q: 0.6, level: 0.045, flutter: 0.6, flutter_hz: 17.0 }, 3.9)
+            stroke(mut tr, l, 1.0 / 0.375, 0.55, 0.45)
+            for q in [(110.0f64, 0.030f64), (146.83, 0.022), (220.0, 0.014), (330.0, 0.007)] { tone(mut tr, l, q.0, q.1, 0.35, 0.8, q.0) }
+            for i in 0..90u64 { let f = between(mut tr, 700.0, 3600.0); grit(mut tr, between(mut tr, 0.0, l), Grit { f0: f, f1: f * 0.75, q: 2.0, up_ms: 0.3, t60_ms: between(mut tr, 5.0, 18.0), level: between(mut tr, 0.03, 0.16) }, 0.0) }
+        }
+        // Engines and boilers: pressure held behind a valve.
+        "w_steam" => {
+            air(mut tr, l, Air { hz: 110.0, q: 0.8, level: 0.12, sway: 0.2, sway_hz: 0.5, flutter: 0.25, flutter_hz: 6.0 }, 7.0)
+            air(mut tr, l, Air { hz: 900.0, q: 0.5, level: 0.05, sway: 0.3, sway_hz: 0.33 }, 7.3)
+            air(mut tr, l, Air { hz: 4700.0, q: 0.5, level: 0.030, sway: 0.4, sway_hz: 0.5, flutter: 0.2, flutter_hz: 9.0 }, 7.7)
+            tone(mut tr, l, 73.5, 0.035, 0.3, 0.7, 0.2)
+            tone(mut tr, l, 147.0, 0.018, 0.4, 0.5, 0.9)
+            for i in 0..30u64 { bubble(mut tr, between(mut tr, 0.0, l), between(mut tr, 130.0, 330.0), between(mut tr, 0.03, 0.09), between(mut tr, 0.02, 0.07)) }
+        }
+        // Chemistry: something thick turning over slowly behind glass.
+        "w_bubble" => {
+            air(mut tr, l, Air { hz: 170.0, q: 0.8, level: 0.09, sway: 0.4, sway_hz: 0.4, flutter: 0.2, flutter_hz: 4.0 }, 9.0)
+            tone(mut tr, l, 293.67, 0.010, 0.6, 0.33, 0.4)
+            tone(mut tr, l, 440.0, 0.007, 0.8, 0.5, 1.4)
+            for i in 0..64u64 {
+                let u = dice(mut tr)
+                let f = 230.0 * std.f64.pow(5.2, u)
+                let t = between(mut tr, 0.0, l)
+                bubble(mut tr, t, f, between(mut tr, 0.030, 0.11) * (1.3 - 0.6 * u), between(mut tr, 0.03, 0.15))
+                if dice(mut tr) > 0.72 { bubble(mut tr, t + 0.05, f * 1.25, 0.045, 0.07) }
+            }
+            for i in 0..5u64 { hit(mut tr, between(mut tr, 0.0, l), glass(1174.7, 0.35).view_of(), 0.018, 0.8, 0.0) }
+        }
+        // Substations and reactors: held power, in fifths on D.
+        "w_hum" => {
+            for q in [(73.5f64, 0.030f64), (73.833, 0.020), (110.0, 0.034), (147.0, 0.050), (147.333, 0.034), (220.5, 0.040), (294.0, 0.034), (294.5, 0.022), (441.0, 0.020), (588.0, 0.011), (735.0, 0.008)] { tone(mut tr, l, q.0, q.1, 0.18, 0.33, q.0) }
+            air(mut tr, l, Air { hz: 520.0, q: 0.8, level: 0.020, sway: 0.4, sway_hz: 0.33 }, 11.0)
+        }
+        // Observatories: the escapement of a very large watch, and a sky of glass going round.
+        "w_orrery" => {
+            for i in 0..36u64 {
+                let t = i.to_f64() / 6.0 + between(mut tr, 0.0, 0.003)
+                let f = if i % 2 == 0 { 1.0 } else { 0.86 }
+                hit(mut tr, t, steel(1320.0 * f, 0.020).view_of(), 0.10 * between(mut tr, 0.8, 1.0), 0.15, 0.0)
+                hit(mut tr, t + 0.012, wood(620.0 * f, 0.026).view_of(), 0.09, 0.5, 0.0)
+            }
+            for q in [(440.0f64, 0.014f64), (587.33, 0.012), (880.0, 0.008), (1174.67, 0.006), (1318.5, 0.004)] { tone(mut tr, l, q.0, q.1, 0.8, 0.5, q.0 * 0.7) }
+            air(mut tr, l, Air { hz: 700.0, q: 1.0, level: 0.022, sway: 0.5, sway_hz: 0.33 }, 12.0)
+        }
+        // Belts: two lanes of slats going over their rollers.
+        "w_belt" => {
+            air(mut tr, l, Air { hz: 260.0, q: 0.7, level: 0.075, sway: 0.15, sway_hz: 0.5, flutter: 0.3, flutter_hz: 8.0 }, 13.0)
+            air(mut tr, l, Air { hz: 1500.0, q: 0.5, level: 0.018, flutter: 0.6, flutter_hz: 16.0 }, 13.5)
+            for i in 0..48u64 {
+                let t = i.to_f64() * 0.125 + between(mut tr, 0.0, 0.012)
+                let f = (if i % 2 == 0 { 390.0 } else { 330.0 }) * between(mut tr, 0.95, 1.05)
+                let v = between(mut tr, 0.5, 1.0) * (if i % 8 == 0 { 1.25 } else { 0.9 })
+                hit(mut tr, t, wood(f, 0.034).view_of(), 0.22 * v, 0.7, 0.0)
+                if i % 3 == 0 { hit(mut tr, t + 0.02, steel(1650.0, 0.022).view_of(), 0.045 * v, 0.15, 0.0) }
+            }
+        }
+        // Centrifuges and liquefiers: a heavy thing going round very fast.
+        "w_whirl" => {
+            air(mut tr, l, Air { hz: 470.0, q: 4.0, level: 0.13, sway: 0.2, sway_hz: 0.33, flutter: 0.35, flutter_hz: 11.0, drift: 0.03 }, 15.0)
+            air(mut tr, l, Air { hz: 1250.0, q: 2.5, level: 0.040, sway: 0.3, sway_hz: 0.33, flutter: 0.4, flutter_hz: 11.0, drift: 0.03 }, 15.0)
+            for q in [(110.0f64, 0.032f64), (220.0, 0.040), (220.667, 0.024), (330.0, 0.020), (660.0, 0.007)] { tone(mut tr, l, q.0, q.1, 0.3, 0.67, q.0) }
+        }
+        // Couriers: four small blades.
+        "w_fly" => {
+            air(mut tr, l, Air { hz: 520.0, q: 0.7, level: 0.16, sway: 0.2, sway_hz: 0.8, drift: 0.05 }, 17.0)
+            air(mut tr, l, Air { hz: 2100.0, q: 0.6, level: 0.030, sway: 0.2, sway_hz: 0.8 }, 17.5)
+            stroke(mut tr, l, 26.0, 0.75, 0.25)
+            for q in [(104.0f64, 0.04f64), (208.0, 0.03), (312.0, 0.018)] { tone(mut tr, l, q.0, q.1, 0.3, 1.2, q.0) }
+        }
+        // The last of the sea, in the brine pools.
+        "w_lap" => {
+            air(mut tr, l, Air { hz: 420.0, q: 0.6, level: 0.09, sway: 0.75, sway_hz: 0.4, drift: 0.3 }, 19.0)
+            air(mut tr, l, Air { hz: 1700.0, q: 0.5, level: 0.022, sway: 0.9, sway_hz: 0.4, drift: 0.2 }, 19.2)
+            for i in 0..26u64 { bubble(mut tr, between(mut tr, 0.0, l), between(mut tr, 380.0, 1100.0), between(mut tr, 0.02, 0.06), between(mut tr, 0.015, 0.07)) }
+        }
+        _ => return .None
+    }
+    .Some(move tr)
+}
+
+/// One stroke of one machine, take `k`.
+fn work_stroke(name: str, k: u64, mut tr: audio.sfx.Track) -> bool {
+    let v = 1.0 + 0.035 * wobble(k.to_f64() * 3.1 + 0.4)
+    match name {
+        // A pawl falling into a brass wheel.
+        "t_pawl" => {
+            hit(mut tr, T0, brass(587.33, 0.15).view_of(), 0.42, 0.5, 0.0)
+            hit(mut tr, T0, wood(440.0 * v, 0.035).view_of(), 0.34, 0.6, 0.0)
+            hit(mut tr, T0, steel(1500.0 * v, 0.018).view_of(), 0.30, 0.1, 0.0)
+            hit(mut tr, T0 + 0.021, steel(1850.0 * v, 0.012).view_of(), 0.12, 0.1, 0.0)
+        }
+        // The plunger of an assembler coming down on its anvil.
+        "t_press" => {
+            hit(mut tr, T0, iron(146.8, 0.09).view_of(), 0.30, 1.4, 0.0)
+            hit(mut tr, T0, enamel(690.0 * v, 0.045).view_of(), 0.34, 0.5, 0.0)
+            grit(mut tr, T0 + 0.012, Grit { f0: 1500.0 * v, f1: 620.0, q: 0.7, up_ms: 5.0, t60_ms: 90.0, level: 0.10 }, 0.0)
+            hit(mut tr, T0 + 0.078, steel(1300.0 * v, 0.02).view_of(), 0.10, 0.2, 0.0)
+        }
+        // An arm lets go: brass fingers, then the part on the slats.
+        "t_arm" => {
+            hit(mut tr, T0, brass(1174.66, 0.06).view_of(), 0.16, 0.25, 0.0)
+            hit(mut tr, T0 + 0.016, wood(430.0 * v, 0.040).view_of(), 0.40, 0.7, 0.0)
+            hit(mut tr, T0 + 0.017, enamel(1350.0 * v, 0.020).view_of(), 0.16, 0.3, 0.0)
+        }
+        // The same arm swinging: a small spring motor.
+        "t_servo" => {
+            slide(mut tr, T0, 0.17, 220.0 * v, 370.0 * v, 0.5, 0.10, [1.0, 0.5, 0.34, 0.2, 0.14, 0.1], 0.0)
+            for i in 0..7u64 { hit(mut tr, T0 + 0.012 + i.to_f64() * 0.021, steel(1700.0 + 90.0 * i.to_f64(), 0.008).view_of(), 0.07, 0.1, 0.0) }
+        }
+        // Exhaust steam, once a stroke.
+        "t_chuff" => {
+            hit(mut tr, T0, iron(62.0, 0.16).view_of(), 0.55, 3.0, 0.0)
+            grit(mut tr, T0, Grit { f0: 760.0 * v, f1: 250.0, q: 0.6, up_ms: 14.0, t60_ms: 300.0, level: 0.42 }, 0.0)
+            grit(mut tr, T0 + 0.01, Grit { f0: 4300.0, f1: 2600.0 * v, q: 0.6, up_ms: 18.0, t60_ms: 190.0, level: 0.06 }, 0.0)
+            hit(mut tr, T0 + 0.15, steel(980.0 * v, 0.03).view_of(), 0.10, 0.3, 0.0)
+        }
+        // A tooth of the drill bites.
+        "t_drill" => {
+            hit(mut tr, T0, iron(98.0 * v, 0.12).view_of(), 0.26, 1.6, 0.0)
+            hit(mut tr, T0 + 0.004, stone(520.0 * v, 0.05).view_of(), 0.44, 0.5, 0.0)
+            crumbs(mut tr, T0 + 0.01, 8, 0.16, 700.0, 3400.0, 0.30)
+        }
+        // The metronome: tick, then tock.
+        "t_tock" => {
+            let f = if k == 0 { 440.0 } else { 329.63 }
+            hit(mut tr, T0, wood(f, 0.13).view_of(), 0.75, 0.5, 0.0)
+            hit(mut tr, T0, wood(f * 0.5, 0.18).view_of(), 0.45, 1.2, 0.0)
+            hit(mut tr, T0, steel(1240.0, 0.03).view_of(), 0.18, 0.12, 0.0)
+        }
+        // Pumps: the valve, then the swallow.
+        "t_pump" => {
+            hit(mut tr, T0, iron(170.0 * v, 0.07).view_of(), 0.45, 1.0, 0.0)
+            hit(mut tr, T0 + 0.004, steel(1150.0 * v, 0.022).view_of(), 0.16, 0.2, 0.0)
+            slide(mut tr, T0 + 0.07, 0.13, 170.0 * v, 380.0, 0.3, 0.28, [1.0, 0.2, 0.06], 0.0)
+            grit(mut tr, T0 + 0.09, Grit { f0: 520.0, f1: 900.0, q: 1.2, up_ms: 20.0, t60_ms: 130.0, level: 0.09 }, 0.0)
+        }
+        // A star passes its mark on an orrery.
+        "t_dial" => {
+            hit(mut tr, T0, glass(1174.66, 0.75).view_of(), 0.30, 0.5, 0.0)
+            hit(mut tr, T0, steel(1980.0 * v, 0.014).view_of(), 0.16, 0.1, 0.0)
+        }
+        // The arc catches.
+        "t_spark" => {
+            let t = T0
+            for i in 0..9u64 {
+                let f = between(mut tr, 1400.0, 6000.0)
+                let len = between(mut tr, 6.0, 26.0)
+                let level = between(mut tr, 0.10, 0.34)
+                grit(mut tr, t, Grit { f0: f, f1: f * 0.55, q: 1.0, up_ms: 0.2, t60_ms: len, level }, 0.0)
+                t += between(mut tr, 0.006, 0.03)
+            }
+            hit(mut tr, T0, iron(147.0, 0.10).view_of(), 0.30, 1.0, 0.0)
+        }
+        _ => return false
+    }
+    true
+}

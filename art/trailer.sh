@@ -19,10 +19,12 @@ fi
 printf "file '%s.mp4'\n" a b c d e1 e2 > "$work/list.txt"
 A=site/assets/audio
 ffmpeg -v error -y -f concat -safe 0 -i "$work/list.txt" \
-  -ss 1.0 -t 26 -i "$A/music_launch.m4a" -i "$A/launch.m4a" -i "$A/place.m4a" \
+  -ss 1.0 -t 14 -i "$A/bed_iron.m4a" -i "$A/launch.m4a" -i .build/bloodshot-audio/target/escapement/place_m.wav -ss 5.0 -i "$A/music_launch.m4a" \
   -filter_complex "
-    [1:a]aresample=48000,volume=-1.5dB,afade=t=in:d=0.02,afade=t=out:st=23.8:d=2.2[m];
-    [2:a]aresample=48000,volume=-7dB,adelay=16000:all=1,apad=whole_dur=26,atrim=0:26,afade=t=out:st=24:d=2[l];
+    [1:a]aresample=48000,volume=3dB,afade=t=in:d=0.02,afade=t=out:st=12.2:d=1.6[bed];
+    [4:a]aresample=48000,volume=-1dB,adelay=13000:all=1[score];
+    [bed][score]amix=inputs=2:duration=longest:normalize=0,atrim=0:26,afade=t=out:st=23.8:d=2.2[m];
+    [2:a]aresample=48000,volume=-7dB,adelay=13200:all=1,apad=whole_dur=26,atrim=0:26,afade=t=out:st=24:d=2[l];
     [3:a]aresample=48000,volume=-6dB,asplit=4[p1][p2][p3][p4];
     [p1]adelay=4000:all=1[q1];[p2]adelay=8000:all=1[q2];[p3]adelay=10000:all=1[q3];[p4]adelay=16000:all=1[q4];
     [m][l][q1][q2][q3][q4]amix=inputs=6:duration=first:normalize=0,alimiter=limit=0.80:level=disabled[a];

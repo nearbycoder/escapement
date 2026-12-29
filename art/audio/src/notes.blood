@@ -1,0 +1,70 @@
+/// Single notes of each instrument, for the tunes the game plays itself: rewards, and the short pieces between songs.
+/// Every file holds a few pitches in equal slots; the game takes the nearest and shifts it.
+namespace bloodshot.escapement_audio
+
+pub struct Voice { zones: Vec<f32>, slot_s: f64, kbps: u64 }
+
+pub fn voice_names() -> Vec<str> { "n_marimba n_celesta n_vibes n_glass n_anvil n_box n_bell n_harp n_horn n_bow".split(" ") }
+
+pub fn voice(name: str) -> Option<Voice> {
+    match name {
+        "n_marimba" => .Some(Voice { zones: chord("D3 D4 D5"), slot_s: 1.5, kbps: 48 })
+        "n_celesta" => .Some(Voice { zones: chord("D5 D6"), slot_s: 2.6, kbps: 48 })
+        "n_vibes" => .Some(Voice { zones: chord("D4 D5"), slot_s: 4.0, kbps: 48 })
+        "n_glass" => .Some(Voice { zones: chord("D5"), slot_s: 3.2, kbps: 48 })
+        "n_anvil" => .Some(Voice { zones: chord("D4 D5"), slot_s: 1.4, kbps: 48 })
+        "n_box" => .Some(Voice { zones: chord("D5 D6"), slot_s: 1.8, kbps: 48 })
+        "n_bell" => .Some(Voice { zones: chord("D3 D4"), slot_s: 4.5, kbps: 48 })
+        "n_harp" => .Some(Voice { zones: chord("D3 D4 D5"), slot_s: 2.4, kbps: 48 })
+        "n_horn" => .Some(Voice { zones: chord("D3 A3 D4"), slot_s: 2.6, kbps: 48 })
+        "n_bow" => .Some(Voice { zones: chord("D3 A3 D4 A4"), slot_s: 7.5, kbps: 48 })
+        _ => .None
+    }
+}
+
+fn note(name: str, midi: f32, dur_s: f64) -> audio.sfx.Track {
+    let e = bloodshot.Ensemble.new(ns(dur_s))
+    let f = hz(midi)
+    match name {
+        "n_marimba" => strike_bar(mut e.track, T0, Bar.marimba(), midi, 0.7, 0.0)
+        "n_celesta" => strike_bar(mut e.track, T0, Bar.celesta(), midi, 0.6, 0.0)
+        "n_vibes" => strike_bar(mut e.track, T0, Bar.vibes(), midi, 0.6, 0.0)
+        "n_glass" => { hit(mut e.track, T0, glass(f, 2.6).view_of(), 0.5, 0.6, 0.0); hit(mut e.track, T0, wood(f * 0.5, 0.03).view_of(), 0.12, 0.8, 0.0) }
+        // Metallurgy's own instrument: a bar of brass on an anvil.
+        "n_anvil" => { hit(mut e.track, T0, brass(f, 0.95).view_of(), 0.55, 0.3, 0.0); hit(mut e.track, T0, steel(1500.0, 0.04).view_of(), 0.18, 0.1, 0.0); hit(mut e.track, T0, iron(f * 0.5, 0.12).view_of(), 0.25, 1.0, 0.0) }
+        "n_box" => { hit(mut e.track, T0, tine(f, 1.5).view_of(), 0.5, 0.35, 0.0); hit(mut e.track, T0, wood(f * 0.5, 0.05).view_of(), 0.16, 0.8, 0.0) }
+        "n_bell" => hit(mut e.track, T0, bell(f, 4.4).view_of(), 0.5, 1.6, 0.0)
+        "n_harp" => {
+            let sc = audio.Score.new(audio.Groove.straight(60.0), audio.Key.major(2u8), ns(dur_s))
+            sc.sidechain_pump_db(0.0)
+            sc.string_pluck(audio.PluckSpec { at_ns: 0, midi, vel: 0.7, pan: 0.0, damping: 0.20, bright: 0.34, pick_pos: 0.36, room: 0.0 })
+            e.track.mix_buffer(played(sc), 0, 0.0)
+        }
+        "n_horn" => e.brass(held(0.0, 0.28, dur_s - 0.05, midi, -9.0, 0.0), 0.0, 0.06)
+        _ => e.bow(held(0.0, 2.6, dur_s - 0.05, midi, -9.0, 0.0))
+    }
+    move e.track
+}
+
+/// All pitches of one instrument in one file, each peaking at -6 dBFS.
+pub fn notes(name: str) -> Option<audio.Buffer> {
+    let .Some(v) = voice(name) else { return .None }
+    let slot = audio.ns_to_frame(ns(v.slot_s), audio.SR)
+    let out = audio.Buffer.silent(audio.SR, slot * v.zones.len())
+    for z in 0..v.zones.len() {
+        let buf = note(name, v.zones[z], v.slot_s).to_buffer()
+        soften(mut buf, 14000.0, false)
+        trim_dc(mut buf)
+        let n = std.num.min(buf.frames(), slot)
+        let peak: f32 = 0.0
+        for i in 0..n {
+            let u = std.num.min((n - 1 - i).to_f32() / 9600.0, 1.0)
+            let y = 0.5 * (buf.samples[i * 2] + buf.samples[i * 2 + 1]) * u
+            out.samples[(z * slot + i) * 2] = y
+            peak = std.num.max(peak, y.abs())
+        }
+        let gain = audio.db_to_lin(-6.0) / std.num.max(peak, 0.000001)
+        for i in 0..n { let j = (z * slot + i) * 2; out.samples[j] = out.samples[j] * gain; out.samples[j + 1] = out.samples[j] }
+    }
+    .Some(out)
+}

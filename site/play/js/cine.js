@@ -16,7 +16,7 @@ export function skip() { const r = reel; if (!r) return; if (r.skip) r.skip(); e
 export function cineFrame(dt) {
   if (!G.cine) { if (reel) { reel = null; document.body.classList.remove('film'); $('cine').hidden = true; G.light = null; } return; } const r = reel; if (!r) return; if (G.skip) { G.skip = false; if (r.tap) return skip(); }
   const step = Math.min(dt, .05); r.t += step; if (r.hold) { r.held = clamp(r.held + (r.press ? dt / .9 : -dt * 3), 0, 1); r.ring?.style.setProperty('--h', r.held * 100); if (r.held >= 1) { r.press = false; r.hold = false; r.ring?.remove(); return skip(); } }
-  say(r.lines?.filter(q => r.t >= q[0]).pop()?.[1] || ''); r.frame(r.t, step); if (reel === r && r.len && r.t >= r.len) cut(r.out ?? 420);
+  say(r.lines?.filter(q => r.t >= q[0]).pop()?.[1] || ''); r.frame(r.t, step, G.r.cam); if (reel === r && r.len && r.t >= r.len) cut(r.out ?? 420);
 }
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));

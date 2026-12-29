@@ -105,7 +105,7 @@ fn contact(g: Game, x: f64, y: f64) -> (f64, f64, f64) {
 fn hits(g: Game, x: f64, y: f64) -> bool { solid(g, std.f64.floor(x).to_i64(), std.f64.floor(y).to_i64()) || contact(g, x, y).2 > 0.001 }
 
 /// Moves him, turning aside at corners and stopping at walls. True when something was in the way.
-fn shift(mut g: Game, mx: f64, my: f64) -> bool {
+fn slide(mut g: Game, mx: f64, my: f64) -> bool {
     let x = std.f64.clamp(g.px + mx, 4.0, W.to_f64() - 4.0)
     let y = std.f64.clamp(g.py + my, 4.0, H.to_f64() - 4.0)
     let met = false
@@ -185,7 +185,7 @@ fn step_player(mut g: Game, input: u64) {
     let ox = g.px
     let oy = g.py
     if solid(g, tx, ty) { escape_tile(mut g); g.vx = 0.0; g.vy = 0.0 }
-    else if shift(mut g, g.vx * DT, g.vy * DT) {
+    else if slide(mut g, g.vx * DT, g.vy * DT) {
         // Speed is what he really covered, so his legs stop when he does.
         g.vx = (g.px - ox) / DT
         g.vy = (g.py - oy) / DT
@@ -195,7 +195,7 @@ fn step_player(mut g: Game, input: u64) {
             let uy = if ux != 0.0 { 0.0 } else if ay > 0.0 { 1.0 } else { -1.0 }
             let side = way_round(g, ux, uy)
             if side != 0.0 {
-                let _ = shift(mut g, uy * side * spd * 0.6 * DT, ux * side * spd * 0.6 * DT)
+                let _ = slide(mut g, uy * side * spd * 0.6 * DT, ux * side * spd * 0.6 * DT)
                 g.vx = (g.px - ox) / DT
                 g.vy = (g.py - oy) / DT
             }
@@ -209,7 +209,7 @@ fn step_player(mut g: Game, input: u64) {
     let ease = if riding { 0.25 } else { 0.14 }
     g.me.cx = g.me.cx + (b.0 - g.me.cx) * ease
     g.me.cy = g.me.cy + (b.1 - g.me.cy) * ease
-    if std.f64.abs(g.me.cx) + std.f64.abs(g.me.cy) > 0.02 && shift(mut g, g.me.cx * DT, g.me.cy * DT) && !riding { g.me.cx = 0.0; g.me.cy = 0.0 }
+    if std.f64.abs(g.me.cx) + std.f64.abs(g.me.cy) > 0.02 && slide(mut g, g.me.cx * DT, g.me.cy * DT) && !riding { g.me.cx = 0.0; g.me.cy = 0.0 }
     carry_self(mut g, ax, ay, riding, far / DT, top)
 }
 

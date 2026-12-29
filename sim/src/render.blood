@@ -297,7 +297,7 @@ fn extent(mut v: View, g: Game, q: Ask, kind: u64, x: i64, y: i64, d: u64, own: 
             if e.kind == 0 || i + 1 == own || !in_view(q, e) { continue }
             let ek = g.db.kinds[e.kind]
             if ek.class == C_POLE { if hand { pole_area(mut v, g, e, 0.42) } }
-            else if uses_power(ek) && within(g, e, cx, cz, r / 2.0) && (e.pnet == 0 || !hand) { frame(mut v, g, e, if hand { 0.9 } else { 0.5 }) }
+            else if uses_power(ek) && stands_in(g, e, cx, cz, r / 2.0) && (e.pnet == 0 || !hand) { frame(mut v, g, e, if hand { 0.9 } else { 0.5 }) }
         }
         return
     }
@@ -339,7 +339,7 @@ fn extent(mut v: View, g: Game, q: Ask, kind: u64, x: i64, y: i64, d: u64, own: 
     }
     if c == C_BEACON {
         area(mut v, cx, cz, w + 8.0, h + 8.0, A_BEAT, 1.0, 0.0)
-        for e in g.ents { if e.kind != 0 && helped(g.db.kinds[e.kind].class) && in_view(q, e) && within(g, e, cx, cz, w / 2.0 + 4.0) { frame(mut v, g, e, 0.8) } }
+        for e in g.ents { if e.kind != 0 && helped(g.db.kinds[e.kind].class) && in_view(q, e) && stands_in(g, e, cx, cz, w / 2.0 + 4.0) { frame(mut v, g, e, 0.8) } }
     }
     if c == C_PORT {
         area(mut v, cx, cz, 58.0, 58.0, A_COURIER, 0.8, 0.0)
@@ -350,7 +350,7 @@ fn extent(mut v: View, g: Game, q: Ask, kind: u64, x: i64, y: i64, d: u64, own: 
 fn helped(c: u64) -> bool { c == C_CRAFT || c == C_DRILL || c == C_LAB || c == C_PUMPJACK || c == C_CATCHER }
 fn in_view(q: Ask, e: Ent) -> bool { let x = e.x.to_f64(); let y = e.y.to_f64(); x < q.cx + q.hw + 10.0 && x > q.cx - q.hw - 18.0 && y < q.cy + q.hh + 10.0 && y > q.cy - q.hh - 18.0 }
 /// Does any part of it stand within `r` of a middle, counted in squares?
-fn within(g: Game, e: Ent, cx: f64, cz: f64, r: f64) -> bool {
+fn stands_in(g: Game, e: Ent, cx: f64, cz: f64, r: f64) -> bool {
     let f = foot(g.db.kinds[e.kind], e.d)
     e.x.to_f64() < cx + r && e.y.to_f64() < cz + r && (e.x + f.0).to_f64() > cx - r && (e.y + f.1).to_f64() > cz - r
 }

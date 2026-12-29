@@ -1,42 +1,16 @@
-import { el, fmt } from './util.js';
-import { pref, b64, pack, unpack } from './store.js';
+import { el } from './util.js';
 import { Building } from './building.js';
 import { Alts } from './alts.js';
-// The pack, hand crafting, one building, the Ark, and blueprints.
-const TABS = [['Make', i => i.group === 3 || i.group === 2], ['Logistics', i => (i.id >= 100 && i.id <= 118)], ['Machines', i => (i.id >= 119 && i.id <= 134) || i.id === 147 || i.id === 148 || i.id === 150], ['Power & pipes', i => (i.id >= 135 && i.id <= 146) || i.id === 149], ['Dials & Ark', i => i.group === 6 || i.group === 7 || i.group === 4]];
-export const Panels = Base => class extends Building(Alts(Base)) {
+import { Craft } from './craft.js';
+import { Ark } from './ark.js';
+import { Prints } from './prints.js';
+import { Catalogue } from './catalogue.js';
+// The windows the player works in, one file each. What two or more of them share is here.
+export const Panels = Base => class extends Building(Craft(Alts(Ark(Prints(Catalogue(Base)))))) {
   // What is carried, one slot a stack, in the order of the catalogue, and a few of the empty places. Slots are filled in place, so a click is never lost to a redraw.
   packGrid(click) {
     const G = this.G, w = el('div', 'grid'), q = []; w.fill = () => { const h = G.hud, s = h.inv.join() + h.slots; if (s === w.sig) return; w.sig = s; let n = 0; const put = (i, k) => { if (!q[n]) w.append(q[n] = this.slot(0)); const b = q[n++]; this.fill(b, i, k, { c: i ? '' : 'void', f: i ? e => click(i, k, e) : null }); b.tabIndex = i ? 0 : -1; }; for (const [i, c] of h.inv.slice().sort((a, b) => G.item(a[0]).group - G.item(b[0]).group || a[0] - b[0])) for (let left = c, st = G.item(i).stack; left > 0; left -= st) put(i, Math.min(st, left)); for (const end = Math.min(h.slots, Math.max(64, Math.ceil(n / 8) * 8 + 8)); n < end;) put(0, null); while (q.length > n) q.pop().remove(); w.used?.(h.used, h.slots); }; return w;
   }
-  pack() {
-    const G = this.G, a = this.panel('Pack'), b = this.panel('Craft by hand'); const cnt = el('span', 'note num'); a.head.insertBefore(cnt, a.head.lastChild);
-    const g = this.packGrid(i => { if (i === 67) return this.decode(); const it = G.item(i); if (it.class) { this.closeAll(); G.sel = 0; G.hold(i); } else this.say(`${it.name}: point at it and press a number to keep it on the hotbar`); }); g.used = (u, s) => cnt.textContent = `${u} of ${s}`; a.b.append(g);
-    const tabs = el('div', 'tabs'), grid = el('div', 'grid'); tabs.style.marginBottom = '10px'; TABS.forEach(([n], i) => { const t = el('button', '', n); t.type = 'button'; t.onclick = () => { this.tab = i; grid.sig = ''; this.live(); }; tabs.append(t); }); b.b.append(tabs, grid); const nt = el('p', 'note', 'Click for one, Shift for five, Ctrl for all. Missing parts are crafted first.'); nt.style.marginTop = '12px'; b.b.append(nt);
-    this.live = () => { g.fill(); [...tabs.children].forEach((t, i) => t.setAttribute('aria-selected', i === this.tab)); const list = G.e.json(7), sig = this.tab + JSON.stringify(list); if (sig === grid.sig) return; grid.sig = sig; const here = list.filter(([r]) => { const q = G.d.recipes[r]; return q.cat === 1 && q.out[0] && TABS[this.tab][1](G.item(q.out[0][0])); }); while (grid.children.length > here.length) grid.lastChild.remove(); here.forEach(([r, n], i) => { const o = G.d.recipes[r].out[0]; const s = this.slot(o[0], n || null, { r, c: n ? 'can' : 'no', f: e => { const k = G.do(10, r, e.shiftKey ? 5 : e.ctrlKey || e.metaKey ? 100 : 1); if (k) G.snd.play('click'); else { G.snd.play('error', .6); this.say(this.lack(r)); } G.refreshSoon = true; } }); grid.children[i] ? grid.children[i].replaceWith(s) : grid.append(s); }); }; this.live();
-  }
-  lack(r) { const G = this.G; const m = G.d.recipes[r].in.filter(([i, n]) => G.has(i) < n).map(([i, n]) => `${n - G.has(i)} ${G.item(i).name}`); return m.length ? 'Need ' + m.join(', ') : 'Cannot make that by hand'; }
   // A recipe in one line: what goes in, an arrow, what comes out.
   eq(r) { const G = this.G, q = G.d.recipes[r], d = el('div', 'eq'); d.classList.toggle('long', q.in.length + q.fin.length > 3); const add = (i, n, c = '') => { const s = this.slot(i, n, { c: 'mini ' + c }); s.tabIndex = -1; d.append(s); }; q.in.forEach(x => add(...x)); q.fin.forEach(([f, n]) => add(200 + f, n)); const a = el('span', 'arrow'); a.dataset.tip = `${q.secs} seconds`; d.append(a); q.out.forEach(x => add(...x)); q.fout.forEach(([f, n]) => add(200 + f, n)); return d; }
-
-  // ---- The Ark
-  ark(i) {
-    const G = this.G, h = G.hud; if (this.open !== 'ark') this.begin('ark'); const p = this.panel('The Ark'); p.style.width = '440px'; const b = p.b; let sig = ''; const id = i ?? (h.cradle ? h.cradle - 1 : -1);
-    this.live = () => { const h = G.hud, s = JSON.stringify([h.stage, h.ark, h.cradle, h.launch > 0, h.inv.length]); if (s === sig) return; sig = s; b.textContent = ''; const bar = el('div', 'ark'); const S = G.d.stages[h.stage]; const f = S ? S.item.reduce((a, _, j) => a + Math.min(1, h.ark[j] / h.arkNeed[j]) / S.item.length, 0) : 0; for (let q = 0; q < 6; q++) { const e = el('i', q < h.stage ? 'on' : q === h.stage ? 'now' : ''); e.style.setProperty('--f', f * 100 + '%'); e.dataset.tip = G.d.stages[q].name; bar.append(e); } b.append(bar);
-      if (!h.cradle && h.stage < 6) { b.append(el('p', '', 'Six stages, built on a Cradle. Research it in the first era, then find nine by nine tiles of open seabed.')); }
-      if (!S) { b.append(el('h3', '', h.escaped ? 'Gone, and well built.' : 'The Ark is ready.')); if (!h.escaped) { const g = el('button', 'btn go', 'Release the escapement'); g.type = 'button'; g.style.cssText = 'margin-top:14px;font-size:18px;min-height:50px;width:100%'; g.onclick = () => { if (!G.do(16)) this.say('The Cradle is missing'); }; b.append(g); } return; }
-      b.append(el('h3', '', S.name)); const d = el('p', 'note', S.desc); d.style.margin = '3px 0 10px'; b.append(d); S.item.forEach((it, j) => { const r = el('div', 'row'); r.style.margin = '5px 0'; const m = el('div', 'meter'), v = el('b'); m.style.flex = 1; v.style.width = Math.min(100, h.ark[j] / h.arkNeed[j] * 100) + '%'; m.append(v); const c = this.slot(it, null); c.style.width = c.style.height = '44px'; c.firstChild.style.width = c.firstChild.style.height = '36px'; const n = el('span', 'num', `${fmt(h.ark[j])} / ${fmt(h.arkNeed[j])}`); n.style.minWidth = '96px'; n.style.textAlign = 'right'; r.append(c, m, n); b.append(r); });
-      if (id >= 0) { const g = el('button', 'btn go', 'Load from pack'); g.type = 'button'; g.style.marginTop = '10px'; g.onclick = () => { const n = G.do(32, id); G.snd.play(n ? 'pickup' : 'error'); if (!n) this.say('Nothing in your pack fits this stage'); G.refresh(); this.live(); }; b.append(g); const n = el('p', 'note', 'Inserters can load the Cradle from belts too.'); n.style.marginTop = '8px'; b.append(n); }
-    }; this.live();
-  }
-
-  // ---- Blueprints
-  async prints() {
-    const G = this.G, p = this.panel('Blueprints'); p.style.width = '470px'; const list = pref.get('prints', []); const keep = l => { pref.set('prints', l); this.show('prints'); }; const b = p.b;
-    b.append(el('p', 'note', 'Press C and drag a box to copy. V pastes, R turns. Missing parts are left as ghosts that build themselves as you walk by carrying the pieces.'));
-    if (G.hud.clip) { const r = el('div', 'row'); r.style.margin = '12px 0'; const n = el('input'); n.type = 'text'; n.placeholder = 'Name what you copied'; n.maxLength = 40; const s = el('button', 'btn go', 'Keep'); s.type = 'button'; s.onclick = async () => { const v = b64.enc(await pack(G.e.bytes(9))); keep([{ name: n.value.trim() || `${G.hud.clip} buildings`, code: v }, ...list].slice(0, 60)); }; r.append(n, s); b.append(r); }
-    for (const [i, q] of list.entries()) { const d = el('div', 'bp'), c = el('canvas'); c.width = 148; c.height = 108; d.append(c, el('b', '', q.name)); unpack(b64.dec(q.code)).then(v => this.sketch(c, v)).catch(() => {}); for (const [t, f] of [['Use', async () => { if (G.e.clip(await unpack(b64.dec(q.code)))) { G.refresh(); this.closeAll(); G.sel = 0; G.tool = 'paste'; } }], ['Share', async () => { try { await navigator.clipboard.writeText('ESC1' + q.code); this.say('Copied. Paste it to a friend.'); } catch { this.say('The browser blocked the clipboard'); } }], ['Delete', () => keep(list.filter((_, j) => j !== i))]]) { const x = el('button', 'btn', t); x.type = 'button'; x.style.padding = '4px 10px'; x.onclick = f; d.append(x); } b.append(d); }
-    const s = el('p', 'sec', 'Paste a shared code'); const t = el('textarea'); t.oninput = async () => { const v = t.value.trim(); if (!v.startsWith('ESC1')) return; try { const n = G.e.clip(await unpack(b64.dec(v.slice(4)))); if (!n) throw 0; G.refresh(); this.say(`${n} buildings ready. Press V to place them.`); this.show('prints'); } catch { this.say('That code is damaged'); } }; b.append(s, t);
-  }
-  sketch(c, v) { const G = this.G, g = c.getContext('2d'), a = []; const d = new DataView(v.buffer, v.byteOffset, v.byteLength); let w = 1, h = 1; for (let i = 0; i + 16 <= v.length; i += 16) { const k = d.getUint16(i, true), x = d.getUint16(i + 2, true), y = d.getUint16(i + 4, true), f = G.foot(k, d.getUint16(i + 6, true)); a.push([x, y, f[0], f[1], G.item(k).class]); w = Math.max(w, x + f[0]); h = Math.max(h, y + f[1]); } const s = Math.min(140 / w, 100 / h), ox = (148 - w * s) / 2, oy = (108 - h * s) / 2; for (const [x, y, fw, fh, cl] of a) { g.fillStyle = cl < 4 ? '#b98a35' : cl === 4 ? '#b03d27' : cl > 8 && cl < 14 ? '#3f7d58' : '#2c4a73'; g.fillRect(ox + x * s + .5, oy + y * s + .5, fw * s - 1, fh * s - 1); } }
 };

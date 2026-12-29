@@ -38,7 +38,7 @@ impl bloodshot.Painter for Studio {
     }
 }
 
-priv fn build(mode: str, page: u64, low: bool, baked: bool) -> bloodshot.Scene<Studio> needs { std.tasks.Tasks } fails { bloodshot.Error } {
+priv fn build(mode: str, page: u64, low: bool, baked: bool, names: str) -> bloodshot.Scene<Studio> needs { std.tasks.Tasks } fails { bloodshot.Error } {
     let g = bloodshot.Geometry3D {}
     let ground = bloodshot.Mesh3D {}
     ground.push_quad([v(-200.0, 0.0, 200.0), v(200.0, 0.0, 200.0), v(200.0, 0.0, -200.0), v(-200.0, 0.0, -200.0)], bloodshot.UV3D { u: 0.0, v: 0.0 }, bloodshot.UV3D { u: 1.0, v: 1.0 })
@@ -46,7 +46,7 @@ priv fn build(mode: str, page: u64, low: bool, baked: bool) -> bloodshot.Scene<S
     let panel = g.add(bloodshot.Mesh3D.panel())
     let rig = Studio {
         mode: mode.clone(), page, low, baked, floor, panel
-        sheet: if mode == "sheet" { build_sheets(mut g, page, baked)? } else { Sheet {} }
+        sheet: if mode == "sheet" { build_sheets(mut g, page, baked, names)? } else { Sheet {} }
         icons: if mode == "icon" { build_icons(mut g)? } else { IconSet {} }
         reel: if mode == "sheet" || mode == "icon" { .None } else { .Some(build_reel(mut g, if mode == "key" || mode == "mobile" { 2 } else { 3 })?) }
     }
@@ -83,8 +83,9 @@ pub fn run(args: Vec<str>) -> u8 needs {
         let page = params.integer(bloodshot.IntParam { name: "PAGE", initial: 0, min: 0, max: 200, help: "Contact sheet or beauty shot number." })?
         let low = params.boolean(bloodshot.BoolParam { name: "LOW", initial: false, help: "Look across the sheet from a low angle." })?
         let baked = params.boolean(bloodshot.BoolParam { name: "BAKED", initial: false, help: "Show the exported triangles with their baked occlusion only." })?
+        let names = params.text(bloodshot.TextParam { name: "NAMES", initial: "", max_bytes: 2000, help: "Show these models instead of a page; rows split by ' / ', '~far' after a name shows the far mesh." })?
         match params.finish()? {
-            .Some(opts) => bloodshot.run_scene_cli(build(mode, page.to_u64(), low, baked)?, opts)
+            .Some(opts) => bloodshot.run_scene_cli(build(mode, page.to_u64(), low, baked, names)?, opts)
             .None => 0u8
         }
     } catch {

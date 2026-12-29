@@ -3,6 +3,7 @@ import { Renderer } from './gl.js';
 import { Sound } from './audio.js';
 import { UI, el, fmt, clock } from './ui.js';
 import { saves, pref, pack, unpack } from './store.js';
+import { unshuffle } from './pack.js';
 
 const $ = id => document.getElementById(id);
 const LISTS = { wire: 260, glow: 261, mark: 262, bar: 263 }; // must match render.blood
@@ -30,11 +31,11 @@ async function get(url, kind, on) {
 const image = async url => { const i = new Image(); i.src = url; await i.decode(); return i; };
 async function boot() {
   const bar = document.querySelector('#load b'), say = document.querySelector('#load span'); const p = {}; const on = k => v => { p[k] = v; bar.style.width = (100 * (p.w * .12 + p.m * .88 || 0)) + '%'; }; p.w = p.m = 0;
-  const [wasm, mj, mb, ij, ii, det, ...gr] = await Promise.all([get('escapement.wasm', 'bin', on('w')), get(ASSETS + 'models.json', 'json'), get(ASSETS + 'models.bin', 'bin', on('m')), get(ASSETS + 'icons.json', 'json'), image(ASSETS + 'icons.webp'), image(ASSETS + 'ground_detail_n.webp'), ...['salt', 'sand', 'silt', 'reef'].map(k => image(`${ASSETS}ground_${k}.webp`))]);
+  const [wasm, mj, mb, ij, ii, det, ...gr] = await Promise.all([get('escapement.wasm', 'bin', on('w')), get(ASSETS + 'models.json', 'json'), get(ASSETS + 'models.z', 'bin', on('m')), get(ASSETS + 'icons.json', 'json'), image(ASSETS + 'icons.webp'), image(ASSETS + 'ground_detail_n.webp'), ...['salt', 'sand', 'silt', 'reef'].map(k => image(`${ASSETS}ground_${k}.webp`))]);
   say.textContent = 'Setting the hands';
   G.e = await Engine.load(wasm); G.e.start(1); G.d = G.e.json(0);
-  G.r = new Renderer($('view')); G.r.scale = pref.get('scale', 1); G.r.shadows = pref.get('shadows', true);
-  const miss = G.r.loadModels(mj, mb, G.d.models, G.d.itemModel, G.d.items.map(i => !i.key ? '' : i.id < 100 ? 'item_' + i.key : /^belt/.test(i.key) ? 'belt_straight' : /^tunnel/.test(i.key) ? 'tunnel_in' : i.key === 'pipe' ? 'pipe_x' : i.key === 'inserter_fast' ? 'inserter' : i.key), G.d.items.map(i => [i.w, i.h])); if (miss.length) console.warn('models missing', miss);
+  G.gfx = pref.get('gfx', 'auto'); G.r = new Renderer($('view'), G.gfx === 'auto' ? pref.get('gfxAuto', 'high') : G.gfx); G.r.scale = pref.get('scale', 1); G.r.shadows = pref.get('shadows', true);
+  const miss = G.r.loadModels(mj, unshuffle(await unpack(new Uint8Array(mb)), mj.vertexBytes).buffer, G.d.models, G.d.itemModel, G.d.items.map(i => !i.key ? '' : i.id < 100 ? 'item_' + i.key : /^belt/.test(i.key) ? 'belt_straight' : /^tunnel/.test(i.key) ? 'tunnel_in' : i.key === 'pipe' ? 'pipe_x' : i.key === 'inserter_fast' ? 'inserter' : i.key), G.d.items.map(i => [i.w, i.h])); if (miss.length) console.warn('models missing', miss);
   G.r.setGround(gr, det); atlas(ij, ii);
   G.ui = new UI(G); await menu(); if (new URLSearchParams(location.search).has('works')) await demo(); requestAnimationFrame(loop);
 }
@@ -194,7 +195,13 @@ function step(t) {
   const a = performance.now(); const f = G.e.frame([(q[0] + q[2]) / 2, (q[1] + q[3]) / 2, (q[2] - q[0]) / 2 + 1, (q[3] - q[1]) / 2 + 1.5, G.acc % 1, mode, kind, G.dir, x, y, x1, y1, G.playing && G.info && !G.cine ? 1 : 0, cam.dist < 92 ? 1 : 0, 0, 0]);
   const time = ((h.tick + (t - (G.hudAt || t)) * .06) % 3840) / 60; if (G.playing || !G.simTime) G.simTime = (G.simTime ?? 0) + (G.ui.paused?.() ? 0 : dt * G.speed);
   G.simTime %= 64; dust(dt, f); r.frame(f.data, f.n, f.table, LISTS, { time: G.simTime, dt, sun: h.sun, day: h.tick / 25200, cx: mode === 1 || mode > 1 ? G.tx : -99, cy: G.ty, grid: mode > 0 }); G.rms = smooth(G.rms || 0, performance.now() - a, 4, dt); G.fps = smooth(G.fps || 60, 1 / Math.max(.001, dt), 2, dt);
-  if (G.playing) G.ui.frame(t, G.drag?.box);
+  if (G.playing) G.ui.frame(t, G.drag?.box); pace(t);
+}
+// Pictures are set to the best grade first. A machine that cannot hold 42 frames a second for three seconds gets the next one down, and that is remembered.
+G.setGfx = v => { G.gfx = v; pref.set('gfx', v); G.r.setGrade(v === 'auto' ? pref.get('gfxAuto', 'high') : v); G.slowAt = 0; };
+function pace(t) {
+  if (G.gfx !== 'auto' || G.r.grade === 'low' || !document.hasFocus()) { G.slowAt = 0; return; } if (t < (G.settle ??= t + 5000) || G.fps >= 42) { G.slowAt = 0; return; } if (!G.slowAt) { G.slowAt = t; return; }
+  if (t - G.slowAt > 3000) { const n = G.r.grade === 'high' ? 'medium' : 'low'; pref.set('gfxAuto', n); G.r.setGrade(n); G.slowAt = 0; G.settle = t + 4000; }
 }
 
 // ---- Events from the factory: sound, dust and notices
@@ -230,6 +237,8 @@ function cinema(dt) {
   G.cine += dt; const T = G.hud.launch, cam = G.r.cam, m = G.cradleAt ??= findCradle(); if (!m) return; const lift = T > 8 ? (T - 8) ** 2 * .55 : 0; const k = 1 - Math.exp(-1.6 * dt);
   cam.x += (m[0] - cam.x) * k; cam.y += (m[1] - cam.y) * k; cam.lift += (Math.min(lift, 260) + 5 - cam.lift) * (1 - Math.exp(-3 * dt)); cam.dist += (34 + Math.min(40, lift * .35) - cam.dist) * k; cam.tilt += (.42 + Math.min(.3, lift / 400) - cam.tilt) * k;
   if (T > 5 && T < 14) { G.shake = .35; if (T > 5.2 && !G.boomed) { G.boomed = true; G.snd.play('launch'); } for (let j = 0; j < 9; j++) { const q = Math.random() * 6.3, s = 4 + Math.random() * 7; G.r.spark({ x: m[0], y: .4 + (T > 8 && Math.random() < .5 ? lift : 0), z: m[1], vx: Math.cos(q) * s, vy: .4 + Math.random(), vz: Math.sin(q) * s, size: .7, grow: 1.5, life: 2.4, r: 1, g: .93, b: .82, a: .5, drag: .965 }); } }
+  // The engines: a white-hot core that reddens and breaks up as it falls.
+  if (T > 5.4 && T < 40) for (let j = 0; j < 14; j++) { const q = Math.random() * 6.3, s = Math.random() * .95, k2 = 1 - s; G.r.spark({ x: m[0] + Math.cos(q) * s, y: Math.max(.3, 1.5 + lift - Math.random() * 1.2), z: m[1] + Math.sin(q) * s, vx: Math.cos(q) * (1 + s), vy: -7 - Math.random() * 9 + Math.min(18, lift * .5), vz: Math.sin(q) * (1 + s), size: .42, grow: 1.1, life: .28 + Math.random() * .38, r: 1, g: .52 + .34 * k2, b: .16 + .42 * k2 * k2, a: .55, drag: .97, glow: 1 }); }
   const l = LINES.filter(q => T >= q[0]).pop()?.[1] || ''; if (l !== G.said) { G.said = l; const p = document.querySelector('#cine .say'); if (p) p.textContent = l; } if (G.skip) { G.skip = false; G.e.tick(120, 0, 0, 0); } if (G.hud.escaped) ending();
 }
 function findCradle() { const id = G.hud.cradle; if (!id) return null; const e = G.e.json(2, id - 1); return [e.x + 4.5, e.y + 4.5]; }

@@ -104,8 +104,6 @@ priv fn Occluder.reach(o: Occluder, p: bloodshot.V3, d: bloodshot.V3, far: f32) 
     best
 }
 
-priv const RAYS: u64 = 128
-
 priv fn radical(i: u64) -> f32 {
     let r = 0.0f32
     let f = 0.5f32
@@ -114,32 +112,34 @@ priv fn radical(i: u64) -> f32 {
     r
 }
 
-pub fn Occluder.openness(o: Occluder, p: bloodshot.V3, n: bloodshot.V3, far: f32) -> f32 {
+pub fn Occluder.openness(o: Occluder, p: bloodshot.V3, n: bloodshot.V3, far: f32, rays: u64) -> f32 {
     let t = n.cross(if std.f32.abs(n.y) < 0.8 { v(0.0, 1.0, 0.0) } else { v(1.0, 0.0, 0.0) }).unit()
     let b = n.cross(t)
     let s = p.add(n.mul(0.004))
     let open = 0.0f32
-    for i in 0..RAYS {
-        let u = (i.to_f32() + 0.5) / RAYS.to_f32()
+    for i in 0..rays {
+        let u = (i.to_f32() + 0.5) / rays.to_f32()
         let a = radical(i) * TAU
         let r = std.f32.sqrt(u)
         let d = t.mul(r * cosf(a)).add(b.mul(r * sinf(a))).add(n.mul(std.f32.sqrt(1.0 - u)))
         open += std.f32.sqrt(o.reach(s, d, far) / far)
     }
-    open / RAYS.to_f32()
+    open / rays.to_f32()
 }
 
 pub struct Baked {
     pub mesh: bloodshot.Mesh3D
     pub inks: Vec<Ink>
     pub lanes: Vec<Lane>
+    pub edges: Vec<f32>
     pub ao: Vec<f32>
 }
 
 /// Light the part's vertices, then split edges whose middle disagrees with their ends.
-pub fn bake_part(p: Part, o: Occluder, far: f32, rounds: u64, shortest: f32) -> Baked {
-    let k = Baked { mesh: p.mesh.clone(), inks: p.inks.clone(), lanes: p.lanes.clone(), ao: [] }
-    for i in 0..k.mesh.positions.len() { k.ao.push(o.openness(k.mesh.positions[i], k.mesh.normals[i], far)) }
+pub fn bake_part(p: Part, o: Occluder, far: f32, rounds: u64, shortest: f32, fine: bool) -> Baked {
+    let rays: u64 = if fine { 192 } else { 96 }
+    let k = Baked { mesh: p.mesh.clone(), inks: p.inks.clone(), lanes: p.lanes.clone(), edges: p.edges.clone(), ao: [] }
+    for i in 0..k.mesh.positions.len() { k.ao.push(o.openness(k.mesh.positions[i], k.mesh.normals[i], far, rays)) }
     for _ in 0..rounds {
         let cuts = Map.new<u64, u32>()
         let none = 4294967295u32
@@ -160,7 +160,7 @@ pub fn bake_part(p: Part, o: Occluder, far: f32, rounds: u64, shortest: f32) -> 
                     let sum = k.mesh.normals[a].add(k.mesh.normals[b])
                     if sum.length() > 0.2 {
                         let n = sum.unit()
-                        let open = o.openness(mid, n, far)
+                        let open = o.openness(mid, n, far, rays)
                         if std.f32.abs(open - 0.5 * (k.ao[a] + k.ao[b])) > 0.13 {
                             hit = k.mesh.positions.len().to_u32()
                             k.mesh.vertex(mid, n, 0.0, 0.0)
@@ -169,6 +169,9 @@ pub fn bake_part(p: Part, o: Occluder, far: f32, rounds: u64, shortest: f32) -> 
                             let la = k.lanes[a]
                             let lb = k.lanes[b]
                             k.lanes.push(Lane { u: 0.5 * (la.u + lb.u), s: 0.5 * (la.s + lb.s) })
+                            let ea = k.edges[a]
+                            let eb = k.edges[b]
+                            k.edges.push(0.5 * (ea + eb))
                             k.ao.push(open)
                             any = true
                         }
@@ -216,6 +219,14 @@ pub fn bake_part(p: Part, o: Occluder, far: f32, rounds: u64, shortest: f32) -> 
         k.mesh.indices = move next
     }
     settle(mut k, o, far)
+    // Inner corners: what stands within a finger's width of the surface.
+    if fine {
+        for i in 0..k.mesh.positions.len() {
+            if k.edges[i] > 0.4 { continue }
+            let open = o.openness(k.mesh.positions[i].add(k.mesh.normals[i].mul(0.002)), k.mesh.normals[i], 0.09, 40)
+            k.edges[i] = std.f32.clamp(minf(k.edges[i], (open - 0.90) * 1.7), -1.0, 1.0)
+        }
+    }
     k
 }
 
@@ -245,7 +256,7 @@ priv fn settle(mut k: Baked, o: Occluder, far: f32) {
             let at = pa.mul(q.x).add(pb.mul(q.y)).add(pc.mul(q.z))
             let dir = k.mesh.normals[a].mul(q.x).add(k.mesh.normals[b].mul(q.y)).add(k.mesh.normals[c].mul(q.z))
             if dir.length() < 0.05 { continue }
-            let open = o.openness(at, dir.unit(), far)
+            let open = o.openness(at, dir.unit(), far, 64)
             if open < 0.07 { continue }
             sum[a] += area * q.x * q.x * open
             sum[b] += area * q.y * q.y * open
@@ -305,6 +316,7 @@ pub fn cull(mut p: Part, o: Occluder) {
     let m = bloodshot.Mesh3D {}
     let inks: Vec<Ink> = []
     let lanes: Vec<Lane> = []
+    let edges: Vec<f32> = []
     for i in keep {
         let k = i.to_u64()
         if map[k] == 4294967295u32 {
@@ -314,10 +326,13 @@ pub fn cull(mut p: Part, o: Occluder) {
             let l = p.lanes[k]
             inks.push(c)
             lanes.push(l)
+            let w = p.edges[k]
+            edges.push(w)
         }
         m.indices.push(map[k])
     }
     p.mesh = move m
     p.inks = move inks
     p.lanes = move lanes
+    p.edges = move edges
 }

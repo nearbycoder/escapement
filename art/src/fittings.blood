@@ -1,0 +1,696 @@
+/// Fittings: the bolts, gauges, wheels, valves, louvres and clockwork that the
+/// machines are dressed with. Everything here sizes its own roundness.
+namespace bloodshot.escapement
+
+pub const NO_HOLES: Vec<Vec<bloodshot.Point2>> = []
+
+/// Whole turns in 64 seconds, so that every motion closes when the game's clock wraps.
+pub fn turns(k: f32) -> f32 { k * TAU / 64.0 }
+
+/// Frame on a wall that looks along `d`: local +Y leaves the wall, outlines read upright.
+pub fn wall(x: f32, y: f32, z: f32, d: bloodshot.V3) -> bloodshot.Transform3D {
+    bloodshot.Transform3D { x: d.cross(v(0.0, -1.0, 0.0)), y: d, z: v(0.0, -1.0, 0.0), origin: v(x, y, z) }
+}
+pub fn south(x: f32, y: f32, z: f32) -> bloodshot.Transform3D { wall(x, y, z, v(0.0, 0.0, 1.0)) }
+pub fn north(x: f32, y: f32, z: f32) -> bloodshot.Transform3D { wall(x, y, z, v(0.0, 0.0, -1.0)) }
+pub fn east(x: f32, y: f32, z: f32) -> bloodshot.Transform3D { wall(x, y, z, v(1.0, 0.0, 0.0)) }
+pub fn west(x: f32, y: f32, z: f32) -> bloodshot.Transform3D { wall(x, y, z, v(-1.0, 0.0, 0.0)) }
+priv fn side(i: u64) -> f32 { if i % 2 == 0 { -1.0 } else { 1.0 } }
+pub fn p2(x: f32, y: f32) -> bloodshot.Point2 { bloodshot.pt2(x, y) }
+
+/// Segments that keep a circle of radius `r` round at this level of detail.
+pub fn Model.arc(m: Model, r: f32) -> u64 {
+    let n = maxf(2.0, 50.0 * std.f32.sqrt(r) / 4.0 + 0.5).to_u64() * 4
+    if m.near() && r < 0.022 { return if m.detail > 2 { 10 } else { 6 } }
+    if m.detail > 2 { n * 2 } else if m.detail == 2 { if r < 0.05 { 8 } else if r < 0.085 { 12 } else { n } } else { maxf(5.0, n.to_f32() * (if m.grain > 0.15 { 0.34 } else { 0.42 })).to_u64() }
+}
+priv fn widest(p: [bloodshot.Profile3D]) -> f32 { let r = 0.0f32; for q in p { r = maxf(r, q.radius) }; r }
+
+/// Turned part with automatic roundness and rounded corners.
+pub fn Model.turn(mut m: Model, xf: bloodshot.Transform3D, path: [bloodshot.Profile3D]) { m.turn_soft(xf, path, 0.018) }
+pub fn Model.turn_soft(mut m: Model, xf: bloodshot.Transform3D, path: [bloodshot.Profile3D], bevel: f32) {
+    m.add_worn(turned(path, m.arc(widest(path)), if m.near() { bevel } else { 0.0 }), xf)
+}
+/// Disc standing on the frame, open below.
+pub fn Model.disc(mut m: Model, xf: bloodshot.Transform3D, r: f32, h: f32) { m.turn_soft(xf, [pt(r, 0.0), pt(r, h), pt(0.0, h)], minf(0.02, minf(r, h) * 0.3)) }
+/// Ring standing on the frame: outside, top, inside.
+pub fn Model.ring(mut m: Model, xf: bloodshot.Transform3D, r0: f32, r1: f32, h: f32) { m.turn_soft(xf, [pt(r1, 0.0), pt(r1, h), pt(r0, h), pt(r0, 0.0)], minf(0.016, minf(r1 - r0, h) * 0.3)) }
+/// Round bar with soft ends.
+pub fn Model.pin(mut m: Model, a: bloodshot.V3, b: bloodshot.V3, r: f32) {
+    let l = b.sub(a).length()
+    m.turn_soft(bloodshot.Transform3D.align_y(a, b.sub(a).unit()), [pt(0.0, 0.0), pt(r, 0.0), pt(r, l), pt(0.0, l)], if r < 0.03 { 0.0 } else { r * 0.3 })
+}
+/// Round bar without ends.
+pub fn Model.bar(mut m: Model, a: bloodshot.V3, b: bloodshot.V3, r: f32) {
+    m.turn_soft(bloodshot.Transform3D.align_y(a, b.sub(a).unit()), [pt(r, 0.0), pt(r, b.sub(a).length())], 0.0)
+}
+/// Torus about the frame's Y.
+pub fn Model.torus(mut m: Model, xf: bloodshot.Transform3D, r: f32, t: f32) {
+    m.add(bloodshot.mesh_torus(r, t, m.arc(r), if m.near() { if t > 0.03 { 8 } else { 6 } } else { 4 }), xf)
+}
+/// Smooth ball or dome with automatic roundness.
+pub fn Model.orb(mut m: Model, xf: bloodshot.Transform3D, r: f32) { m.cap_at(xf, r, r, -0.5 * PI) }
+pub fn Model.cap(mut m: Model, xf: bloodshot.Transform3D, r: f32, h: f32) { m.cap_at(xf, r, h, 0.0) }
+priv fn Model.cap_at(mut m: Model, xf: bloodshot.Transform3D, r: f32, h: f32, from: f32) {
+    let n = m.arc(r)
+    let bands = maxf(2.0, n.to_f32() * 0.5 * (0.5 * PI - from) / PI + 0.4).to_u64()
+    let path: Vec<bloodshot.Profile3D> = []
+    for i in 0..(bands + 1) {
+        let a = from + (0.5 * PI - from) * i.to_f32() / bands.to_f32()
+        path.push(pt(if i == bands || (i == 0 && from < -1.57) { 0.0 } else { r * cosf(a) }, h * sinf(a)))
+    }
+    m.add(bloodshot.Mesh3D.lathe_profile(path, bloodshot.LatheOptions { segments: n.to_u32(), crease_deg: 180.0 }), xf)
+}
+
+/// Pipe with rounded elbows and just enough sides.
+pub fn Model.tubing(mut m: Model, pts: [bloodshot.V3], r: f32, bend: f32) {
+    let path: Vec<bloodshot.V3> = [pts[0]]
+    let steps: u64 = if m.detail > 2 { 10 } else if m.near() { 5 } else { 2 }
+    for i in 1..(pts.len - 1) {
+        let p = pts[i]
+        let a = pts[i - 1].sub(p)
+        let c = pts[i + 1].sub(p)
+        let k = minf(bend, 0.49 * minf(a.length(), c.length()))
+        let s = p.add(a.unit().mul(k))
+        let e = p.add(c.unit().mul(k))
+        for j in 0..(steps + 1) {
+            let t = j.to_f32() / steps.to_f32()
+            path.push(s.lerp(p, t).lerp(p.lerp(e, t), t))
+        }
+    }
+    path.push(pts[pts.len - 1])
+    m.wire(path, r)
+}
+/// Round section along raw points, sides chosen by thickness.
+pub fn Model.wire(mut m: Model, path: [bloodshot.V3], r: f32) {
+    let sides: u64 = if m.near() { if r < 0.012 { 4 } else if r < 0.03 { 6 } else if r < 0.06 { 8 } else if r < 0.1 { 12 } else { 16 } } else if r < 0.05 { 4 } else { 6 }
+    let q = bloodshot.Mesh3D {}
+    let last = path.len - 1
+    let across = v(0.0, 0.0, 0.0)
+    for i in 0..path.len {
+        let d0 = if i > 0 { path[i].sub(path[i - 1]).unit() } else { path[1].sub(path[0]).unit() }
+        let d1 = if i < last { path[i + 1].sub(path[i]).unit() } else { d0 }
+        let t = d0.add(d1).unit()
+        if i == 0 { across = t.cross(if std.f32.abs(t.y) > 0.9 { v(1.0, 0.0, 0.0) } else { v(0.0, 1.0, 0.0) }).unit() }
+        across = across.sub(t.mul(across.dot(t))).unit()
+        let up = t.cross(across)
+        for j in 0..sides {
+            let a = j.to_f32() * TAU / sides.to_f32()
+            let d = across.mul(cosf(a)).add(up.mul(sinf(a)))
+            q.vertex(path[i].add(d.mul(r)), d, 0.0, 0.0)
+            if i > 0 {
+                let o = (i - 1) * sides
+                let g = (j + 1) % sides
+                q.triangle(o + j, o + sides + j, o + g)
+                q.triangle(o + g, o + sides + j, o + sides + g)
+            }
+        }
+    }
+    // Agree with the normals once, whatever the handedness of the path.
+    if q.indices.len() >= 3 {
+        let a = q.positions[q.indices[0].to_u64()]
+        let g = q.positions[q.indices[1].to_u64()].sub(a).cross(q.positions[q.indices[2].to_u64()].sub(a))
+        if g.dot(q.normals[q.indices[0].to_u64()]) < 0.0 {
+            let t: u64 = 0
+            while t + 2 < q.indices.len() { let k = q.indices[t + 1]; q.indices[t + 1] = q.indices[t + 2]; q.indices[t + 2] = k; t += 3 }
+        }
+    }
+    m.add(q, bloodshot.Transform3D {})
+}
+/// Bolted pipe flange facing along `d`.
+pub fn Model.flanged(mut m: Model, p: bloodshot.V3, d: bloodshot.V3, r: f32, color: Ink) {
+    m.ink(color)
+    let xf = bloodshot.Transform3D.align_y(p, d.unit())
+    m.turn_soft(xf, [pt(r * 1.12, -0.05), pt(r * 1.12, -0.02), pt(r * 1.55, -0.02), pt(r * 1.55, 0.02), pt(r * 1.12, 0.02), pt(r * 1.12, 0.05)], 0.008)
+    if m.near() && r > 0.055 { m.ink(IRON_HI); m.studs(xf.compose(at(0.0, 0.018, 0.0)), r * 1.34, 6, r * 0.16) }
+}
+
+// ---------------------------------------------------------------- marks and fasteners
+
+/// A painted or engraved stroke: one upward quad a hair above the frame.
+pub fn Model.mark(mut m: Model, xf: bloodshot.Transform3D, x: f32, z: f32, w: f32, l: f32, a: f32) {
+    if !m.near() { return }
+    let q = bloodshot.Mesh3D {}
+    let c = cosf(a)
+    let s = sinf(a)
+    for i in 0..4 {
+        let px = side(i) * w * 0.5
+        let pz = (if i < 2 { -0.5 } else { 0.5 }) * l
+        q.vertex(v(x + px * c + pz * s, 0.0025, z - px * s + pz * c), v(0.0, 1.0, 0.0), 0.0, 0.0)
+    }
+    oriented(mut q, 0, 1, 2)
+    oriented(mut q, 1, 3, 2)
+    m.add(q, xf)
+}
+/// Domed rivet head.
+pub fn Model.rivet(mut m: Model, xf: bloodshot.Transform3D, r: f32) {
+    if !m.near() { return }
+    m.add_worn(turned([pt(r, 0.0), pt(r * 0.78, r * 0.42), pt(0.0, r * 0.62)], if r > 0.03 { 8 } else { 6 }, 0.0), xf)
+}
+/// Plain hexagon head.
+pub fn Model.hex(mut m: Model, xf: bloodshot.Transform3D, r: f32) {
+    if !m.near() { return }
+    if r < 0.022 && m.detail == 2 { m.prism(xf, [pt(r, 0.0), pt(r, r * 0.62), pt(0.0, r * 0.80)], 6); return }
+    m.prism(xf, [pt(r, 0.0), pt(r, r * 0.55), pt(r * 0.84, r * 0.75), pt(0.0, r * 0.75)], 6)
+}
+/// Hexagon head on a round washer.
+pub fn Model.bolt(mut m: Model, xf: bloodshot.Transform3D, r: f32) {
+    if !m.near() { return }
+    m.add_worn(turned([pt(r * 1.45, 0.0), pt(r * 1.40, r * 0.22), pt(r * 0.9, r * 0.22)], 8, 0.0), xf)
+    m.hex(xf.compose(at(0.0, r * 0.2, 0.0)).yaw(xf.origin.x * 7.0 + xf.origin.z * 5.0), r)
+}
+/// Watchmaker's screw: domed head with a slot.
+pub fn Model.screw(mut m: Model, xf: bloodshot.Transform3D, r: f32, a: f32) {
+    if !m.near() { return }
+    let keep = m.pen
+    m.add_worn(turned([pt(r, 0.0), pt(r, r * 0.35), pt(r * 0.8, r * 0.55), pt(0.0, r * 0.62)], 8, 0.0), xf)
+    m.ink(BLACK)
+    m.mark(xf.compose(at(0.0, r * 0.62, 0.0)), 0.0, 0.0, r * 0.28, r * 1.7, a)
+    m.ink(keep)
+}
+pub fn Model.studs(mut m: Model, xf: bloodshot.Transform3D, ring: f32, n: u64, r: f32) {
+    for i in 0..n { let a = (i.to_f32() + 0.5) * TAU / n.to_f32(); m.hex(xf.compose(at(ring * cosf(a), 0.0, ring * sinf(a))), r) }
+}
+pub fn Model.bolts_round(mut m: Model, xf: bloodshot.Transform3D, ring: f32, n: u64, r: f32) {
+    for i in 0..n { let a = (i.to_f32() + 0.5) * TAU / n.to_f32(); m.bolt(xf.compose(at(ring * cosf(a), 0.0, ring * sinf(a))), r) }
+}
+pub fn Model.rivets_round(mut m: Model, xf: bloodshot.Transform3D, ring: f32, n: u64, r: f32) {
+    for i in 0..n { let a = (i.to_f32() + 0.5) * TAU / n.to_f32(); m.rivet(xf.compose(at(ring * cosf(a), 0.0, ring * sinf(a))), r) }
+}
+/// Rivets standing out of a drum's wall.
+pub fn Model.rivets_wall(mut m: Model, xf: bloodshot.Transform3D, ring: f32, n: u64, r: f32) {
+    for i in 0..n {
+        let a = (i.to_f32() + 0.5) * TAU / n.to_f32()
+        let d = v(cosf(a), 0.0, sinf(a))
+        m.rivet(xf.compose(bloodshot.Transform3D.align_y(d.mul(ring), d)), r)
+    }
+}
+/// A line of rivets in the frame's plane from (x0, z0) to (x1, z1).
+pub fn Model.rivet_line(mut m: Model, xf: bloodshot.Transform3D, x0: f32, z0: f32, x1: f32, z1: f32, n: u64, r: f32) {
+    for i in 0..n { let t = i.to_f32() / maxf(1.0, (n - 1).to_f32()); m.rivet(xf.compose(at(x0 + (x1 - x0) * t, 0.0, z0 + (z1 - z0) * t)), r) }
+}
+
+// ---------------------------------------------------------------- plates, panels, bases
+
+pub fn rect(w: f32, d: f32, r: f32, steps: u64) -> Vec<bloodshot.Point2> {
+    let p = [p2(-w * 0.5, -d * 0.5), p2(w * 0.5, -d * 0.5), p2(w * 0.5, d * 0.5), p2(-w * 0.5, d * 0.5)]
+    if r <= 0.0 { let out: Vec<bloodshot.Point2> = []; for q in p { out.push(q) }; return out }
+    eased(p, r, steps)
+}
+pub fn Model.steps(m: Model, near: u64) -> u64 { if m.detail > 2 { near * 2 } else if m.near() { near } else if m.grain > 0.13 { 1 } else { 2 } }
+/// Plate with rounded corners, standing on the frame, centred on it.
+pub fn Model.slab(mut m: Model, xf: bloodshot.Transform3D, w: f32, d: f32, h: f32, corner: f32, bevel: f32) {
+    m.plate(xf, rect(w, d, corner, m.steps(5)), NO_HOLES, h, bevel)
+}
+/// Flat frame: a slab with a window.
+pub fn Model.frame_plate(mut m: Model, xf: bloodshot.Transform3D, w: f32, d: f32, h: f32, corner: f32, rim: f32) {
+    m.plate(xf, rect(w, d, corner, m.steps(if w > 0.5 { 4 } else { 2 })), [rect(w - 2.0 * rim, d - 2.0 * rim, if corner <= 0.0 { 0.0 } else { maxf(0.004, corner - rim * 0.6) }, m.steps(if w > 0.5 { 4 } else { 2 }))], h, minf(0.012, minf(rim, h) * 0.3))
+}
+/// The bed every machine stands on: footing, shadow gap, deck, inlaid line, holding-down bolts.
+pub fn Model.bed(mut m: Model, w: f32, d: f32, h: f32, body: Ink, line: Ink) {
+    m.ink(DARK)
+    m.slab(at(0.0, 0.0, 0.0), w, d, h * 0.42, 0.10, 0.02)
+    m.ink(BLACK)
+    if m.near() { m.slab(at(0.0, h * 0.38, 0.0), w - 0.09, d - 0.09, h * 0.2, 0.08, 0.0) }
+    m.ink(body)
+    m.slab(at(0.0, h * 0.54, 0.0), w - 0.03, d - 0.03, h * 0.46, 0.12, 0.022)
+    if m.near() {
+        m.ink(line)
+        m.plate(at(0.0, h - 0.004, 0.0), rect(w - 0.17, d - 0.17, 0.10, 4), [rect(w - 0.215, d - 0.215, 0.085, 4)], 0.009, 0.0)
+    }
+    for i in 0..4 {
+        let x = side(i) * (w * 0.5 - 0.20)
+        let z = (if i < 2 { -1.0 } else { 1.0 }) * (d * 0.5 - 0.20)
+        m.ink(BRASS)
+        if m.near() { m.disc(at(x, h - 0.003, z), 0.085, 0.016) }
+        m.ink(STEEL)
+        m.bolt(at(x, h + 0.012, z), 0.042)
+    }
+}
+/// Removable cover on the frame's plane: dark seam, raised plate, corner screws.
+pub fn Model.panel(mut m: Model, xf: bloodshot.Transform3D, w: f32, d: f32, color: Ink, screws: Ink) {
+    if !m.near() { return }
+    m.ink(BLACK)
+    m.box_at(xf.compose(at(0.0, 0.0, 0.0)), w + 0.022, 0.006, d + 0.022, 0.0)
+    m.ink(color)
+    m.plate(xf, rect(w, d, 0.032, 2), NO_HOLES, 0.018, 0.007)
+    m.ink(screws)
+    let k = minf(0.05, minf(w, d) * 0.18)
+    for i in 0..4 { m.screw(xf.compose(at(side(i) * (w * 0.5 - k), 0.017, (if i < 2 { -1.0 } else { 1.0 }) * (d * 0.5 - k))), 0.017, 0.7 * i.to_f32() + w) }
+}
+/// Maker's plate with engraved lines.
+pub fn Model.name_plate(mut m: Model, xf: bloodshot.Transform3D, w: f32, d: f32) {
+    if !m.near() { return }
+    m.ink(BRASS)
+    m.slab(xf, w, d, 0.014, 0.02, 0.005)
+    m.ink(BLACK)
+    let top = xf.compose(at(0.0, 0.0135, 0.0))
+    m.mark(top, 0.0, -d * 0.20, w * 0.62, d * 0.13, 0.0)
+    m.mark(top, 0.0, d * 0.06, w * 0.50, d * 0.06, 0.0)
+    m.mark(top, 0.0, d * 0.24, w * 0.56, d * 0.06, 0.0)
+    m.ink(BLUED)
+    m.rivet(top.compose(at(-w * 0.42, 0.0, 0.0)), 0.012)
+    m.rivet(top.compose(at(w * 0.42, 0.0, 0.0)), 0.012)
+}
+/// Louvred vent on the frame's plane; slats run along X.
+pub fn Model.louvres(mut m: Model, xf: bloodshot.Transform3D, w: f32, d: f32, n: u64, color: Ink) {
+    m.ink(BLACK)
+    m.box_at(xf.compose(at(0.0, 0.004, 0.0)), w, 0.01, d, 0.0)
+    if !m.near() { return }
+    m.ink(color)
+    m.frame_plate(xf, w + 0.05, d + 0.05, 0.026, 0.025, 0.03)
+    for i in 0..n {
+        let z = ((i.to_f32() + 0.5) / n.to_f32() - 0.5) * (d - 0.02)
+        m.box_at(xf.compose(at(0.0, 0.016, z)).pitch(0.62), w - 0.004, 0.007, d / n.to_f32() * 1.05, 0.0)
+    }
+}
+/// Fire door: iron frame, glowing bed behind bars, hinges and a latch.
+pub fn Model.fire_door(mut m: Model, xf: bloodshot.Transform3D, w: f32, d: f32, glow: Ink) {
+    m.ink(glow)
+    m.box_at(xf.compose(at(0.0, 0.006, 0.0)), w * 0.94, 0.012, d * 0.94, 0.0)
+    m.ink(GUN)
+    m.frame_plate(xf, w + 0.12, d + 0.12, 0.045, 0.045, 0.06)
+    if !m.near() { return }
+    let n = maxf(2.0, w / 0.085).to_u64()
+    for i in 0..n {
+        let x = ((i.to_f32() + 0.5) / n.to_f32() - 0.5) * w
+        m.box_at(xf.compose(at(x, 0.026, 0.0)), 0.022, 0.02, d, 0.006)
+    }
+    m.box_at(xf.compose(at(0.0, 0.034, 0.0)), w, 0.02, 0.026, 0.006)
+    m.ink(IRON_HI)
+    for i in 0..4 { m.rivet(xf.compose(at(side(i) * (w * 0.5 + 0.032), 0.044, (if i < 2 { -1.0 } else { 1.0 }) * (d * 0.5 + 0.032))), 0.014) }
+    for i in 0..2 {
+        let z = side(i) * d * 0.28
+        m.pin(xf.point(v(-w * 0.5 - 0.072, 0.04, z - 0.035)), xf.point(v(-w * 0.5 - 0.072, 0.04, z + 0.035)), 0.017)
+    }
+    m.ink(BRASS)
+    m.pin(xf.point(v(w * 0.5 + 0.03, 0.055, 0.045)), xf.point(v(w * 0.5 + 0.03, 0.055, -0.045)), 0.013)
+    m.orb(xf.compose(at(w * 0.5 + 0.03, 0.06, -0.055)), 0.022)
+}
+/// Fins: thin discs on a shaft.
+pub fn Model.fins(mut m: Model, xf: bloodshot.Transform3D, r0: f32, r1: f32, n: u64, pitch: f32) {
+    if !m.near() { m.turn(xf, [pt(r1, 0.0), pt(r1, pitch * n.to_f32()), pt(0.0, pitch * n.to_f32())]); return }
+    let path: Vec<bloodshot.Profile3D> = []
+    for i in 0..n {
+        let y = i.to_f32() * pitch
+        path.push(pt(r0, y))
+        if pitch > 0.035 { path.push(pt(r1, y + pitch * 0.12)); path.push(pt(r1, y + pitch * 0.42)); path.push(pt(r0, y + pitch * 0.54)) }
+        else { path.push(pt(r1, y + pitch * 0.45)) }
+    }
+    m.add_worn(turned(path, if r1 < 0.1 { 10 } else { m.arc(r1) }, 0.0), xf)
+}
+
+// ---------------------------------------------------------------- wheels
+
+/// Cut wheel about Y, centred on the frame. `rp` is the pitch radius, `a0` turns the first tooth.
+/// Angles run counter-clockwise seen from +Y, like a positive spin.
+pub fn Model.cog(mut m: Model, xf: bloodshot.Transform3D, rp: f32, teeth: u64, h: f32, spokes: u64, a0: f32) {
+    let t = teeth.to_f32()
+    let unit = 2.0 * rp / t
+    let ro = rp + unit * 0.9
+    let ri = rp - unit * 1.1
+    let step = TAU / t
+    let outer: Vec<bloodshot.Point2> = []
+    if m.grain > 0.15 {
+        // A crowd's worth of wheels: a toothless rim keeps the silhouette.
+        for i in 0..12 { let a = i.to_f32() * TAU / 12.0; outer.push(p2(rp * cosf(a), rp * sinf(a))) }
+    } else {
+        // Half widths of a tooth at root, pitch and tip, as a share of the step.
+        for i in 0..teeth {
+            let c = a0 + i.to_f32() * step
+            if m.near() && unit > 0.030 {
+                for q in [p2(ri, -0.36), p2(rp, -0.245), p2(ro, -0.12), p2(ro, 0.12), p2(rp, 0.245), p2(ri, 0.36)] { outer.push(p2(q.x * cosf(c + q.y * step), q.x * sinf(c + q.y * step))) }
+            } else if m.near() {
+                for q in [p2(ri, -0.33), p2(ro, -0.13), p2(ro, 0.13), p2(ri, 0.33)] { outer.push(p2(q.x * cosf(c + q.y * step), q.x * sinf(c + q.y * step))) }
+            } else {
+                for q in [p2(ri, -0.3), p2(ro, -0.12), p2(ro, 0.12)] { outer.push(p2(q.x * cosf(c + q.y * step), q.x * sinf(c + q.y * step))) }
+            }
+        }
+    }
+    let holes: Vec<Vec<bloodshot.Point2>> = []
+    let hub = maxf(rp * 0.24, 0.03)
+    let web = ri - maxf(unit * 1.5, rp * 0.13)
+    if spokes > 0 && web > hub * 1.6 && m.grain < 0.2 {
+        let sweep = TAU / spokes.to_f32()
+        for s in 0..spokes {
+            let b = a0 + s.to_f32() * sweep
+            let g1 = rp * 0.055 / web
+            let g0 = rp * 0.075 / hub
+            let raw: Vec<bloodshot.Point2> = []
+            let arcs = m.steps(maxf(2.0, web * sweep / 0.10).to_u64())
+            for i in 0..(arcs + 1) { let a = b + g1 + (sweep - 2.0 * g1) * i.to_f32() / arcs.to_f32(); raw.push(p2(web * cosf(a), web * sinf(a))) }
+            for i in 0..3 { let a = b + sweep - g0 - (sweep - 2.0 * g0) * i.to_f32() * 0.5; raw.push(p2(hub * cosf(a), hub * sinf(a))) }
+            holes.push(move raw)
+        }
+    }
+    let down = xf.compose(at(0.0, -0.5 * h, 0.0))
+    m.add_worn(plate_mesh(outer, holes, h, if m.near() && unit > 0.0205 { minf(0.009, h * 0.2) } else { 0.0 }, m.near(), 1), down)
+    if m.near() && rp > 0.12 {
+        // Raised collar round the arbor.
+        m.turn_soft(xf.compose(at(0.0, 0.5 * h - 0.002, 0.0)), [pt(hub * 0.92, 0.0), pt(hub * 0.86, h * 0.35), pt(hub * 0.45, h * 0.35)], 0.006)
+    }
+}
+/// First-tooth angle for a wheel that meshes with one of `t0` teeth turned by `a0`,
+/// whose centre lies in direction `dir` (counter-clockwise from +X seen from above).
+pub fn meshed(t0: u64, a0: f32, t1: u64, dir: f32) -> f32 {
+    let u = (dir - a0) * t0.to_f32() / TAU
+    dir + PI + (u + 0.5) * TAU / t1.to_f32()
+}
+/// Direction of (x, z) in that sense.
+pub fn bearing_of(x: f32, z: f32) -> f32 { std.f32.atan2(-z, x) }
+
+/// Ruby bearing in a gold setting.
+pub fn Model.ruby_set(mut m: Model, xf: bloodshot.Transform3D, r: f32) {
+    m.ink(GOLD)
+    m.turn_soft(xf, [pt(r * 1.6, 0.0), pt(r * 1.6, r * 0.35), pt(r * 1.05, r * 0.35), pt(r * 0.95, r * 0.12)], r * 0.12)
+    m.ink(RUBY)
+    m.cap(xf.compose(at(0.0, r * 0.12, 0.0)), r, r * 0.55)
+}
+/// Balance wheel with timing screws and a blued hairspring, on its own swinging part.
+pub fn Model.balance(mut m: Model, xf: bloodshot.Transform3D, r: f32, rate: f32, amp: f32) {
+    let _ = m.moving(.Swing { pivot: xf.origin, axis: xf.y, rate, amp })
+    m.ink(GOLD)
+    m.ring(xf.compose(at(0.0, -0.025, 0.0)), r * 0.86, r, 0.05)
+    for i in 0..3 {
+        let a = TAU * i.to_f32() / 3.0
+        m.box_at(xf.compose(bloodshot.Transform3D {}.yaw(a)).compose(at(r * 0.46, 0.0, 0.0)), r * 0.88, 0.028, r * 0.10, 0.006)
+    }
+    m.disc(xf.compose(at(0.0, -0.02, 0.0)), r * 0.17, 0.06)
+    if m.near() {
+        for i in 0..12 {
+            if i % 4 == 0 { continue }
+            let a = TAU * i.to_f32() / 12.0
+            let d = v(cosf(a), 0.0, sinf(a))
+            m.pin(xf.point(d.mul(r * 0.98)), xf.point(d.mul(r * 1.12)), r * 0.045)
+        }
+        m.ink(BLUE_HI)
+        let coil: Vec<bloodshot.V3> = []
+        for i in 0..57 {
+            let a = i.to_f32() * TAU / 14.0
+            let q = r * (0.20 + 0.46 * i.to_f32() / 56.0)
+            coil.push(xf.point(v(q * cosf(a), 0.045, q * sinf(a))))
+        }
+        m.wire(coil, 0.007)
+    }
+    m.ruby_set(xf.compose(at(0.0, 0.04, 0.0)), r * 0.085)
+    m.fixed()
+}
+/// Escape wheel: raked club teeth on a light web. Turns one tooth per beat of `beat`.
+pub fn Model.escape_wheel(mut m: Model, xf: bloodshot.Transform3D, r: f32, teeth: u64, rate: f32) {
+    let _ = m.moving(.Spin { pivot: xf.origin, axis: xf.y, rate })
+    m.ink(STEEL)
+    let outer: Vec<bloodshot.Point2> = []
+    let step = TAU / teeth.to_f32()
+    for i in 0..teeth {
+        let c = i.to_f32() * step
+        for q in [p2(0.74, 0.0), p2(0.80, 0.30), p2(1.0, 0.62), p2(0.98, 0.86), p2(0.80, 0.78)] { outer.push(p2(r * q.x * cosf(c + q.y * step), r * q.x * sinf(c + q.y * step))) }
+    }
+    let holes: Vec<Vec<bloodshot.Point2>> = []
+    if m.near() {
+        for s in 0..4 {
+            let b = s.to_f32() * PI * 0.5
+            let raw: Vec<bloodshot.Point2> = []
+            for i in 0..5 { let a = b + 0.13 + (PI * 0.5 - 0.26) * i.to_f32() / 4.0; raw.push(p2(r * 0.62 * cosf(a), r * 0.62 * sinf(a))) }
+            raw.push(p2(r * 0.22 * cosf(b + 1.2), r * 0.22 * sinf(b + 1.2)))
+            raw.push(p2(r * 0.22 * cosf(b + 0.37), r * 0.22 * sinf(b + 0.37)))
+            holes.push(move raw)
+        }
+    }
+    m.add_worn(plate_mesh(outer, holes, 0.035, if m.near() { 0.006 } else { 0.0 }, m.near(), 1), xf.compose(at(0.0, -0.018, 0.0)))
+    m.ruby_set(xf.compose(at(0.0, 0.016, 0.0)), r * 0.13)
+    m.fixed()
+}
+/// Pallet fork rocking between an escape wheel (towards local -Z) and a balance (+Z).
+pub fn Model.pallets(mut m: Model, xf: bloodshot.Transform3D, r: f32, rate: f32) {
+    let _ = m.moving(.Swing { pivot: xf.origin, axis: xf.y, rate, amp: 0.13 })
+    m.ink(STEEL)
+    let shape = [p2(-0.10, -0.95), p2(-0.05, -0.80), p2(0.05, -0.80), p2(0.10, -0.95), p2(0.16, -0.90), p2(0.08, -0.62), p2(0.10, -0.12), p2(0.62, 0.30), p2(0.78, 0.62), p2(0.62, 0.66), p2(0.50, 0.42), p2(0.0, 0.16), p2(-0.50, 0.42), p2(-0.62, 0.66), p2(-0.78, 0.62), p2(-0.62, 0.30), p2(-0.10, -0.12), p2(-0.08, -0.62), p2(-0.16, -0.90)]
+    let big: Vec<bloodshot.Point2> = []
+    for q in shape { big.push(p2(q.x * r, q.y * r)) }
+    m.plate(xf, big, NO_HOLES, 0.03, 0.006)
+    m.ink(RUBY)
+    for i in 0..2 { m.box_at(xf.compose(at(side(i) * r * 0.70, 0.018, -r * 0.66)), r * 0.12, 0.036, r * 0.20, 0.0) }
+    m.ruby_set(xf.compose(at(0.0, 0.03, 0.0)), r * 0.12)
+    m.fixed()
+}
+/// Hand wheel on its own turning part: rim, tapered spokes, domed nut.
+pub fn Model.valve(mut m: Model, xf: bloodshot.Transform3D, r: f32, rate: f32, color: Ink) {
+    let _ = m.moving(.Spin { pivot: xf.origin, axis: xf.y, rate })
+    m.valve_rim(xf, r, color)
+    m.fixed()
+}
+pub fn Model.valve_rim(mut m: Model, xf: bloodshot.Transform3D, r: f32, color: Ink) {
+    m.ink(color)
+    m.torus(xf, r, r * 0.12)
+    let n: u64 = if r > 0.16 { 5 } else { 4 }
+    for i in 0..n {
+        let a = TAU * i.to_f32() / n.to_f32()
+        let d = v(cosf(a), 0.0, sinf(a))
+        m.bar(xf.point(d.mul(r * 0.15).add(v(0.0, -r * 0.16, 0.0))), xf.point(d.mul(r * 0.95)), r * 0.075)
+    }
+    m.disc(xf.compose(at(0.0, -r * 0.28, 0.0)), r * 0.25, r * 0.28)
+    m.ink(BRASS)
+    m.cap(xf, r * 0.17, r * 0.20)
+}
+/// Flyball governor: a turning part with raised arms.
+pub fn Model.governor(mut m: Model, xf: bloodshot.Transform3D, h: f32, r: f32, rate: f32) {
+    m.ink(BRASS)
+    m.turn(xf, [pt(h * 0.20, 0.0), pt(h * 0.18, h * 0.10), pt(h * 0.09, h * 0.18), pt(h * 0.09, h * 0.24)])
+    m.ink(STEEL)
+    m.bar(xf.point(v(0.0, h * 0.2, 0.0)), xf.point(v(0.0, h, 0.0)), h * 0.035)
+    let _ = m.moving(.Spin { pivot: xf.origin, axis: xf.y, rate })
+    m.ink(BRASS)
+    m.disc(xf.compose(at(0.0, h * 0.94, 0.0)), h * 0.10, h * 0.10)
+    m.disc(xf.compose(at(0.0, h * 0.42, 0.0)), h * 0.10, h * 0.07)
+    for i in 0..2 {
+        let s = side(i)
+        let ball = v(s * r, h * 0.60, 0.0)
+        m.ink(STEEL)
+        m.bar(xf.point(v(s * h * 0.05, h * 0.98, 0.0)), xf.point(ball), h * 0.026)
+        m.bar(xf.point(v(s * h * 0.06, h * 0.46, 0.0)), xf.point(v(s * r * 0.62, h * 0.74, 0.0)), h * 0.022)
+        m.ink(BRASS)
+        m.orb(xf.compose(bloodshot.Transform3D.at(ball)), h * 0.115)
+    }
+    m.fixed()
+}
+
+// ---------------------------------------------------------------- dials and glass
+
+/// Roman hour as strokes, reading outwards, centred on (0, -r).
+priv fn Model.roman(mut m: Model, xf: bloodshot.Transform3D, hour: u64, r: f32, h: f32) {
+    let text = ["XII", "I", "II", "III", "IIII", "V", "VI", "VII", "VIII", "IX", "X", "XI"]
+    let q = text[hour]
+    let turned_by = xf.compose(bloodshot.Transform3D {}.yaw(-TAU * hour.to_f32() / 12.0))
+    let widths = 0.0f32
+    for i in 0..q.len() { let c = q.byte(i); widths += if c == 73u8 { 0.24 } else { 0.52 } }
+    let x = -0.5 * widths * h
+    for i in 0..q.len() {
+        let c = q.byte(i)
+        if c == 73u8 { m.mark(turned_by, x + 0.12 * h, -r, 0.11 * h, h, 0.0); x += 0.24 * h }
+        else {
+            m.mark(turned_by, x + (if c == 86u8 { 0.17 } else { 0.26 }) * h, -r, 0.13 * h, h * 1.04, if c == 86u8 { 0.17 } else { 0.36 })
+            m.mark(turned_by, x + (if c == 86u8 { 0.35 } else { 0.26 }) * h, -r, 0.07 * h, h * 1.04, if c == 86u8 { -0.17 } else { -0.36 })
+            x += 0.52 * h
+        }
+    }
+}
+/// Clock face: stepped bezel, enamel, minute track, roman hours. Hands come separately.
+pub fn Model.clock(mut m: Model, xf: bloodshot.Transform3D, r: f32, face: Ink) {
+    m.ink(BRASS)
+    m.turn_soft(xf, [pt(r * 1.22, 0.0), pt(r * 1.22, r * 0.10), pt(r * 1.14, r * 0.16), pt(r * 1.10, r * 0.24), pt(r * 1.0, r * 0.24), pt(r * 0.98, r * 0.10)], r * 0.04)
+    m.ink(face)
+    m.turn_soft(xf, [pt(r, r * 0.09), pt(0.0, r * 0.10)], 0.0)
+    if !m.near() { return }
+    let dark = if face.r() < 120u8 { WHITE } else { BLACK }
+    m.ink(dark)
+    let top = xf.compose(at(0.0, r * 0.095, 0.0))
+    if r > 0.13 { for h in 0..12 { m.roman(top, h, r * 0.68, r * 0.26) } }
+    let n: u64 = if r > 0.2 { 60 } else { 12 }
+    for i in 0..n {
+        let a = TAU * i.to_f32() / n.to_f32()
+        let big = i % (n / 12) == 0
+        m.mark(top.compose(bloodshot.Transform3D {}.yaw(a)), 0.0, -r * 0.89, r * (if big { 0.05 } else { 0.022 }), r * 0.10, 0.0)
+    }
+}
+/// Leaf hand with a counterweight, in the current part and ink.
+pub fn Model.leaf(mut m: Model, xf: bloodshot.Transform3D, len: f32, w: f32, a: f32) {
+    let k = [p2(-0.30, -0.24), p2(0.30, -0.24), p2(0.20, 0.10), p2(0.50, 0.55), p2(0.10, 0.92), p2(0.0, 1.0), p2(-0.10, 0.92), p2(-0.50, 0.55), p2(-0.20, 0.10)]
+    let out: Vec<bloodshot.Point2> = []
+    for q in k { out.push(p2(q.x * w, q.y * len)) }
+    m.plate(xf.compose(bloodshot.Transform3D {}.yaw(-a)), out, NO_HOLES, maxf(0.008, w * 0.18), 0.0)
+}
+/// Pressure gauge: bourdon case, 270 degree scale, red sector and a needle part that trembles.
+pub fn Model.gauge(mut m: Model, xf: bloodshot.Transform3D, r: f32, rate: f32) {
+    m.ink(BRASS)
+    m.turn_soft(xf, [pt(r * 1.02, 0.0), pt(r * 1.02, r * 0.30), pt(r * 1.18, r * 0.34), pt(r * 1.18, r * 0.48), pt(r * 1.0, r * 0.50), pt(r * 0.97, r * 0.38)], r * 0.06)
+    m.ink(WHITE)
+    m.turn_soft(xf, [pt(r, r * 0.38), pt(0.0, r * 0.38)], 0.0)
+    let top = xf.compose(at(0.0, r * 0.38, 0.0))
+    if m.near() {
+        for i in 0..19 {
+            let a = 2.36 - 4.72 * i.to_f32() / 18.0
+            m.ink(if i > 14 { RED } else { BLACK })
+            m.mark(top.compose(bloodshot.Transform3D {}.yaw(a)), 0.0, -r * 0.80, r * (if i % 3 == 0 { 0.07 } else { 0.035 }), r * (if i % 3 == 0 { 0.24 } else { 0.14 }), 0.0)
+        }
+    }
+    let _ = m.moving(.Swing { pivot: xf.origin, axis: xf.y, rate, amp: 0.22 })
+    m.ink(RED)
+    m.leaf(top.compose(at(0.0, 0.006, 0.0)), r * 0.78, r * 0.18, 0.7)
+    m.ink(BRASS)
+    m.cap(top.compose(at(0.0, 0.004, 0.0)), r * 0.13, r * 0.12)
+    m.fixed()
+}
+/// Upright sight glass on a wall: brass cocks, glass, coloured charge.
+pub fn Model.sight(mut m: Model, xf: bloodshot.Transform3D, len: f32, charge: Ink) {
+    let r = 0.034f32
+    m.ink(BRASS)
+    for i in 0..2 {
+        let z = side(i) * len * 0.5
+        m.pin(xf.point(v(0.0, -0.02, z)), xf.point(v(0.0, 0.10, z)), 0.030)
+        m.pin(xf.point(v(0.0, 0.065, z - 0.045)), xf.point(v(0.0, 0.065, z + 0.045)), r * 1.35)
+    }
+    m.ink(charge)
+    m.bar(xf.point(v(0.0, 0.065, len * 0.45)), xf.point(v(0.0, 0.065, -len * 0.08)), r)
+    m.ink(SEAGLASS)
+    m.bar(xf.point(v(0.0, 0.065, -len * 0.08)), xf.point(v(0.0, 0.065, -len * 0.45)), r)
+    m.ink(BRASS)
+    for i in 0..2 { m.bar(xf.point(v(side(i) * 0.05, 0.075, len * 0.5)), xf.point(v(side(i) * 0.05, 0.075, -len * 0.5)), 0.008) }
+}
+/// Glowing lens in a turned collar.
+pub fn Model.lens(mut m: Model, xf: bloodshot.Transform3D, r: f32, glow: Ink) {
+    m.ink(BRASS)
+    m.turn_soft(xf, [pt(r * 1.45, 0.0), pt(r * 1.45, r * 0.30), pt(r * 1.12, r * 0.55), pt(r * 1.0, r * 0.55)], r * 0.12)
+    m.ink(glow)
+    m.cap(xf.compose(at(0.0, r * 0.30, 0.0)), r, r * 0.95)
+}
+
+// ---------------------------------------------------------------- larger dressings
+
+/// Riveted chimney: boiler-plate barrel, straps, flared crown, sooty throat.
+pub fn Model.chimney(mut m: Model, x: f32, y: f32, z: f32, r: f32, h: f32, body: Ink) {
+    m.ink(GUN)
+    m.turn(at(x, y, z), [pt(r * 1.55, 0.0), pt(r * 1.55, 0.035), pt(r * 1.18, 0.06), pt(r * 1.05, 0.14)])
+    if m.near() { m.ink(IRON_HI); m.studs(at(x, y + 0.034, z), r * 1.38, 8, r * 0.11) }
+    m.ink(body)
+    m.turn(at(x, y, z), [pt(r * 1.02, 0.05), pt(r * 0.90, h * 0.80), pt(r * 0.98, h * 0.86), pt(r * 1.22, h * 0.97), pt(r * 1.22, h), pt(r * 1.02, h), pt(r * 0.86, h * 0.90), pt(r * 0.80, h * 0.72)])
+    m.ink(BLACK)
+    m.turn_soft(at(x, y, z), [pt(r * 0.84, h * 0.80), pt(0.0, h * 0.78)], 0.0)
+    m.ink(BRASS)
+    for i in 0..2 {
+        let t = 0.30 + 0.40 * i.to_f32()
+        let q = r * (1.02 - 0.12 * t / 0.8)
+        m.ring(at(x, y + h * t, z), q - 0.01, q + 0.018, 0.045)
+        m.rivets_wall(at(x, y + h * t + 0.022, z), q + 0.016, 8, 0.012)
+    }
+}
+/// Ladder on a wall frame, rungs along X, running up the wall.
+pub fn Model.ladder(mut m: Model, xf: bloodshot.Transform3D, w: f32, h: f32, n: u64) {
+    m.ink(IRON_HI)
+    for i in 0..2 {
+        let x = side(i) * w * 0.5
+        m.bar(xf.point(v(x, 0.07, 0.0)), xf.point(v(x, 0.07, -h)), 0.018)
+        for k in 0..2 { m.bar(xf.point(v(x, 0.0, -h * (0.15 + 0.7 * k.to_f32()))), xf.point(v(x, 0.07, -h * (0.15 + 0.7 * k.to_f32()))), 0.013) }
+    }
+    if m.near() { for i in 0..n { let z = -h * (i.to_f32() + 0.5) / n.to_f32(); m.bar(xf.point(v(-w * 0.5, 0.07, z)), xf.point(v(w * 0.5, 0.07, z)), 0.012) } }
+}
+/// Handrail through the points: posts, top rail, mid rail.
+pub fn Model.handrail(mut m: Model, pts: [bloodshot.V3], h: f32, color: Ink) {
+    m.ink(color)
+    let hi: Vec<bloodshot.V3> = []
+    let mid: Vec<bloodshot.V3> = []
+    for p in pts { hi.push(p.add(v(0.0, h, 0.0))); mid.push(p.add(v(0.0, h * 0.52, 0.0))) }
+    m.wire(hi, 0.017)
+    if m.near() {
+        m.wire(mid, 0.010)
+        for p in pts { m.bar(p, p.add(v(0.0, h, 0.0)), 0.013) }
+        m.ink(BRASS)
+        for p in pts { m.orb(bloodshot.Transform3D.at(p.add(v(0.0, h + 0.005, 0.0))), 0.026) }
+    }
+}
+/// Flat leather belt round two pulleys whose axes are the frame's Y.
+pub fn Model.drive_belt(mut m: Model, xf: bloodshot.Transform3D, a: bloodshot.Point2, ra: f32, b: bloodshot.Point2, rb: f32, w: f32) {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let l = std.f32.sqrt(dx * dx + dy * dy)
+    let base = std.f32.atan2(dy, dx)
+    let tilt = std.f32.acos((ra - rb) / l)
+    let n = m.steps(8)
+    let pts: Vec<bloodshot.V3> = []
+    let nor: Vec<bloodshot.V3> = []
+    for i in 0..(n + 1) { let q = base + tilt + (TAU - 2.0 * tilt) * i.to_f32() / n.to_f32(); pts.push(v(a.x + ra * cosf(q), 0.0, a.y + ra * sinf(q))); nor.push(v(cosf(q), 0.0, sinf(q))) }
+    for i in 0..(n + 1) { let q = base - tilt + 2.0 * tilt * i.to_f32() / n.to_f32(); pts.push(v(b.x + rb * cosf(q), 0.0, b.y + rb * sinf(q))); nor.push(v(cosf(q), 0.0, sinf(q))) }
+    let q = bloodshot.Mesh3D {}
+    let c = pts.len()
+    for s in 0..3 {
+        for i in 0..(c + 1) {
+            let k = i % c
+            let p = pts[k]
+            let d = nor[k]
+            let t = 0.012f32
+            let e = w * 0.5
+            let o = q.positions.len()
+            if s == 0 { q.vertex(p.add(d.mul(t)).add(v(0.0, -e, 0.0)), d, 0.0, 0.0); q.vertex(p.add(d.mul(t)).add(v(0.0, e, 0.0)), d, 0.0, 0.0) }
+            else if s == 1 { q.vertex(p.add(d.mul(t)).add(v(0.0, e, 0.0)), v(0.0, 1.0, 0.0), 0.0, 0.0); q.vertex(p.sub(d.mul(t)).add(v(0.0, e, 0.0)), v(0.0, 1.0, 0.0), 0.0, 0.0) }
+            else { q.vertex(p.sub(d.mul(t)).add(v(0.0, -e, 0.0)), d.mul(-1.0), 0.0, 0.0); q.vertex(p.sub(d.mul(t)).add(v(0.0, e, 0.0)), d.mul(-1.0), 0.0, 0.0) }
+            if i > 0 { oriented(mut q, o - 2, o - 1, o); oriented(mut q, o - 1, o + 1, o) }
+        }
+    }
+    m.ink(LEATHER)
+    m.add(q, xf)
+}
+/// Lattice of crossed flats between two verticals (or any two lines).
+pub fn Model.lattice(mut m: Model, a0: bloodshot.V3, a1: bloodshot.V3, b0: bloodshot.V3, b1: bloodshot.V3, n: u64, w: f32) {
+    for i in 0..n {
+        let t0 = i.to_f32() / n.to_f32()
+        let t1 = (i + 1).to_f32() / n.to_f32()
+        m.beam(a0.lerp(a1, t0), b0.lerp(b1, t1), w, w * 0.5, 0.0)
+        if m.near() { m.beam(b0.lerp(b1, t0), a0.lerp(a1, t1), w, w * 0.5, 0.0) }
+    }
+}
+/// Rigid conduit with saddle clips.
+pub fn Model.conduit(mut m: Model, pts: [bloodshot.V3], r: f32, color: Ink) {
+    if !m.near() && r < 0.03 { return }
+    m.ink(color)
+    m.tubing(pts, r, r * 3.0)
+    if !m.near() { return }
+    m.ink(BRASS)
+    for i in 0..(pts.len - 1) {
+        let d = pts[i + 1].sub(pts[i])
+        if d.length() < 0.25 { continue }
+        m.box_at(bloodshot.Transform3D.look_at(pts[i].lerp(pts[i + 1], 0.5), pts[i + 1], if std.f32.abs(d.unit().y) > 0.95 { v(0.0, 0.0, 1.0) } else { v(0.0, 1.0, 0.0) }), r * 3.4, r * 2.4, 0.035, 0.006)
+    }
+}
+
+/// Small soft block: cheap chamfered edges.
+pub fn Model.block(mut m: Model, xf: bloodshot.Transform3D, w: f32, h: f32, d: f32) {
+    if m.near() { m.add(chamfer_box(v(w, h, d), minf(0.012, 0.2 * minf(w, minf(h, d)))), xf) } else { m.box_at(xf, w, h, d, 0.0) }
+}
+/// Outline round two circles: links, cranks, bridges, cocks.
+pub fn link_pts(ax: f32, ay: f32, ra: f32, bx: f32, by: f32, rb: f32, n: u64) -> Vec<bloodshot.Point2> {
+    let out: Vec<bloodshot.Point2> = []
+    let l = std.f32.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay))
+    let base = std.f32.atan2(by - ay, bx - ax)
+    let tilt = std.f32.acos(std.f32.clamp((ra - rb) / maxf(l, 1.0e-4), -1.0, 1.0))
+    for i in 0..(n + 1) { let q = base + tilt + (TAU - 2.0 * tilt) * i.to_f32() / n.to_f32(); out.push(p2(ax + ra * cosf(q), ay + ra * sinf(q))) }
+    for i in 0..(n + 1) { let q = base - tilt + 2.0 * tilt * i.to_f32() / n.to_f32(); out.push(p2(bx + rb * cosf(q), by + rb * sinf(q))) }
+    out
+}
+pub fn round_pts(x: f32, y: f32, r: f32, n: u64) -> Vec<bloodshot.Point2> {
+    let out: Vec<bloodshot.Point2> = []
+    for i in 0..n { let a = TAU * i.to_f32() / n.to_f32(); out.push(p2(x + r * cosf(a), y + r * sinf(a))) }
+    out
+}
+/// Arched opening outline: feet at +-rx on y = 0, springing at `foot`, crown at foot + ry.
+pub fn arch_pts(rx: f32, foot: f32, ry: f32, n: u64) -> Vec<bloodshot.Point2> {
+    let out: Vec<bloodshot.Point2> = [p2(rx, 0.0)]
+    for i in 0..(n + 1) { let a = PI * i.to_f32() / n.to_f32(); out.push(p2(rx * cosf(a), foot + ry * sinf(a))) }
+    out.push(p2(-rx, 0.0))
+    out
+}
+/// Arch ring: outer outline walked back along the inner one.
+pub fn arch_ring(rx: f32, foot: f32, ry: f32, t: f32, n: u64) -> Vec<bloodshot.Point2> {
+    let out = arch_pts(rx, foot, ry, n)
+    let back = arch_pts(rx - t, foot, ry - t, n)
+    for i in 0..back.len() { out.push(back[back.len() - 1 - i]) }
+    out
+}

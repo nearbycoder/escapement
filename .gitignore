@@ -5,3 +5,4 @@ node_modules/
 .DS_Store
 *.log
 site/assets/MODELS_READY
+site/assets/models.bin

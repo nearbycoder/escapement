@@ -11,8 +11,10 @@ pub fn catalogue() -> Vec<str> {
     all
 }
 
-pub fn make(name: str, detail: u64) -> Model {
+pub fn make(name: str, detail: u64) -> Model { make_grain(name, detail, 0.0) }
+pub fn make_grain(name: str, detail: u64, grain: f32) -> Model {
     let m = Model.new(name, detail)
+    m.grain = grain
     if name.starts_with("item_") { item(mut m, name[5..name.len()]); return m }
     match name {
         "belt_straight" => belt_straight(mut m)

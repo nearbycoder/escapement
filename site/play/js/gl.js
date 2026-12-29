@@ -210,7 +210,7 @@ export class Renderer {
     if (go) { if (s.still > 6 && d > 34) s.ring = 0; s.still = 0; } else s.still += dt; s.live += ((go ? 1 : 0) - s.live) * (1 - Math.exp(-dt * (go ? 4 : .6))); H[0] = s.x; H[1] = s.z; H[2] = s.live; H[3] = D[o + 3];
     if (this.cam.free) return; const big = Math.min(2.2, Math.max(1, d / 42)); D[o + 10] *= big; s.ring = Math.min(1, s.ring + dt / .45); const k = 1 - Math.pow(1 - s.ring, 3), a = Math.max(Math.min(1, Math.max(0, (d - 27) / 26)) * .8, s.ring < 1 ? 1 : 0); if (a > .01) { const w = (2.5 + (.42 * big - 2.5) * k) * 2 / .68; this.area(x, z, w, w, 18, a, H[3]); }
   }
-  find() { if (this.me) this.me.ring = 0; }
+  locate() { if (this.me) this.me.ring = 0; }
   // A low camera sees from its own feet to the hills: put what is close first, then what is far, then what is out of sight, so each can be drawn as it deserves.
   sort(D, table) {
     const S = this.split ??= new Uint32Array(1024), [ex, , ez] = this.eye, F = this.fwd, R = this.right, U = this.up, th = Math.tan(this.fov / 2), tv = th * this.aspect, near = 30 * 30; S.fill(0);
@@ -234,8 +234,6 @@ export class Renderer {
   }
   frame(data, count, table, L, opt) {
     const gl = this.gl, P = this.P, g = this.g; this.time = opt.time; this.clock += Math.min(opt.dt, .1); this.tick++; this.tris = 0; this.stage = opt.stage; this.light(opt.sun, opt.day); this.hang(); this.buffers(); const W = this.canvas.width, H = this.canvas.height; this.vw = W; this.vh = H;
-    // A simulation from before the diver had orders sends plain white; walk him by his stride alone.
-    const me = table[118], legacy = table[119] && data[me + 4] === 1 && data[me + 5] === 1 && data[me + 6] === 1; if (legacy) { const p = data[me + 8]; data[me + 4] = p ? 1 : 0; data[me + 5] = data[me + 6] = 0; data[me + 8] = p ? p + 1.5708 : 0; } for (let o = table[L.bar * 2], n = o + table[L.bar * 2 + 1]; o < n; o += 8) if (data[o + 5] === 9 && data[o + 6] === 0) { data[o + 4] = data[o + 3]; data[o + 6] = 1; }
     this.follow(data, table, opt.dt); this.sorted = this.classed && this.fwd[1] > -.62; if (this.sorted) this.sort(data, table); this.upload(data, count, L);
     // Shadow frustum hugs the visible ground and snaps to texels so edges do not crawl.
     const r = this.rect, cx = (r[0] + r[2]) / 2, cy = (r[1] + r[3]) / 2, half = Math.min(Math.max(r[2] - r[0], r[3] - r[1]) / 2 + 4, 75); const sv = look([cx + this.sunDir[0] * 90, this.sunDir[1] * 90, cy + this.sunDir[2] * 90], [cx, 0, cy], [0, 0, -1]); const tx = half * 2 / g.shadow; sv.m[12] = Math.round(sv.m[12] / tx) * tx; sv.m[13] = Math.round(sv.m[13] / tx) * tx; this.svp = mul(ortho(half, half, 1, 220), sv.m); this.sr = sv.x; this.su = sv.y; this.sh = [.5 / half, 1 / 219, 0, this.shadows ? 1 : 0];

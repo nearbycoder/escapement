@@ -36,7 +36,7 @@ The page holds no game rules. It asks the Blood module for what to draw and what
 python3 -m http.server -d site 8000   # then open http://localhost:8000
 ```
 
-To change the simulation, install Blood 0.0.24 and LLVM's `wasm-ld`:
+To change the simulation, install Blood 0.0.28 and LLVM's `wasm-ld`:
 
 ```sh
 blood test sim             # simulation tests
